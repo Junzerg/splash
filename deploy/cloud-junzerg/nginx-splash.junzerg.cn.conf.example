@@ -5,10 +5,12 @@ server {
     listen 80;
     listen [::]:80;
     server_name splash.junzerg.cn;
-    location ^~ /.well-known/ {
+
+    location ^~ /.well-known/acme-challenge/ {
         root /www/wwwroot/splash.junzerg.cn;
         allow all;
     }
+
     location / {
         return 301 https://splash.junzerg.cn$request_uri;
     }
@@ -33,47 +35,76 @@ server {
     root /www/wwwroot/splash.junzerg.cn;
     index index.html;
 
-    # Internal Tinyauth verification subrequest (container bound to 127.0.0.1:3000)
     location = /_tinyauth_verify {
         internal;
         proxy_pass http://127.0.0.1:3000/api/auth/nginx;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Host $http_host;
         proxy_set_header X-Forwarded-Uri $request_uri;
-    }
-
-    # Tinyauth portal under /_auth/ (or dedicated subdomain auth.splash.junzerg.cn)
-    location ^~ /_auth/ {
-        limit_req zone=splash_auth_limit burst=10 nodelay;
-        proxy_pass http://127.0.0.1:3000/;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
     error_page 401 = @tinyauth_signin;
     location @tinyauth_signin {
-        return 302 https://$host/_auth/login?redirect_uri=$scheme://$host$request_uri;
+        return 302 $tinyauth_redirect;
     }
 
-    # Host switcher static shell (deploy/host-shell/)
-    location / {
+    location ~ ^/(login|totp|logout|continue|error|unauthorized|forgot-password)$ {
+        limit_req zone=splash_auth_limit burst=20 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location ^~ /api/ {
+        limit_req zone=splash_auth_limit burst=20 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location ^~ /assets/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+    }
+
+    location ~ ^/(favicon-96x96\.png|favicon\.svg|favicon\.ico|apple-touch-icon\.png|site\.webmanifest|background\.webp)$ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+    }
+
+    location = / {
         auth_request /_tinyauth_verify;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
         add_header Cache-Control "no-store" always;
-        try_files $uri $uri/ /index.html =404;
+        try_files /index.html =404;
+    }
+
+    location ~ ^/(index\.html|shell\.css|shell\.js|hosts\.json)$ {
+        auth_request /_tinyauth_verify;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        add_header Cache-Control "no-store" always;
+        try_files $uri =404;
     }
 
     location = /hosts/nuc { return 308 /hosts/nuc/; }
     location ^~ /hosts/nuc/ {
         auth_request /_tinyauth_verify;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
         proxy_pass http://127.0.0.1:4781;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $remote_addr;
-        # Strip edge Tinyauth cookie so only Splash's own host cookie reaches upstream.
         set $splash_cookie "";
         if ($http_cookie ~ "(?:^|;\s*)(splash_auth_[0-9a-fA-F]+=[^;]+)") {
             set $splash_cookie $1;
@@ -88,6 +119,7 @@ server {
     location = /hosts/mac { return 308 /hosts/mac/; }
     location ^~ /hosts/mac/ {
         auth_request /_tinyauth_verify;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
         proxy_pass http://127.0.0.1:4782;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -102,5 +134,9 @@ server {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         client_max_body_size 16m;
+    }
+
+    location / {
+        return 404;
     }
 }

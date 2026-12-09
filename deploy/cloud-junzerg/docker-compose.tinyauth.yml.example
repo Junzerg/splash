@@ -1,17 +1,18 @@
 services:
   tinyauth:
-    image: ghcr.io/steveiliop56/tinyauth:v3
+    image: ghcr.io/tinyauthapp/tinyauth:v5
     container_name: splash-tinyauth
     restart: unless-stopped
     ports:
       - "127.0.0.1:3000:3000"
-    environment:
-      APP_URL: "https://auth.splash.junzerg.cn" # or subpath via dedicated auth vhost
-      SECRET: "REPLACE_WITH_32_PLUS_CHAR_RANDOM_SECRET"
-      # Generate with: docker run --rm ghcr.io/steveiliop56/tinyauth:v3 user create --interactive
-      # Include TOTP secret in the generated user string for 2FA.
-      USERS: "REPLACE_WITH_TINYAUTH_USER_HASH_AND_TOTP"
-      SECURE_COOKIE: "true"
-      SESSION_EXPIRY: "604800"
+    command:
+      - --appurl=https://splash.junzerg.cn
+      - --auth.usersfile=/data/users
+      - --auth.securecookie=true
+      - --auth.sessionexpiry=604800
+      - --auth.loginmaxretries=5
+      - --auth.logintimeout=300
+      - --auth.trustedproxies=127.0.0.1/32,172.16.0.0/12
+      - --analytics.enabled=false
     volumes:
-      - ./tinyauth-data:/data
+      - ./data:/data

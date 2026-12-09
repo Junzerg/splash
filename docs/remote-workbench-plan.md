@@ -83,11 +83,12 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
 ### Milestone 2 (Phases 3–5): Rollout
 - [x] **Phase 3 (MacBook)**: Install `frpc 0.61.1`, install `splash-server` + `launchd` agents (`com.junzerg.splash-server` with `caffeinate -s`, `com.junzerg.splash-frpc`), verify Keychain `no-timeout` and cloud loopback `:4782` (optional `sudo pmset -c sleep 0 standby 0 autopoweroff 0 tcpkeepalive 1` left for user if desired)
 - [x] **Phase 4 (`peng-nuc`)**: Build headless `splash-server` from `dev/junzerg`, verify `agy acp` handshake & agents, enable `systemd --user` units (`splash-server.service`, `splash-frpc.service`, `Linger=yes`) without touching `code-platform`, verify cloud loopback `:4781`
-- [ ] **Phase 5 (`junzerg.cn`)**:
+- [x] **Phase 5 (`junzerg.cn`)**:
   - [x] Loopback firewall guard (`splash-guard.service` on `4781`/`4782`)
   - [x] Upload static Host Shell to `/www/wwwroot/splash.junzerg.cn/`
-  - [ ] Add DNS `A` record `splash.junzerg.cn -> 124.221.247.197` & issue Let's Encrypt TLS certificate
-  - [ ] Deploy Docker Tinyauth 2FA container on `127.0.0.1:3000` & enable Nginx vhost + run end-to-end browser tests
+  - [x] Add DNS `A` record `splash.junzerg.cn -> 124.221.247.197`, issue Let's Encrypt TLS certificate (`splash-cert-renew.timer`)
+  - [x] Deploy Docker Tinyauth v5 2FA container (`splash-tinyauth` on `127.0.0.1:3000`) & enable Nginx vhost + verify public HTTPS redirects and external port blocking
+  - [ ] User interactive setup: run `ssh -t root@junzerg.cn /usr/local/sbin/splash-set-auth` to set password & scan TOTP QR code, then test browser login on `https://splash.junzerg.cn`
 
 ### Milestone 3 (Phase 6, Optional): SwiftUI + `WKWebView` Mac Client
 - [ ] Thin macOS wrapper connecting directly to `http://127.0.0.1:4780` (MacBook) and `https://splash.junzerg.cn/hosts/nuc/` (`peng-nuc`) with Keychain tokens & `MenuBarExtra` status
