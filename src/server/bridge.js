@@ -1,9 +1,10 @@
 // Loaded before the application. Desktop IPC stays unchanged outside server mode.
 (() => {
   const nativeFetch = globalThis.fetch.bind(globalThis);
-  const state = globalThis.__SPLASH_SERVER__ = { name: 'Splash server', instance: '', token: '' };
+  const basePath = (typeof document !== 'undefined' && document.querySelector('meta[name="splash-base"]')?.getAttribute('content')) || '';
+  const state = globalThis.__SPLASH_SERVER__ = { name: 'Splash server', instance: '', token: '', basePath };
   const refresh = async () => {
-    const response = await nativeFetch('/__server/state', { cache: 'no-store' });
+    const response = await nativeFetch(`${basePath}/__server/state`, { cache: 'no-store' });
     if (!response.ok) throw new Error('Could not connect to the Splash server');
     Object.assign(state, await response.json());
   };
@@ -15,7 +16,7 @@
     const headers = new Headers(init?.headers);
     headers.set('x-elyra-token', state.token);
     try {
-      const response = await nativeFetch(location.origin + input.slice(17), { ...init, headers });
+      const response = await nativeFetch(location.origin + basePath + input.slice(17), { ...init, headers });
       if (response.status === 401) globalThis.dispatchEvent(new Event('splash:auth-required'));
       else if (response.status === 403) {
         globalThis.dispatchEvent(new Event('splash:offline'));

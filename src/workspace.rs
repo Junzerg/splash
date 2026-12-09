@@ -5,12 +5,15 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{self, git};
 
 /// Files larger than this are shown as "too large".
 const MAX_FILE: u64 = 1_000_000;
+/// Image previews (such as iOS simulator screenshots) allow larger files up to 8 MiB.
+const MAX_IMAGE_FILE: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct FileChange {
@@ -48,6 +51,8 @@ pub struct FileContent {
     pub binary: bool,
     pub too_large: bool,
     pub size: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_data_url: Option<String>,
 }
 
 /// Resolve `path` (relative, or absolute inside `root`) to a relative path,
@@ -225,11 +230,44 @@ pub fn list_dir(root: &Path, path: &str) -> Result<Vec<DirEntry>, String> {
     Ok(out)
 }
 
+fn image_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
 pub fn read_file(root: &Path, path: &str) -> Result<FileContent, String> {
     let rel = relative(root, path)?;
     let full = root.join(&rel);
     let meta = std::fs::metadata(&full).map_err(|e| format!("{path}: {e}"))?;
     let rel_s = rel.to_string_lossy().replace('\\', "/");
+    if let Some(mime) = image_mime(&full) {
+        if meta.len() > MAX_IMAGE_FILE {
+            return Ok(FileContent {
+                path: rel_s,
+                text: None,
+                binary: true,
+                too_large: true,
+                size: meta.len() as f64,
+                image_data_url: None,
+            });
+        }
+        let bytes = std::fs::read(&full).map_err(|e| format!("{path}: {e}"))?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        return Ok(FileContent {
+            path: rel_s,
+            text: None,
+            binary: true,
+            too_large: false,
+            size: meta.len() as f64,
+            image_data_url: Some(format!("data:{mime};base64,{encoded}")),
+        });
+    }
     if meta.len() > MAX_FILE {
         return Ok(FileContent {
             path: rel_s,
@@ -237,6 +275,7 @@ pub fn read_file(root: &Path, path: &str) -> Result<FileContent, String> {
             binary: false,
             too_large: true,
             size: meta.len() as f64,
+            image_data_url: None,
         });
     }
     let bytes = std::fs::read(&full).map_err(|e| format!("{path}: {e}"))?;
@@ -247,6 +286,7 @@ pub fn read_file(root: &Path, path: &str) -> Result<FileContent, String> {
         binary,
         too_large: false,
         size: meta.len() as f64,
+        image_data_url: None,
     })
 }
 
@@ -421,9 +461,34 @@ mod tests {
     fn binary_and_large_files_are_flagged() {
         let root = repo();
         std::fs::write(root.join("bin.dat"), [0u8, 1, 2, 3]).unwrap();
-        assert!(read_file(&root, "bin.dat").unwrap().binary);
+        let bin = read_file(&root, "bin.dat").unwrap();
+        assert!(bin.binary);
+        assert!(bin.image_data_url.is_none());
         std::fs::write(root.join("big.txt"), vec![b'a'; (MAX_FILE + 1) as usize]).unwrap();
         assert!(read_file(&root, "big.txt").unwrap().too_large);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn image_files_return_data_urls_and_respect_limit() {
+        let root = repo();
+        let png = [137u8, 80, 78, 71, 13, 10, 26, 10];
+        std::fs::write(root.join("shot.PNG"), png).unwrap();
+        let content = read_file(&root, "shot.PNG").unwrap();
+        assert!(content.binary);
+        assert!(!content.too_large);
+        assert_eq!(
+            content.image_data_url.as_deref(),
+            Some("data:image/png;base64,iVBORw0KGgo=")
+        );
+        std::fs::write(
+            root.join("huge.png"),
+            vec![0u8; (MAX_IMAGE_FILE + 1) as usize],
+        )
+        .unwrap();
+        let huge = read_file(&root, "huge.png").unwrap();
+        assert!(huge.too_large);
+        assert!(huge.image_data_url.is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 }

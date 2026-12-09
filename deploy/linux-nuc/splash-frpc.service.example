@@ -1,0 +1,14 @@
+[Unit]
+Description=Encrypted FRP tunnel for Splash server (peng-nuc)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/frpc -c /home/peng/.config/splash/frpc.toml
+Restart=always
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

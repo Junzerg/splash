@@ -1,4 +1,4 @@
-export type ServerInfo = { name: string; instance: string; token: string; version?: string };
+export type ServerInfo = { name: string; instance: string; token: string; version?: string; basePath?: string; base_path?: string; busy_count?: number; attention_count?: number };
 export type ConnectionView = { status: "connecting" | "online" | "offline" | "auth" | "syncing"; name: string; error: string; recovered: number; checking: boolean };
 
 /** Owns connection transitions so an auth event wins over an older retry. */

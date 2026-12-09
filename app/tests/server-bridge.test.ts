@@ -41,3 +41,27 @@ test('stale-token event polling remains retryable after server restart', async (
   const command = await context.fetch('elyra://localhost/__cmd/send_prompt', {method:'POST'});
   assert.equal(command.status, 403);
 });
+
+test('bridge respects splash-base meta tag for subpath deployments', async () => {
+  const calls: string[] = [];
+  const doc = {
+    querySelector: (sel: string) => sel === 'meta[name="splash-base"]' ? { getAttribute: () => '/hosts/mac' } : null,
+  };
+  const context = vm.createContext({
+    document: doc,
+    Headers,
+    Response,
+    Event,
+    location: { origin: 'https://splash.junzerg.cn' },
+    dispatchEvent: () => {},
+    fetch: async (url: string) => {
+      calls.push(url);
+      if (url === '/hosts/mac/__server/state') return Response.json({ name: 'MacBook', instance: 'm1', token: 't1', base_path: '/hosts/mac' });
+      return new Response('ok');
+    },
+  });
+  vm.runInContext(source, context);
+  assert.equal(context.__SPLASH_SERVER__.basePath, '/hosts/mac');
+  await context.fetch('elyra://localhost/__cmd/list_sessions', { method: 'POST' });
+  assert.deepEqual(calls, ['/hosts/mac/__server/state', 'https://splash.junzerg.cn/hosts/mac/__cmd/list_sessions']);
+});

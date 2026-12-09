@@ -12,6 +12,10 @@ import time
 import urllib.error
 import urllib.request
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
 binary = str(Path(sys.argv[1]).resolve())
 assert 'splash-server' in subprocess.check_output([binary, '--version'], text=True)
 assert 'ssh -N' in subprocess.check_output([binary, '--help'], text=True)
@@ -52,6 +56,94 @@ with tempfile.TemporaryDirectory(prefix='splash-http-') as directory:
         except urllib.error.HTTPError as error:
             assert error.code == 403
         print('HTTP server: login, authenticated assets/state, origin checks and headless startup passed')
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+# Subpath + public-origin + Bearer + rate-limit checks
+with tempfile.TemporaryDirectory(prefix='splash-http-sub-') as directory:
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    url = f'http://127.0.0.1:{port}'
+    env = dict(os.environ)
+    env.pop('DISPLAY', None)
+    process = subprocess.Popen(
+        [
+            binary,
+            '--port', str(port),
+            '--data-dir', directory,
+            '--name', 'MacBook Test',
+            '--public-origin', 'https://splash.junzerg.cn',
+            '--base-path', '/hosts/mac',
+            '--allow-same-origin-frame',
+        ],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        for _ in range(200):
+            try:
+                req = urllib.request.Request(url + '/hosts/mac/', headers={'Host': 'splash.junzerg.cn'})
+                with urllib.request.urlopen(req, timeout=1) as page:
+                    body = page.read()
+                    assert b'Connect to your workspace' in body
+                    assert b'/hosts/mac/login.js' in body
+                break
+            except urllib.error.URLError:
+                if process.poll() is not None:
+                    raise RuntimeError(process.stderr.read().decode())
+                time.sleep(0.05)
+        else:
+            raise RuntimeError('Subpath server failed to start')
+
+        # Missing trailing slash -> 308 to /hosts/mac/
+        no_redir = urllib.request.build_opener(NoRedirect())
+        try:
+            no_redir.open(urllib.request.Request(url + '/hosts/mac', headers={'Host': 'splash.junzerg.cn'}), timeout=5)
+            raise AssertionError('Expected 308 redirect for /hosts/mac')
+        except urllib.error.HTTPError as err:
+            assert err.code == 308
+            assert err.headers['Location'] == '/hosts/mac/'
+            assert "frame-ancestors 'self'" in err.headers['Content-Security-Policy']
+
+        token = Path(directory, 'server.token').read_text().strip()
+        # Bearer auth works on /hosts/mac/__server/state
+        bearer_req = urllib.request.Request(
+            url + '/hosts/mac/__server/state',
+            headers={'Host': 'splash.junzerg.cn', 'Authorization': f'Bearer {token}'},
+        )
+        with urllib.request.urlopen(bearer_req, timeout=5) as resp:
+            info = json.load(resp)
+            assert info['name'] == 'MacBook Test'
+            assert info['base_path'] == '/hosts/mac'
+            assert info['busy_count'] == 0
+            assert info['attention_count'] == 0
+
+        # 5 failed logins -> 429 on 6th
+        for _ in range(5):
+            bad_login = urllib.request.Request(
+                url + '/hosts/mac/login',
+                b'wrong-token',
+                {'Host': 'splash.junzerg.cn', 'Origin': 'https://splash.junzerg.cn', 'Content-Type': 'text/plain'},
+            )
+            try:
+                urllib.request.urlopen(bad_login, timeout=5)
+                raise AssertionError('Expected 401')
+            except urllib.error.HTTPError as err:
+                assert err.code == 401
+        throttled = urllib.request.Request(
+            url + '/hosts/mac/login',
+            token.encode(),
+            {'Host': 'splash.junzerg.cn', 'Origin': 'https://splash.junzerg.cn', 'Content-Type': 'text/plain'},
+        )
+        try:
+            urllib.request.urlopen(throttled, timeout=5)
+            raise AssertionError('Expected 429')
+        except urllib.error.HTTPError as err:
+            assert err.code == 429
+        print('HTTP server: public-origin, subpath, Bearer auth and rate limiting passed')
     finally:
         process.terminate()
         process.wait(timeout=10)

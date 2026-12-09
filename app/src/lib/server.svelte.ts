@@ -4,6 +4,15 @@ import { ServerConnection, type ServerInfo } from './server-connection-model';
 export type { ServerInfo } from './server-connection-model';
 declare global { var __SPLASH_SERVER__: ServerInfo | undefined; }
 export const serverMode = !!globalThis.__SPLASH_SERVER__;
+export const serverBasePath = globalThis.__SPLASH_SERVER__?.basePath ?? globalThis.__SPLASH_SERVER__?.base_path ?? '';
+export const inHostShell = (() => {
+  if (typeof window === 'undefined' || window.parent === window) return false;
+  try {
+    return window.parent.location.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+})();
 export const workspaceClient = crypto.randomUUID();
 export const connection = $state({ status: 'connecting' as 'connecting' | 'online' | 'offline' | 'auth' | 'syncing', name: globalThis.__SPLASH_SERVER__?.name ?? '', error: '', recovered: 0, checking: false });
 const unavailable = $derived(serverMode && connection.status !== 'online');
@@ -25,10 +34,23 @@ function markAuth() {
   connectionMonitor?.auth();
 }
 
+export function publishHostState(payload: { busyCount: number; attentionCount: number; hash: string; title: string }) {
+  if (!serverMode || !inHostShell) return;
+  try {
+    window.parent.postMessage({
+      type: 'splash:host-state',
+      name: connection.name,
+      status: connection.status,
+      basePath: serverBasePath,
+      ...payload,
+    }, location.origin);
+  } catch {}
+}
+
 export function installServerConnection(resync: () => Promise<void>) {
   if (!serverMode) return;
   connectionMonitor = new ServerConnection(connection, async () => {
-    const response = await fetch('/__server/state', { cache: 'no-store', signal: AbortSignal.timeout(4500) });
+    const response = await fetch(`${serverBasePath}/__server/state`, { cache: 'no-store', signal: AbortSignal.timeout(4500) });
     if (response.status === 401) return undefined;
     if (!response.ok) throw new Error('Server unavailable');
     return response.json();
@@ -38,6 +60,18 @@ export function installServerConnection(resync: () => Promise<void>) {
   window.addEventListener('online', () => { connectionMonitor?.reconnect(); void checkConnection(); });
   window.addEventListener('offline', markOffline);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { connectionMonitor?.reconnect(); void checkConnection(); } });
+  if (inHostShell) {
+    window.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const match = event.code.match(/^Digit([1-9])$/);
+      if (!match) return;
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        window.parent.postMessage({ type: 'splash:switch-host', index: Number(match[1]) - 1 }, location.origin);
+      } catch {}
+    }, true);
+  }
   window.setInterval(checkConnection, 5000);
   void checkConnection();
 }
@@ -59,7 +93,7 @@ export async function checkConnection() {
 export async function signOut() {
   let response: Response;
   try {
-    response = await fetch('/logout', { method: 'POST' });
+    response = await fetch(`${serverBasePath}/logout`, { method: 'POST' });
   } catch (error) {
     markOffline();
     const lost = new Error('Could not reach the Splash server', { cause: error });

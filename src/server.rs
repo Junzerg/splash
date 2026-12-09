@@ -1,14 +1,19 @@
-//! Single-user HTTP entry point. Bind only to loopback; use SSH for remote access.
-//! Reuses the desktop command router, with a separate web authentication boundary.
+//! HTTP entry point for `splash-server`. Binds to loopback by default;
+//! supports reverse-proxy public origins, subpath mounting, Bearer auth for
+//! native wrappers, and optional same-origin framing for the host shell.
+use crate::acp::actor::Status;
+use crate::hub::Sessions;
 use elyra::testing::TestShell;
 use http::{Request, Response, StatusCode};
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     io::{self, Read, Write},
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 pub mod folders;
 
@@ -18,7 +23,12 @@ const MAX_COMMAND_REQUESTS: usize = 32;
 // Event requests are deliberately long-lived. Keep their finite pool separate
 // so a set of open browser tabs never prevents a command from reaching Splash.
 const MAX_EVENT_REQUESTS: usize = 16;
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const COOKIE_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+const LOGIN_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_MAX_FAILURES: usize = 5;
+
+const CSP_STRICT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const CSP_SAME_ORIGIN_FRAME: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
 
 struct RequestPermits {
     commands: Arc<tokio::sync::Semaphore>,
@@ -50,6 +60,9 @@ pub struct Options {
     pub data_dir: PathBuf,
     pub name: String,
     pub folders: Vec<String>,
+    pub public_origin: Option<String>,
+    pub base_path: String,
+    pub allow_same_origin_frame: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -60,11 +73,17 @@ impl Default for Options {
                 .unwrap_or_else(|| crate::app::data_dir().with_file_name("SplashServer")),
             name: "Splash server".into(),
             folders: vec![],
+            public_origin: std::env::var("SPLASH_PUBLIC_ORIGIN")
+                .ok()
+                .filter(|s| !s.trim().is_empty()),
+            base_path: std::env::var("SPLASH_BASE_PATH").unwrap_or_default(),
+            allow_same_origin_frame: std::env::var("SPLASH_ALLOW_SAME_ORIGIN_FRAME")
+                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
         }
     }
 }
 
-pub const HELP: &str = "Splash server\n\nUsage: splash-server [OPTIONS] [FOLDER...]\n\nOptions:\n  --port PORT       Loopback port (default: 4780)\n  --data-dir PATH   Database, worktrees and server token (or SPLASH_DATA_DIR)\n  --name NAME       Display name for this machine\n  --help, -h        Show help\n  --version, -V     Show version\n\nRemote access: ssh -N -L 127.0.0.1:4780:127.0.0.1:4780 HOST\nThe login token is stored in DATA_DIR/server.token (owner-readable only).\nRun as a user service to keep work running when the browser disconnects.";
+pub const HELP: &str = "Splash server\n\nUsage: splash-server [OPTIONS] [FOLDER...]\n\nOptions:\n  --port PORT               Loopback port (default: 4780)\n  --data-dir PATH           Database, worktrees and server token (or SPLASH_DATA_DIR)\n  --name NAME               Display name for this machine\n  --public-origin URL       Allow Host/Origin from a reverse proxy (or SPLASH_PUBLIC_ORIGIN)\n  --base-path PATH          Mount prefix such as /hosts/mac (or SPLASH_BASE_PATH)\n  --allow-same-origin-frame Allow same-origin iframe embedding (or SPLASH_ALLOW_SAME_ORIGIN_FRAME)\n  --help, -h                Show help\n  --version, -V             Show version\n\nRemote access: ssh -N -L 127.0.0.1:4780:127.0.0.1:4780 HOST\nThe login token is stored in DATA_DIR/server.token (owner-readable only).\nRun as a user service to keep work running when the browser disconnects.";
 
 impl Options {
     pub fn parse(args: impl IntoIterator<Item = String>) -> io::Result<Self> {
@@ -98,17 +117,150 @@ impl Options {
                         .filter(|s| !s.trim().is_empty())
                         .ok_or_else(|| invalid("--name needs a name"))?
                 }
+                "--public-origin" => {
+                    let raw = args
+                        .next()
+                        .ok_or_else(|| invalid("--public-origin needs a URL"))?;
+                    result.public_origin = Some(PublicOrigin::parse(&raw)?.origin);
+                }
+                "--base-path" => {
+                    let raw = args
+                        .next()
+                        .ok_or_else(|| invalid("--base-path needs a path"))?;
+                    result.base_path = normalize_base_path(&raw)?;
+                }
+                "--allow-same-origin-frame" => result.allow_same_origin_frame = true,
                 _ if arg.starts_with('-') => {
                     return Err(invalid(format!("Unknown option {arg}; use --help")))
                 }
                 _ => result.folders.push(arg),
             }
         }
+        if let Some(raw) = result.public_origin.as_deref() {
+            result.public_origin = Some(PublicOrigin::parse(raw)?.origin);
+        }
+        result.base_path = normalize_base_path(&result.base_path)?;
         Ok(result)
     }
 }
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+#[derive(Clone, Debug)]
+struct PublicOrigin {
+    origin: String,
+    scheme: String,
+    host: String,
+    port: u16,
+}
+
+impl PublicOrigin {
+    fn parse(raw: &str) -> io::Result<Self> {
+        let trimmed = raw.trim().trim_end_matches('/');
+        let uri: http::Uri = trimmed
+            .parse()
+            .map_err(|_| invalid("--public-origin must be a valid http(s) origin URL"))?;
+        let scheme = uri
+            .scheme_str()
+            .map(str::to_ascii_lowercase)
+            .filter(|s| s == "http" || s == "https")
+            .ok_or_else(|| invalid("--public-origin must use http:// or https://"))?;
+        let authority = uri
+            .authority()
+            .ok_or_else(|| invalid("--public-origin must include a host"))?;
+        if authority.as_str().contains('@') {
+            return Err(invalid("--public-origin must not contain userinfo"));
+        }
+        if let Some(pq) = uri.path_and_query() {
+            if pq.as_str() != "/" {
+                return Err(invalid(
+                    "--public-origin must be an origin without a path or query",
+                ));
+            }
+        }
+        let default_port = if scheme == "https" { 443 } else { 80 };
+        let port = authority.port_u16().unwrap_or(default_port);
+        let host = authority.host().to_ascii_lowercase();
+        let origin = format!("{scheme}://{}", authority.as_str().to_ascii_lowercase());
+        Ok(Self {
+            origin,
+            scheme,
+            host,
+            port,
+        })
+    }
+
+    fn matches_host(&self, header: &str) -> bool {
+        header
+            .parse::<http::uri::Authority>()
+            .ok()
+            .is_some_and(|a| {
+                !a.as_str().contains('@')
+                    && a.host().eq_ignore_ascii_case(&self.host)
+                    && a.port_u16().unwrap_or(self.port) == self.port
+            })
+    }
+
+    fn matches_origin(&self, origin_header: &str) -> bool {
+        Self::parse(origin_header).is_ok_and(|other| {
+            other.scheme == self.scheme && other.host == self.host && other.port == self.port
+        })
+    }
+}
+
+fn normalize_base_path(raw: &str) -> io::Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        return Ok(String::new());
+    }
+    if !trimmed.starts_with('/') {
+        return Err(invalid("--base-path must start with '/'"));
+    }
+    if trimmed.contains(['?', '#', '\\'])
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+        || trimmed.contains("//")
+        || trimmed.split('/').any(|seg| seg == "..")
+    {
+        return Err(invalid("--base-path contains invalid characters"));
+    }
+    Ok(trimmed.trim_end_matches('/').to_string())
+}
+
+#[derive(Default)]
+struct LoginThrottle {
+    failures: VecDeque<Instant>,
+}
+
+impl LoginThrottle {
+    fn prune(&mut self, now: Instant) {
+        while let Some(&front) = self.failures.front() {
+            if now.saturating_duration_since(front) >= LOGIN_WINDOW {
+                self.failures.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn retry_after_secs(&mut self, now: Instant) -> Option<u64> {
+        self.prune(now);
+        if self.failures.len() < LOGIN_MAX_FAILURES {
+            return None;
+        }
+        let oldest = *self.failures.front()?;
+        let remaining = LOGIN_WINDOW.saturating_sub(now.saturating_duration_since(oldest));
+        Some(remaining.as_secs().max(1))
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        self.prune(now);
+        self.failures.push_back(now);
+    }
+
+    fn reset(&mut self) {
+        self.failures.clear();
+    }
 }
 
 /// Stable across service restarts, never included in application HTML or URLs.
@@ -148,24 +300,43 @@ struct ServerInfo<'a> {
     instance: &'a str,
     token: &'a str,
     version: &'a str,
+    base_path: &'a str,
+    busy_count: usize,
+    attention_count: usize,
 }
 
 pub struct WebServer {
     shell: TestShell,
+    sessions: Arc<Sessions>,
     token: String,
     instance: String,
     name: String,
+    public_origin: Option<PublicOrigin>,
+    base_path: String,
+    allow_same_origin_frame: bool,
+    login_throttle: Mutex<LoginThrottle>,
 }
 impl WebServer {
     pub fn new(options: &Options) -> io::Result<Self> {
+        let public_origin = options
+            .public_origin
+            .as_deref()
+            .map(PublicOrigin::parse)
+            .transpose()?;
+        let base_path = normalize_base_path(&options.base_path)?;
         let token = load_token(&options.data_dir)?;
+        let (app, sessions) =
+            crate::app::build_with_sessions(options.data_dir.clone(), options.folders.clone());
         Ok(Self {
-            shell: TestShell::new(
-                crate::app::build(options.data_dir.clone(), options.folders.clone()).prepare(),
-            ),
+            shell: TestShell::new(app.prepare()),
+            sessions,
             token,
             instance: uuid::Uuid::new_v4().to_string(),
             name: options.name.clone(),
+            public_origin,
+            base_path,
+            allow_same_origin_frame: options.allow_same_origin_frame,
+            login_throttle: Mutex::default(),
         })
     }
 
@@ -173,8 +344,28 @@ impl WebServer {
         format!("splash_auth_{}", &self.token[..12])
     }
 
+    fn cookie_path(&self) -> String {
+        if self.base_path.is_empty() {
+            "/".into()
+        } else {
+            format!("{}/", self.base_path)
+        }
+    }
+
+    fn secure_cookie(&self, request: &Request<Vec<u8>>) -> bool {
+        self.public_origin
+            .as_ref()
+            .is_some_and(|po| po.scheme == "https")
+            || request
+                .headers()
+                .get("x-forwarded-proto")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(',').next())
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+    }
+
     fn authenticated(&self, request: &Request<Vec<u8>>) -> bool {
-        request
+        let cookie_ok = request
             .headers()
             .get("cookie")
             .and_then(|v| v.to_str().ok())
@@ -183,11 +374,142 @@ impl WebServer {
                     .split(';')
                     .filter_map(|c| c.trim().split_once('='))
                     .any(|(key, value)| key == self.cookie_name() && equal(value, &self.token))
+            });
+        if cookie_ok {
+            return true;
+        }
+        request
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().split_once(' '))
+            .is_some_and(|(scheme, secret)| {
+                scheme.eq_ignore_ascii_case("bearer") && equal(secret.trim(), &self.token)
             })
     }
 
+    fn check_origin(&self, request: &Request<Vec<u8>>) -> Result<(), &'static str> {
+        let host = request
+            .headers()
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .ok_or("Missing Host")?;
+        let is_loopback = loopback_host(host);
+        let is_public = self
+            .public_origin
+            .as_ref()
+            .is_some_and(|po| po.matches_host(host));
+        if !is_loopback && !is_public {
+            return Err(if self.public_origin.is_some() {
+                "Host is not allowed"
+            } else {
+                "Use localhost or a loopback address through an SSH tunnel"
+            });
+        }
+        if let Some(origin) = request.headers().get("origin") {
+            let origin_str = origin
+                .to_str()
+                .map_err(|_| "Cross-origin requests are not allowed")?;
+            let allowed = if is_public {
+                self.public_origin
+                    .as_ref()
+                    .is_some_and(|po| po.matches_origin(origin_str))
+            } else {
+                let expected = format!("http://{host}");
+                origin_str == expected
+                    || self
+                        .public_origin
+                        .as_ref()
+                        .is_some_and(|po| po.matches_origin(origin_str))
+            };
+            if !allowed {
+                return Err("Cross-origin requests are not allowed");
+            }
+        }
+        if request
+            .headers()
+            .get("sec-fetch-site")
+            .is_some_and(|v| v == "cross-site")
+        {
+            return Err("Cross-site requests are not allowed");
+        }
+        if !matches!(request.method().as_str(), "GET" | "HEAD" | "POST") {
+            return Err("Unsupported method");
+        }
+        if self
+            .stripped_path(request.uri().path())
+            .starts_with("/__cmd/")
+            && request.method() != "POST"
+        {
+            return Err("Commands require POST");
+        }
+        Ok(())
+    }
+
+    fn stripped_path<'a>(&self, raw_path: &'a str) -> &'a str {
+        if self.base_path.is_empty() {
+            return raw_path;
+        }
+        if let Some(rest) = raw_path.strip_prefix(&self.base_path) {
+            if rest.is_empty() || rest.starts_with('/') {
+                return if rest.is_empty() { "/" } else { rest };
+            }
+        }
+        raw_path
+    }
+
+    fn strip_base_uri(&self, request: &mut Request<Vec<u8>>) {
+        if self.base_path.is_empty() {
+            return;
+        }
+        let raw_path = request.uri().path();
+        let Some(rest) = raw_path.strip_prefix(&self.base_path) else {
+            return;
+        };
+        if !rest.is_empty() && !rest.starts_with('/') {
+            return;
+        }
+        let new_path = if rest.is_empty() { "/" } else { rest };
+        let next = match request.uri().query() {
+            Some(q) => format!("{new_path}?{q}"),
+            None => new_path.to_string(),
+        };
+        if let Ok(uri) = next.parse::<http::Uri>() {
+            *request.uri_mut() = uri;
+        }
+    }
+
+    fn csp_header(&self) -> &'static str {
+        if self.allow_same_origin_frame {
+            CSP_SAME_ORIGIN_FRAME
+        } else {
+            CSP_STRICT
+        }
+    }
+
+    async fn state_counts(&self) -> (usize, usize) {
+        let Ok(sessions) = self.sessions.list().await else {
+            return (0, 0);
+        };
+        let mut busy = 0usize;
+        let mut attention = 0usize;
+        for s in sessions {
+            if s.record.archived {
+                continue;
+            }
+            if matches!(s.status, Status::Running | Status::AwaitingPermission) {
+                busy += 1;
+            }
+            if s.record.attention.is_some() {
+                attention += 1;
+            }
+        }
+        (busy, attention)
+    }
+
     pub async fn handle(&self, mut request: Request<Vec<u8>>) -> Response<Vec<u8>> {
-        let response = if let Err(message) = check_origin(&request) {
+        let csp = self.csp_header();
+        let response = if let Err(message) = self.check_origin(&request) {
             response(StatusCode::FORBIDDEN, "text/plain", message)
         } else if request.body().len() as u64 > MAX_BODY {
             response(
@@ -195,7 +517,19 @@ impl WebServer {
                 "text/plain",
                 "Request is too large",
             )
+        } else if !self.base_path.is_empty() && request.uri().path() == self.base_path {
+            let mut location = format!("{}/", self.base_path);
+            if let Some(q) = request.uri().query() {
+                location.push('?');
+                location.push_str(q);
+            }
+            let mut r = response(StatusCode::PERMANENT_REDIRECT, "text/plain", "");
+            if let Ok(loc) = http::HeaderValue::from_str(&location) {
+                r.headers_mut().insert("location", loc);
+            }
+            r
         } else {
+            self.strip_base_uri(&mut request);
             let path = request.uri().path().to_string();
             if path == "/login.js" && request.method() == "GET" {
                 response(
@@ -204,17 +538,38 @@ impl WebServer {
                     include_str!("server/login.js"),
                 )
             } else if path == "/login" && request.method() == "POST" {
-                if equal(
+                let now = Instant::now();
+                let blocked = self.login_throttle.lock().retry_after_secs(now);
+                if let Some(retry_after) = blocked {
+                    let mut r = response(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "text/plain",
+                        "Too many failed login attempts. Try again shortly.",
+                    );
+                    if let Ok(val) = http::HeaderValue::from_str(&retry_after.to_string()) {
+                        r.headers_mut().insert("retry-after", val);
+                    }
+                    r
+                } else if equal(
                     std::str::from_utf8(request.body())
                         .unwrap_or_default()
                         .trim(),
                     &self.token,
                 ) {
+                    self.login_throttle.lock().reset();
                     let mut r = response(StatusCode::NO_CONTENT, "text/plain", "");
+                    let secure = if self.secure_cookie(&request) {
+                        "; Secure"
+                    } else {
+                        ""
+                    };
                     if let Ok(cookie) = format!(
-                        "{}={}; HttpOnly; SameSite=Strict; Path=/",
+                        "{}={}; HttpOnly; SameSite=Strict; Path={}; Max-Age={}{}",
                         self.cookie_name(),
-                        self.token
+                        self.token,
+                        self.cookie_path(),
+                        COOKIE_MAX_AGE_SECS,
+                        secure,
                     )
                     .parse()
                     {
@@ -222,6 +577,7 @@ impl WebServer {
                     }
                     r
                 } else {
+                    self.login_throttle.lock().record_failure(now);
                     response(
                         StatusCode::UNAUTHORIZED,
                         "text/plain",
@@ -230,11 +586,21 @@ impl WebServer {
                 }
             } else if !self.authenticated(&request) {
                 if path == "/" && request.method() == "GET" {
-                    response(
-                        StatusCode::OK,
-                        "text/html",
-                        include_str!("server/login.html"),
-                    )
+                    let html = include_str!("server/login.html")
+                        .replacen(
+                            "<head>",
+                            &format!(
+                                "<head><meta name=\"splash-base\" content=\"{}\">",
+                                self.base_path
+                            ),
+                            1,
+                        )
+                        .replacen(
+                            "src=\"/login.js\"",
+                            &format!("src=\"{}/login.js\"", self.base_path),
+                            1,
+                        );
+                    response(StatusCode::OK, "text/html", html)
                 } else {
                     response(
                         StatusCode::UNAUTHORIZED,
@@ -244,21 +610,32 @@ impl WebServer {
                 }
             } else if path == "/logout" && request.method() == "POST" {
                 let mut r = response(StatusCode::NO_CONTENT, "text/plain", "");
-                r.headers_mut().insert(
-                    "set-cookie",
-                    http::HeaderValue::from_str(&format!(
-                        "{}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
-                        self.cookie_name()
-                    ))
-                    .expect("cookie name contains only hexadecimal characters"),
-                );
+                let secure = if self.secure_cookie(&request) {
+                    "; Secure"
+                } else {
+                    ""
+                };
+                if let Ok(cookie) = format!(
+                    "{}=; HttpOnly; SameSite=Strict; Path={}; Max-Age=0{}",
+                    self.cookie_name(),
+                    self.cookie_path(),
+                    secure
+                )
+                .parse()
+                {
+                    r.headers_mut().insert("set-cookie", cookie);
+                }
                 r
             } else if path == "/__server/state" && request.method() == "GET" {
+                let (busy_count, attention_count) = self.state_counts().await;
                 match serde_json::to_string(&ServerInfo {
                     name: &self.name,
                     instance: &self.instance,
                     token: self.shell.token(),
                     version: env!("CARGO_PKG_VERSION"),
+                    base_path: &self.base_path,
+                    busy_count,
+                    attention_count,
                 }) {
                     Ok(body) => response(StatusCode::OK, "application/json", body),
                     Err(_) => response(
@@ -306,7 +683,10 @@ impl WebServer {
                     String::from_utf8_lossy(&body)
                         .replacen(
                             "<head>",
-                            "<head><script src=\"/server-bridge.js\"></script>",
+                            &format!(
+                                "<head><meta name=\"splash-base\" content=\"{}\"><script src=\"{}/server-bridge.js\"></script>",
+                                self.base_path, self.base_path
+                            ),
                             1,
                         )
                         .into_bytes()
@@ -318,7 +698,7 @@ impl WebServer {
                 Response::from_parts(parts, bytes)
             }
         };
-        secure_headers(response)
+        secure_headers(response, csp)
     }
 }
 
@@ -331,36 +711,6 @@ fn loopback_host(host: &str) -> bool {
         h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     })
 }
-fn check_origin(request: &Request<Vec<u8>>) -> Result<(), &'static str> {
-    let host = request
-        .headers()
-        .get("host")
-        .and_then(|v| v.to_str().ok())
-        .ok_or("Missing Host")?;
-    if !loopback_host(host) {
-        return Err("Use localhost or a loopback address through an SSH tunnel");
-    }
-    if let Some(origin) = request.headers().get("origin") {
-        let expected = format!("http://{host}");
-        if origin.to_str().ok() != Some(expected.as_str()) {
-            return Err("Cross-origin requests are not allowed");
-        }
-    }
-    if request
-        .headers()
-        .get("sec-fetch-site")
-        .is_some_and(|v| v == "cross-site")
-    {
-        return Err("Cross-site requests are not allowed");
-    }
-    if !matches!(request.method().as_str(), "GET" | "HEAD" | "POST") {
-        return Err("Unsupported method");
-    }
-    if request.uri().path().starts_with("/__cmd/") && request.method() != "POST" {
-        return Err("Commands require POST");
-    }
-    Ok(())
-}
 fn response(
     status: StatusCode,
     content_type: &'static str,
@@ -372,11 +722,11 @@ fn response(
         .insert("content-type", http::HeaderValue::from_static(content_type));
     r
 }
-fn secure_headers(mut response: Response<Vec<u8>>) -> Response<Vec<u8>> {
+fn secure_headers(mut response: Response<Vec<u8>>, csp: &'static str) -> Response<Vec<u8>> {
     let headers = response.headers_mut();
     headers.insert(
         "content-security-policy",
-        http::HeaderValue::from_static(CSP),
+        http::HeaderValue::from_static(csp),
     );
     headers.insert("cache-control", http::HeaderValue::from_static("no-store"));
     headers.insert(
@@ -406,9 +756,10 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
     };
     let server = tiny_http::Server::http(SocketAddr::from(([127, 0, 0, 1], options.port)))?;
     eprintln!(
-        "{} on http://127.0.0.1:{}\nLogin token: {}",
+        "{} on http://127.0.0.1:{}{}\nLogin token: {}",
         options.name,
         options.port,
+        options.base_path,
         options.data_dir.join("server.token").display()
     );
     let permits = RequestPermits::new();
@@ -422,7 +773,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
             req.abort_body();
             continue;
         }
-        let Some(permit) = permits.try_acquire(req.url()) else {
+        let Some(permit) = permits.try_acquire(app.stripped_path(req.url())) else {
             if body_can_block {
                 // Drop does drain incomplete EqualReaders for HTTP keep-alive.
                 // Close the read side first so that cleanup cannot stall this
@@ -489,6 +840,24 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
 mod tests {
     use super::*;
 
+    fn test_server(
+        dir: &std::path::Path,
+        public_origin: Option<&str>,
+        base_path: &str,
+        allow_frame: bool,
+    ) -> WebServer {
+        WebServer::new(&Options {
+            port: 0,
+            data_dir: dir.to_path_buf(),
+            name: "Test".into(),
+            folders: vec![],
+            public_origin: public_origin.map(String::from),
+            base_path: base_path.into(),
+            allow_same_origin_frame: allow_frame,
+        })
+        .unwrap()
+    }
+
     #[test]
     fn event_polls_cannot_exhaust_command_capacity() {
         let permits = RequestPermits::new();
@@ -503,5 +872,136 @@ mod tests {
         assert!(permits.try_acquire("/__events").is_none());
         assert!(permits.try_acquire("/__cmd/list_sessions").is_some());
         drop(polls);
+    }
+
+    #[test]
+    fn parses_public_origin_and_base_path_options() {
+        let opts = Options::parse([
+            "--public-origin".into(),
+            "https://splash.junzerg.cn/".into(),
+            "--base-path".into(),
+            "/hosts/mac/".into(),
+            "--allow-same-origin-frame".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            opts.public_origin.as_deref(),
+            Some("https://splash.junzerg.cn")
+        );
+        assert_eq!(opts.base_path, "/hosts/mac");
+        assert!(opts.allow_same_origin_frame);
+
+        assert!(Options::parse(["--public-origin".into(), "ftp://bad.example".into()]).is_err());
+        assert!(
+            Options::parse(["--public-origin".into(), "https://a.example/path".into()]).is_err()
+        );
+        assert!(Options::parse(["--base-path".into(), "hosts/mac".into()]).is_err());
+        assert!(Options::parse(["--base-path".into(), "/hosts/../etc".into()]).is_err());
+    }
+
+    #[tokio::test]
+    async fn allows_public_origin_subpath_bearer_and_throttles_bad_logins() {
+        let dir = std::env::temp_dir().join(crate::store::new_id("srv-test"));
+        let srv = test_server(&dir, Some("https://splash.junzerg.cn"), "/hosts/mac", true);
+        let token = srv.token.clone();
+
+        // Missing trailing slash redirects to /hosts/mac/.
+        let req = Request::builder()
+            .method("GET")
+            .uri("/hosts/mac")
+            .header("host", "splash.junzerg.cn")
+            .body(Vec::new())
+            .unwrap();
+        let res = srv.handle(req).await;
+        assert_eq!(res.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(res.headers().get("location").unwrap(), "/hosts/mac/");
+        assert!(res
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'self'"));
+
+        // Foreign host or origin is rejected.
+        let bad_host = Request::builder()
+            .method("GET")
+            .uri("/hosts/mac/__server/state")
+            .header("host", "evil.example")
+            .body(Vec::new())
+            .unwrap();
+        assert_eq!(srv.handle(bad_host).await.status(), StatusCode::FORBIDDEN);
+
+        let bad_origin = Request::builder()
+            .method("POST")
+            .uri("/hosts/mac/login")
+            .header("host", "splash.junzerg.cn")
+            .header("origin", "https://evil.example")
+            .body(token.as_bytes().to_vec())
+            .unwrap();
+        assert_eq!(srv.handle(bad_origin).await.status(), StatusCode::FORBIDDEN);
+
+        // 5 failed logins trigger 429 on the 6th attempt.
+        for _ in 0..LOGIN_MAX_FAILURES {
+            let bad = Request::builder()
+                .method("POST")
+                .uri("/hosts/mac/login")
+                .header("host", "splash.junzerg.cn")
+                .header("origin", "https://splash.junzerg.cn")
+                .body(b"wrong".to_vec())
+                .unwrap();
+            assert_eq!(srv.handle(bad).await.status(), StatusCode::UNAUTHORIZED);
+        }
+        let throttled = Request::builder()
+            .method("POST")
+            .uri("/hosts/mac/login")
+            .header("host", "splash.junzerg.cn")
+            .header("origin", "https://splash.junzerg.cn")
+            .body(token.as_bytes().to_vec())
+            .unwrap();
+        assert_eq!(
+            srv.handle(throttled).await.status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+
+        // Reset throttle and verify valid login emits Secure, Path=/hosts/mac/, Max-Age.
+        srv.login_throttle.lock().reset();
+        let ok_login = Request::builder()
+            .method("POST")
+            .uri("/hosts/mac/login")
+            .header("host", "splash.junzerg.cn")
+            .header("origin", "https://splash.junzerg.cn")
+            .body(token.as_bytes().to_vec())
+            .unwrap();
+        let login_res = srv.handle(ok_login).await;
+        assert_eq!(login_res.status(), StatusCode::NO_CONTENT);
+        let set_cookie = login_res
+            .headers()
+            .get("set-cookie")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(set_cookie.contains("Path=/hosts/mac/"));
+        assert!(set_cookie.contains("; Secure"));
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("SameSite=Strict"));
+        assert!(set_cookie.contains("Max-Age=2592000"));
+
+        // Bearer authentication also works on /__server/state.
+        let bearer_req = Request::builder()
+            .method("GET")
+            .uri("/hosts/mac/__server/state")
+            .header("host", "splash.junzerg.cn")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Vec::new())
+            .unwrap();
+        let state_res = srv.handle(bearer_req).await;
+        assert_eq!(state_res.status(), StatusCode::OK);
+        let state: serde_json::Value = serde_json::from_slice(state_res.body()).unwrap();
+        assert_eq!(state["base_path"], "/hosts/mac");
+        assert_eq!(state["busy_count"], 0);
+        assert_eq!(state["attention_count"], 0);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

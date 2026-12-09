@@ -1,0 +1,16 @@
+serverAddr = "junzerg.cn"
+serverPort = 7000
+auth.method = "token"
+auth.token = "REPLACE_WITH_FRPS_TOKEN"
+transport.tls.enable = true
+log.to = "console"
+log.level = "warn"
+
+[[proxies]]
+name = "splash-peng-nuc"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 4780
+remotePort = 4781
+transport.useEncryption = true
+transport.useCompression = false

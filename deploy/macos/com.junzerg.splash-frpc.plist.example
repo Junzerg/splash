@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.junzerg.splash-frpc</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/grace/.local/bin/frpc</string>
+    <string>-c</string>
+    <string>/Users/grace/.config/splash/frpc.toml</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/grace/Library/Logs/splash-frpc.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/grace/Library/Logs/splash-frpc.err.log</string>
+</dict>
+</plist>

@@ -15,9 +15,10 @@
   import BottomTerminal from "./components/BottomTerminal.svelte";
   import Splitter from "./components/Splitter.svelte";
   import DocPreview from "./components/DocPreview.svelte";
+  import IconButton from "./components/ui/IconButton.svelte";
   import { api } from "./bindings";
   import { app, loadAll, currentSession } from "./lib/sessions.svelte";
-  import { layout, saveLayout, clamp, rightVisible, setNarrow, NARROW_WIDTH } from "./lib/layout.svelte";
+  import { layout, saveLayout, clamp, rightVisible, leftVisible, setNarrow, setCompact, closeLeftOverlay, toggleLeft, NARROW_WIDTH, COMPACT_WIDTH } from "./lib/layout.svelte";
   import { preview } from "./lib/customize.svelte";
   import { installRoute, syncPlaygroundHash } from "./lib/route.svelte";
   import { installLive } from "./lib/live";
@@ -28,7 +29,7 @@
   import ServerConnection from './components/ServerConnection.svelte';
   import ServerFolderPicker from './components/ServerFolderPicker.svelte';
   import { folderPicker } from './lib/folder-picker.svelte';
-  import { serverMode, installServerConnection, workspaceClient, renewWorkspace } from './lib/server.svelte';
+  import { serverMode, inHostShell, installServerConnection, workspaceClient, renewWorkspace, publishHostState } from './lib/server.svelte';
   import { openTranscript } from './lib/transcripts.svelte';
   import { sessionTabs } from "./lib/tabs.svelte";
   import { applyWorkspace } from './lib/workspace.svelte';
@@ -59,7 +60,11 @@
   const sessionId = $derived(session?.id);
   let workbenchWidth = $state(window.innerWidth);
   const narrow = $derived(workbenchWidth < NARROW_WIDTH);
+  const compact = $derived(workbenchWidth < COMPACT_WIDTH);
   $effect(() => setNarrow(narrow));
+  $effect(() => setCompact(compact));
+  const leftOpen = $derived(leftVisible());
+  const leftColumn = $derived(leftOpen && !compact);
   const sideVisible = $derived(!!session && app.view.kind === "session" && rightVisible());
   // A narrow window's side panel floats over the conversation: no column.
   const sideColumn = $derived(sideVisible && !narrow);
@@ -67,8 +72,18 @@
   // desktop's minimum window size. Expanding the window restores those sizes.
   const leftMax = $derived(Math.max(200, Math.min(420, workbenchWidth - 361 - (sideColumn ? 221 : 0))));
   const leftWidth = $derived(clamp(layout.left, 200, leftMax));
-  const rightMax = $derived(Math.max(220, Math.min(720, workbenchWidth - (layout.leftOpen ? leftWidth + 1 : 0) - 361)));
+  const rightMax = $derived(Math.max(220, Math.min(720, workbenchWidth - (leftColumn ? leftWidth + 1 : 0) - 361)));
   const rightWidth = $derived(clamp(layout.right, 220, rightMax));
+
+  $effect(() => {
+    if (!serverMode || !inHostShell) return;
+    const busyCount = app.sessions.filter((s) => !s.archived && (s.status === "running" || s.status === "awaiting_permission")).length;
+    const attentionCount = app.sessions.filter((s) => !s.archived && !!s.attention).length;
+    const hash = app.view.kind === "session"
+      ? `#/session/${encodeURIComponent(app.view.id)}${app.focusEntry !== null ? `?entry=${app.focusEntry}` : ""}`
+      : app.view.kind === "welcome" ? "" : `#/${app.view.kind}`;
+    publishHostState({ busyCount, attentionCount, hash, title: session?.title ?? "" });
+  });
 
   // Watch the open session's folder (Changes, Files and open tabs follow it).
   let watched: string | undefined;
@@ -86,13 +101,22 @@
   });
 </script>
 
-<div class="workbench" data-testid="app" data-ready={routeInstalled} bind:clientWidth={workbenchWidth} style:grid-template-columns={layout.leftOpen ? `${leftWidth}px 1px minmax(0, 1fr)` : "minmax(0, 1fr)"}>
-  {#if layout.leftOpen}
-    <div class="left"><Sidebar /></div>
+<div class="workbench" data-testid="app" data-ready={routeInstalled} bind:clientWidth={workbenchWidth} style:grid-template-columns={leftColumn ? `${leftWidth}px 1px minmax(0, 1fr)` : "minmax(0, 1fr)"}>
+  {#if leftColumn}
+    <div class="left" data-testid="workbench-sidebar"><Sidebar /></div>
     <Splitter axis="x" label="Resize sidebar" value={leftWidth} min={200} max={leftMax} onmove={(d) => (layout.left = clamp(leftWidth + d, 200, leftMax))} onend={saveLayout} />
+  {/if}
+  {#if leftOpen && compact}
+    <button class="plain left-scrim" data-testid="workbench-sidebar-backdrop" aria-label="Close sidebar" onclick={closeLeftOverlay}></button>
+    <div class="left overlay" data-testid="workbench-sidebar" data-overlay="true"><Sidebar /></div>
   {/if}
   <main>
     {#if serverMode}<ServerConnection />{/if}
+    {#if !leftOpen && app.view.kind !== "session"}
+      <div class="compact-bar">
+        <IconButton data-testid="workbench-sidebar-toggle" size="md" icon="panel-left" title="Show sidebar" label="Show sidebar" onclick={toggleLeft} />
+      </div>
+    {/if}
     <div class="workbench-body">
     <div class="top">
       <div class="center" data-testid="workbench-center">
@@ -143,8 +167,19 @@
 {/if}
 
 <style>
-  .workbench { height: 100%; display: grid; }
+  .workbench { height: 100%; display: grid; position: relative; }
   .left { min-width: 0; min-height: 0; }
+  .left-scrim {
+    position: fixed; inset: 0; z-index: 19; background: var(--scrim); cursor: default;
+  }
+  .left.overlay {
+    position: fixed; inset: 0 auto 0 0; width: min(300px, 85vw); z-index: 20;
+    box-shadow: var(--shadow-modal);
+  }
+  .compact-bar {
+    flex: none; display: flex; align-items: center; height: var(--h-header);
+    padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--bg);
+  }
   main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
   .workbench-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .top { flex: 1; min-height: 0; display: flex; position: relative; }

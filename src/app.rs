@@ -529,6 +529,15 @@ pub fn data_dir() -> PathBuf {
 
 /// The whole app, ready to `.run()` (or `.prepare()` for the harness).
 pub fn build(data_dir: PathBuf, folders: Vec<String>) -> App {
+    build_with_sessions(data_dir, folders).0
+}
+
+/// Build the app and return its `Sessions` handle so the HTTP server can report
+/// lightweight summary counts without a separate store connection.
+pub fn build_with_sessions(
+    data_dir: PathBuf,
+    folders: Vec<String>,
+) -> (App, std::sync::Arc<Sessions>) {
     // Resolve the login-shell PATH up front, off the UI's critical path later.
     std::thread::spawn(|| {
         crate::agents::env::path();
@@ -557,7 +566,9 @@ pub fn build(data_dir: PathBuf, folders: Vec<String>) -> App {
         "../packaging/icons/hicolor/256x256/apps/no.helgesverre.splash.png"
     )));
     let hub = Hub::new(data_dir, app.events());
-    app.bind_as::<Sessions>(hub.sessions)
+    let sessions = hub.sessions.clone();
+    let app = app
+        .bind_as::<Sessions>(hub.sessions)
         .bind_as::<Github>(hub.github)
         .bind_as::<Agents>(hub.agents)
         .bind_as::<Workspace>(hub.workspace)
@@ -632,5 +643,6 @@ pub fn build(data_dir: PathBuf, folders: Vec<String>) -> App {
             read_doc,
             session_git,
         ])
-        .assets(elyra::asset_resolver::<Assets>())
+        .assets(elyra::asset_resolver::<Assets>());
+    (app, sessions)
 }

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0b" />
+    <title>Splash · Workbench</title>
+    <link rel="stylesheet" href="./shell.css" />
+    <script src="./shell.js" defer></script>
+  </head>
+  <body>
+    <header class="hostbar" role="banner">
+      <div class="brand" aria-label="Splash">
+        <span class="mark" aria-hidden="true">◆</span>
+        <span class="brand-text">splash</span>
+      </div>
+      <nav class="hosts" id="host-tabs" aria-label="Hosts"></nav>
+      <div class="spacer"></div>
+      <div class="actions">
+        <span class="active-title" id="active-title"></span>
+        <button class="icon-btn" id="reload-host" type="button" title="Reload active host">↻</button>
+        <a class="icon-btn" id="open-direct" href="/hosts/nuc/" target="_self" title="Open host directly">↗</a>
+      </div>
+    </header>
+    <main class="stage" id="stage"></main>
+  </body>
+</html>

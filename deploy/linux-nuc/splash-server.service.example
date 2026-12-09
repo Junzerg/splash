@@ -1,0 +1,20 @@
+[Unit]
+Description=Splash headless server (peng-nuc)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=SPLASH_PATH=/home/peng/.nvm/versions/node/v22.23.1/bin:/home/peng/.local/bin:/home/peng/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+# Uncomment if claude / codex / agy require the local proxy:
+# Environment=HTTP_PROXY=http://127.0.0.1:7890
+# Environment=HTTPS_PROXY=http://127.0.0.1:7890
+# Environment=NO_PROXY=127.0.0.1,localhost
+ExecStart=/home/peng/.local/bin/splash-server --port 4780 --name peng-nuc --data-dir /home/peng/.local/share/splash-server --public-origin https://splash.junzerg.cn --base-path /hosts/nuc --allow-same-origin-frame
+Restart=always
+RestartSec=3
+KillMode=process
+UMask=0077
+
+[Install]
+WantedBy=default.target

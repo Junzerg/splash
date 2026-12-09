@@ -14,7 +14,7 @@
   import { home } from "../lib/paths";
   import { api, type SessionView, type GitInfo } from "../bindings";
   import { agentById } from "../lib/sessions.svelte";
-  import { layout, rightVisible, toggleBottom, toggleLeft, toggleRight } from "../lib/layout.svelte";
+  import { layout, leftVisible, rightVisible, toggleBottom, toggleLeft, toggleRight } from "../lib/layout.svelte";
   import { openExternal, showError } from "../lib/system";
 
   /** `actions` sits between the cost and the panel toggles (the session's menu). */
@@ -47,7 +47,7 @@
 </script>
 
 <header>
-  {#if live && !layout.leftOpen}<IconButton data-testid="session-sidebar-toggle" class="side-toggle" size="md" icon="panel-left" title={withKey("Show sidebar", "view.left")} label="Show sidebar" onclick={toggleLeft} />{/if}
+  {#if live && !leftVisible()}<IconButton data-testid="session-sidebar-toggle" class="side-toggle" size="md" icon="panel-left" title={withKey("Show sidebar", "view.left")} label="Show sidebar" onclick={toggleLeft} />{/if}
   <button class="plain title t-pane-title" data-testid="session-title" onclick={rename} title="Rename"><span class="title-text">{session.title}</span></button>
   <span class="agent"><AgentIcon id={session.agent_id} size={13} /> {agent?.name ?? session.agent_id}</span>
   {#if git?.repo}

@@ -31,12 +31,19 @@ export const TERMINAL_PANE = "terminal-pane";
  *  instead of taking a column from it, and starts closed. */
 export const NARROW_WIDTH = 1100;
 
+/** Below this window width the left sidebar also turns into an overlay drawer
+ *  so mobile / iPad portrait keep room for the conversation. */
+export const COMPACT_WIDTH = 860;
+
 // Not saved: a narrow window borrows the panel for a moment; the saved
 // `rightOpen` is how a wide window comes back.
-export const viewport = $state({ narrow: false, overlayOpen: false });
+export const viewport = $state({ narrow: false, overlayOpen: false, compact: false, leftOverlayOpen: false });
 
 /** Whether the side panel shows, as a column or (narrow) as an overlay. */
 export const rightVisible = () => (viewport.narrow ? viewport.overlayOpen : layout.rightOpen);
+
+/** Whether the left sidebar shows, as a column or (compact) as a drawer. */
+export const leftVisible = () => (viewport.compact ? viewport.leftOverlayOpen : layout.leftOpen);
 
 export function setNarrow(narrow: boolean) {
   if (viewport.narrow === narrow) return;
@@ -44,7 +51,21 @@ export function setNarrow(narrow: boolean) {
   viewport.overlayOpen = false;
 }
 
+export function setCompact(compact: boolean) {
+  if (viewport.compact === compact) return;
+  viewport.compact = compact;
+  viewport.leftOverlayOpen = false;
+}
+
+export function closeLeftOverlay() {
+  viewport.leftOverlayOpen = false;
+}
+
 export function toggleLeft() {
+  if (viewport.compact) {
+    viewport.leftOverlayOpen = !viewport.leftOverlayOpen;
+    return;
+  }
   layout.leftOpen = !layout.leftOpen;
   saveLayout();
 }

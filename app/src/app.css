@@ -170,11 +170,12 @@
 }
 
 * { box-sizing: border-box; }
-html, body, #app { height: 100%; margin: 0; }
+html, body, #app { height: 100%; height: 100dvh; margin: 0; }
 body {
   background: var(--bg);
   color: var(--text);
   font: var(--fw-regular) var(--fs-base)/var(--lh-base) var(--font-ui);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   -webkit-font-smoothing: antialiased;
   /* JetBrains Mono would draw `--` as one long dash and space out `://`:
      commands and paths must read exactly as typed. font-feature-settings
@@ -334,6 +335,9 @@ input.field.sm { height: var(--control-h-sm); padding: 0 8px; font-size: var(--f
 /* Reveal a control on hover, and on keyboard focus anywhere in its container. */
 .reveal-on-hover { opacity: 0; transition: opacity 0.1s; }
 :is(:hover, :focus-within) > .reveal-on-hover, .reveal-on-hover:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .reveal-on-hover { opacity: 1; }
+}
 
 /* ─── Focus (last, so it wins over the component rules above) ──────────────── */
 :focus-visible {

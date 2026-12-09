@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.junzerg.splash-server</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-s</string>
+    <string>/Users/grace/.local/bin/splash-server</string>
+    <string>--port</string>
+    <string>4780</string>
+    <string>--name</string>
+    <string>MacBook</string>
+    <string>--data-dir</string>
+    <string>/Users/grace/Library/Application Support/SplashServer</string>
+    <string>--public-origin</string>
+    <string>https://splash.junzerg.cn</string>
+    <string>--base-path</string>
+    <string>/hosts/mac</string>
+    <string>--allow-same-origin-frame</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SPLASH_PATH</key>
+    <string>/Users/grace/.nvm/versions/node/v22.22.2/bin:/Users/grace/.local/bin:/Users/grace/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/grace/Library/Logs/splash-server.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/grace/Library/Logs/splash-server.err.log</string>
+</dict>
+</plist>

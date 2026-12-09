@@ -240,6 +240,7 @@ export type FileContent = {
 	binary: boolean,
 	too_large: boolean,
 	size: number,
+	image_data_url?: string | null,
 };
 
 export type FileDiff = {

@@ -18,7 +18,7 @@
   import { showError } from "../lib/system";
   import { api } from "../bindings";
   import { serverUnavailable } from "../lib/server.svelte";
-  import { toggleLeft } from "../lib/layout.svelte";
+  import { closeLeftOverlay, toggleLeft } from "../lib/layout.svelte";
 
   let showArchived: Record<string, boolean> = $state({});
 
@@ -30,8 +30,19 @@
   const groupBy = $derived(sidebarGroupBy());
   const groups = $derived(sidebarGroups());
 
+  function chooseSession(id: string) {
+    closeLeftOverlay();
+    void openSession(id);
+  }
+
+  function openNav(fn: () => void) {
+    closeLeftOverlay();
+    fn();
+  }
+
   async function addFolder() {
     if (serverUnavailable()) return;
+    closeLeftOverlay();
     const p = await pickFolder();
     if (p) app.newSession = { projectId: p.id };
   }
@@ -109,13 +120,13 @@
     <span>splash</span>
     <span class="spacer"></span>
     <IconButton data-testid="sidebar-hide" title={withKey("Hide sidebar", "view.left")} label="Hide sidebar" icon="panel-left" onclick={toggleLeft} />
-    <IconButton data-testid="sidebar-settings" title={withKey("Settings", "app.settings")} label="Settings" icon="gear" onclick={() => openSettings()} />
+    <IconButton data-testid="sidebar-settings" title={withKey("Settings", "app.settings")} label="Settings" icon="gear" onclick={() => openNav(() => openSettings())} />
   </div>
 
-  <div class="global-nav"><NavItem data-testid="sidebar-library" label="Sessions" active={app.view.kind === "library"} onclick={openLibrary}>{#snippet lead()}<Icon name="list" size={14} />{/snippet}</NavItem>
-    <NavItem data-testid="sidebar-attention" label="Needs attention" active={app.view.kind === "attention"} onclick={openAttention}>{#snippet lead()}<Icon name="alert" size={14} />{/snippet}{#snippet trail()}<span class="t-count" data-testid="sidebar-attention-count">{app.sessions.filter((s) => !s.archived && s.attention).length || ""}</span>{/snippet}</NavItem><NavItem data-testid="sidebar-github" label="GitHub" active={app.view.kind === "github"} onclick={openGithub}>
+  <div class="global-nav"><NavItem data-testid="sidebar-library" label="Sessions" active={app.view.kind === "library"} onclick={() => openNav(openLibrary)}>{#snippet lead()}<Icon name="list" size={14} />{/snippet}</NavItem>
+    <NavItem data-testid="sidebar-attention" label="Needs attention" active={app.view.kind === "attention"} onclick={() => openNav(openAttention)}>{#snippet lead()}<Icon name="alert" size={14} />{/snippet}{#snippet trail()}<span class="t-count" data-testid="sidebar-attention-count">{app.sessions.filter((s) => !s.archived && s.attention).length || ""}</span>{/snippet}</NavItem><NavItem data-testid="sidebar-github" label="GitHub" active={app.view.kind === "github"} onclick={() => openNav(openGithub)}>
     {#snippet lead()}<Icon name="github" size={14} />{/snippet}
-  </NavItem><NavItem data-testid="sidebar-actions" label="Actions" active={app.view.kind === "actions"} onclick={openActions}>{#snippet lead()}<Icon name="activity" size={14}/>{/snippet}</NavItem></div>
+  </NavItem><NavItem data-testid="sidebar-actions" label="Actions" active={app.view.kind === "actions"} onclick={() => openNav(openActions)}>{#snippet lead()}<Icon name="activity" size={14}/>{/snippet}</NavItem></div>
 
   <!-- The heading says how the list is grouped; its buttons wait for the pointer or the keyboard. -->
   <div class="section t-section">
@@ -127,7 +138,7 @@
 
   {#snippet sessionRow(s: SessionView, indent: number)}
     <NavItem data-testid="sidebar-session" data-session-id={s.id} data-status={s.status} data-unread={!!app.unread[s.id] && s.status === "idle"}
-      label={s.title} {indent} active={s.id === currentId()} onclick={() => openSession(s.id)}
+      label={s.title} {indent} active={s.id === currentId()} onclick={() => chooseSession(s.id)}
       oncontextmenu={(e) => sessionMenu(e, s.id, s.title, false)}
       title={`${s.title}\n${statusLabel(s.status)}${s.branch ? ` · ${s.branch}` : ""}${groupBy === "project" ? "" : `\n${projectById(s.project_id)?.path ?? ""}`}`}>
       {#snippet lead()}
@@ -151,7 +162,7 @@
       </NavItem>
       {#if showArchived[key]}
         {#each archived as s (s.id)}
-          <NavItem data-testid="sidebar-session" data-session-id={s.id} data-status={s.status} data-archived label={s.title} indent={24} muted active={s.id === currentId()} onclick={() => openSession(s.id)}
+          <NavItem data-testid="sidebar-session" data-session-id={s.id} data-status={s.status} data-archived label={s.title} indent={24} muted active={s.id === currentId()} onclick={() => chooseSession(s.id)}
             oncontextmenu={(e) => sessionMenu(e, s.id, s.title, true)}>
             {#snippet lead()}<AgentIcon id={s.agent_id} size={12} />{/snippet}
           </NavItem>
@@ -216,7 +227,7 @@
   </nav>
 
   <div class="footer">
-    <NavItem data-testid="sidebar-new-session" label="New session" onclick={() => (app.newSession = {})}>
+    <NavItem data-testid="sidebar-new-session" label="New session" onclick={() => openNav(() => (app.newSession = {}))}>
       {#snippet lead()}<Icon name="plus" size={12} />{/snippet}
       {#snippet trail()}{#if shortcut("session.new")}<Kbd keys={shortcut("session.new")} />{/if}{/snippet}
     </NavItem>
