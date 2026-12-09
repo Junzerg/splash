@@ -24,6 +24,7 @@ const MAX_COMMAND_REQUESTS: usize = 32;
 // so a set of open browser tabs never prevents a command from reaching Splash.
 const MAX_EVENT_REQUESTS: usize = 16;
 const COOKIE_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+const COOKIE_RENEW_INTERVAL: Duration = Duration::from_secs(3600);
 const LOGIN_WINDOW: Duration = Duration::from_secs(60);
 const LOGIN_MAX_FAILURES: usize = 5;
 
@@ -315,6 +316,7 @@ pub struct WebServer {
     base_path: String,
     allow_same_origin_frame: bool,
     login_throttle: Mutex<LoginThrottle>,
+    last_cookie_renew: Mutex<Option<Instant>>,
 }
 impl WebServer {
     pub fn new(options: &Options) -> io::Result<Self> {
@@ -337,6 +339,7 @@ impl WebServer {
             base_path,
             allow_same_origin_frame: options.allow_same_origin_frame,
             login_throttle: Mutex::default(),
+            last_cookie_renew: Mutex::default(),
         })
     }
 
@@ -364,8 +367,26 @@ impl WebServer {
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
     }
 
-    fn authenticated(&self, request: &Request<Vec<u8>>) -> bool {
-        let cookie_ok = request
+    fn auth_cookie_header(&self, request: &Request<Vec<u8>>) -> Option<http::HeaderValue> {
+        let secure = if self.secure_cookie(request) {
+            "; Secure"
+        } else {
+            ""
+        };
+        format!(
+            "{}={}; HttpOnly; SameSite=Strict; Path={}; Max-Age={}{}",
+            self.cookie_name(),
+            self.token,
+            self.cookie_path(),
+            COOKIE_MAX_AGE_SECS,
+            secure,
+        )
+        .parse()
+        .ok()
+    }
+
+    fn authenticated_by_cookie(&self, request: &Request<Vec<u8>>) -> bool {
+        request
             .headers()
             .get("cookie")
             .and_then(|v| v.to_str().ok())
@@ -374,10 +395,10 @@ impl WebServer {
                     .split(';')
                     .filter_map(|c| c.trim().split_once('='))
                     .any(|(key, value)| key == self.cookie_name() && equal(value, &self.token))
-            });
-        if cookie_ok {
-            return true;
-        }
+            })
+    }
+
+    fn authenticated_by_bearer(&self, request: &Request<Vec<u8>>) -> bool {
         request
             .headers()
             .get("authorization")
@@ -386,6 +407,34 @@ impl WebServer {
             .is_some_and(|(scheme, secret)| {
                 scheme.eq_ignore_ascii_case("bearer") && equal(secret.trim(), &self.token)
             })
+    }
+
+    fn authenticated(&self, request: &Request<Vec<u8>>) -> bool {
+        self.authenticated_by_cookie(request) || self.authenticated_by_bearer(request)
+    }
+
+    fn maybe_renew_cookie(
+        &self,
+        request: &Request<Vec<u8>>,
+        response: &mut Response<Vec<u8>>,
+        force: bool,
+    ) {
+        if !self.authenticated_by_cookie(request) {
+            return;
+        }
+        let now = Instant::now();
+        {
+            let mut last = self.last_cookie_renew.lock();
+            if !force
+                && last.is_some_and(|at| now.saturating_duration_since(at) < COOKIE_RENEW_INTERVAL)
+            {
+                return;
+            }
+            *last = Some(now);
+        }
+        if let Some(cookie) = self.auth_cookie_header(request) {
+            response.headers_mut().insert("set-cookie", cookie);
+        }
     }
 
     fn check_origin(&self, request: &Request<Vec<u8>>) -> Result<(), &'static str> {
@@ -557,22 +606,9 @@ impl WebServer {
                     &self.token,
                 ) {
                     self.login_throttle.lock().reset();
+                    *self.last_cookie_renew.lock() = Some(now);
                     let mut r = response(StatusCode::NO_CONTENT, "text/plain", "");
-                    let secure = if self.secure_cookie(&request) {
-                        "; Secure"
-                    } else {
-                        ""
-                    };
-                    if let Ok(cookie) = format!(
-                        "{}={}; HttpOnly; SameSite=Strict; Path={}; Max-Age={}{}",
-                        self.cookie_name(),
-                        self.token,
-                        self.cookie_path(),
-                        COOKIE_MAX_AGE_SECS,
-                        secure,
-                    )
-                    .parse()
-                    {
+                    if let Some(cookie) = self.auth_cookie_header(&request) {
                         r.headers_mut().insert("set-cookie", cookie);
                     }
                     r
@@ -637,7 +673,11 @@ impl WebServer {
                     busy_count,
                     attention_count,
                 }) {
-                    Ok(body) => response(StatusCode::OK, "application/json", body),
+                    Ok(body) => {
+                        let mut r = response(StatusCode::OK, "application/json", body);
+                        self.maybe_renew_cookie(&request, &mut r, false);
+                        r
+                    }
                     Err(_) => response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "text/plain",
@@ -672,6 +712,11 @@ impl WebServer {
                 // Cached HTML must never carry stale initialization state.
                 request.headers_mut().remove("if-none-match");
                 request.headers_mut().remove("if-modified-since");
+                let renew_cookie = if path == "/" && self.authenticated_by_cookie(&request) {
+                    self.auth_cookie_header(&request)
+                } else {
+                    None
+                };
                 let routed = self.shell.handle(request).await;
                 let (mut parts, body) = routed.into_parts();
                 let is_html = parts
@@ -680,6 +725,10 @@ impl WebServer {
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.starts_with("text/html"));
                 let bytes = if is_html {
+                    if let Some(cookie) = renew_cookie {
+                        *self.last_cookie_renew.lock() = Some(Instant::now());
+                        parts.headers.insert("set-cookie", cookie);
+                    }
                     String::from_utf8_lossy(&body)
                         .replacen(
                             "<head>",
@@ -987,7 +1036,7 @@ mod tests {
         assert!(set_cookie.contains("SameSite=Strict"));
         assert!(set_cookie.contains("Max-Age=2592000"));
 
-        // Bearer authentication also works on /__server/state.
+        // Bearer authentication also works on /__server/state and never sets cookies.
         let bearer_req = Request::builder()
             .method("GET")
             .uri("/hosts/mac/__server/state")
@@ -997,10 +1046,55 @@ mod tests {
             .unwrap();
         let state_res = srv.handle(bearer_req).await;
         assert_eq!(state_res.status(), StatusCode::OK);
+        assert!(state_res.headers().get("set-cookie").is_none());
         let state: serde_json::Value = serde_json::from_slice(state_res.body()).unwrap();
         assert_eq!(state["base_path"], "/hosts/mac");
         assert_eq!(state["busy_count"], 0);
         assert_eq!(state["attention_count"], 0);
+
+        // Sliding renewal: cookie-authenticated /__server/state renews after cooldown,
+        // skips immediate repeat within cooldown, and GET / always refreshes.
+        let cookie_pair = format!("{}={token}", srv.cookie_name());
+        *srv.last_cookie_renew.lock() = None;
+        let state_cookie_1 = Request::builder()
+            .method("GET")
+            .uri("/hosts/mac/__server/state")
+            .header("host", "splash.junzerg.cn")
+            .header("cookie", &cookie_pair)
+            .body(Vec::new())
+            .unwrap();
+        let res_1 = srv.handle(state_cookie_1).await;
+        assert_eq!(res_1.status(), StatusCode::OK);
+        let renewed = res_1
+            .headers()
+            .get("set-cookie")
+            .expect("expected sliding cookie renewal")
+            .to_str()
+            .unwrap();
+        assert!(renewed.contains("Max-Age=2592000"));
+        assert!(renewed.contains("; Secure"));
+
+        let state_cookie_2 = Request::builder()
+            .method("GET")
+            .uri("/hosts/mac/__server/state")
+            .header("host", "splash.junzerg.cn")
+            .header("cookie", &cookie_pair)
+            .body(Vec::new())
+            .unwrap();
+        let res_2 = srv.handle(state_cookie_2).await;
+        assert_eq!(res_2.status(), StatusCode::OK);
+        assert!(res_2.headers().get("set-cookie").is_none());
+
+        let page_req = Request::builder()
+            .method("GET")
+            .uri("/hosts/mac/")
+            .header("host", "splash.junzerg.cn")
+            .header("cookie", &cookie_pair)
+            .body(Vec::new())
+            .unwrap();
+        let page_res = srv.handle(page_req).await;
+        assert_eq!(page_res.status(), StatusCode::OK);
+        assert!(page_res.headers().get("set-cookie").is_some());
 
         let _ = std::fs::remove_dir_all(dir);
     }
