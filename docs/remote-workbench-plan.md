@@ -88,7 +88,86 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
   - [x] Upload static Host Shell to `/www/wwwroot/splash.junzerg.cn/`
   - [x] Add DNS `A` record `splash.junzerg.cn -> 124.221.247.197`, issue Let's Encrypt TLS certificate (`splash-cert-renew.timer`)
   - [x] Deploy Docker Tinyauth v5 2FA container (`splash-tinyauth` on `127.0.0.1:3000`) & enable Nginx vhost + verify public HTTPS redirects and external port blocking
-  - [ ] User interactive setup: run `ssh -t root@junzerg.cn /usr/local/sbin/splash-set-auth` to set password & scan TOTP QR code, then test browser login on `https://splash.junzerg.cn`
+  - [x] User interactive setup: run `ssh -t root@junzerg.cn /usr/local/sbin/splash-set-auth` to set password & scan TOTP QR code, then test browser login on `https://splash.junzerg.cn`
 
 ### Milestone 3 (Phase 6, Optional): SwiftUI + `WKWebView` Mac Client
 - [ ] Thin macOS wrapper connecting directly to `http://127.0.0.1:4780` (MacBook) and `https://splash.junzerg.cn/hosts/nuc/` (`peng-nuc`) with Keychain tokens & `MenuBarExtra` status
+
+---
+
+## Operations & Model Handoff Runbook
+
+### 1. Build & Validation Rules
+- **Single-binary asset embedding**: `rust-embed` packs `app/dist/` into `splash-server` at compile time. Always run `cd app && npm run build` before rebuilding `splash-server` when frontend files change.
+- **Frontend checks**:
+  - `cd app && npm run build && npm run check`
+  - `node --experimental-strip-types --test app/tests/*.test.ts`
+  - `scripts/check-colors.sh && scripts/check-focus.sh && scripts/check-copy.sh`
+  - Note: `scripts/check-colors.sh` only allows raw colors (`#hex`, `rgb(...)`, `rgba(...)`, `hsl(...)`, `color-mix(...)`, or color names) inside blocks in `app/src/app.css` whose opening line begins with `:root` at column 0 (e.g. `:root[data-theme="light"] {`). Component `.svelte` / `.ts` / `.js` files must reference `var(--...)` tokens only.
+- **Rust checks**:
+  - `cargo fmt --all --check`
+  - `cargo clippy --offline --no-default-features --bin splash-server --tests -- -D warnings`
+  - `cargo build --offline --release --no-default-features --bin splash-server`
+  - `python3 scripts/test-server-http.py target/release/splash-server`
+
+### 2. Three-Host Hot-Deploy Procedure
+
+#### Cloud Gateway (`root@junzerg.cn`)
+- **Host Shell static files**: located at `/www/wwwroot/splash.junzerg.cn/`. Deploy updates via:
+  ```bash
+  scp deploy/host-shell/{index.html,shell.css,shell.js} root@junzerg.cn:/www/wwwroot/splash.junzerg.cn/
+  ```
+- **Nginx vhost**: `/www/server/panel/vhost/nginx/splash.junzerg.cn.conf`. Validate and reload with:
+  ```bash
+  /www/server/nginx/sbin/nginx -t && /www/server/nginx/sbin/nginx -s reload
+  ```
+- **Edge 2FA (`splash-tinyauth`)**: Docker container bound to `127.0.0.1:3000` configured via `/opt/splash-auth/docker-compose.yml`. Reset or recreate user password + TOTP QR via:
+  ```bash
+  ssh -t root@junzerg.cn /usr/local/sbin/splash-set-auth <username>
+  ```
+  - Tinyauth v5 Nginx `auth_request` (`/_tinyauth_verify` internal location) must **not** pass `X-Original-Url` alongside `X-Forwarded-Uri` (Tinyauth v5 rejects conflicting headers with HTTP 400).
+- **Guard & Cert timers**: `splash-guard.service` (iptables `! -i lo DROP` on ports `4781`/`4782`) and `splash-cert-renew.timer`.
+- **Isolation constraint**: Never modify or interrupt `code.junzerg.cn` or `/memos/`.
+
+#### Remote Linux (`peng@peng-nuc`)
+- **Repo sync**: `peng-nuc` may lack direct `ssh git@github.com` reachability without a proxy; sync commits from MacBook via `git bundle` + `scp` or `scp` changed files directly into `~/splash`.
+- **Tool paths**: Node/npm in `/home/peng/.nvm/versions/node/v22.23.1/bin`; Rust/Cargo in `/home/peng/.cargo/bin`.
+- **Offline Rust build** (must set isolated `CARGO_HOME` and cached OpenSSL sysroot):
+  ```bash
+  export PATH="/home/peng/.nvm/versions/node/v22.23.1/bin:/home/peng/.cargo/bin:$PATH"
+  cd ~/splash/app && npm run build && cd ~/splash
+  CARGO_HOME=/home/peng/.cache/splash-cargo \
+  OPENSSL_INCLUDE_DIR=/home/peng/.cache/splash-sysroot/usr/include \
+  OPENSSL_LIB_DIR=/home/peng/.cache/splash-sysroot/usr/lib/x86_64-linux-gnu \
+  cargo build --offline --release --no-default-features --bin splash-server
+  ```
+- **Install & restart**:
+  ```bash
+  cp target/release/splash-server ~/.local/bin/splash-server
+  chmod 755 ~/.local/bin/splash-server
+  systemctl --user restart splash-server.service
+  ```
+- **Systemd user units**: `splash-server.service`, `splash-frpc.service` (`Linger=yes`).
+- **Isolation constraint**: Never modify or restart `code-platform.service` or `code-platform-frpc.service`.
+
+#### Local MacBook
+- **Tool paths**: Node/npm in `/Users/grace/.nvm/versions/node/v22.22.2/bin`; Rust/Cargo in `/Users/grace/.cargo/bin`.
+- **Build & install**:
+  ```bash
+  cd app && npm run build && cd ..
+  cargo build --offline --release --no-default-features --bin splash-server
+  cp target/release/splash-server ~/.local/bin/splash-server
+  chmod 755 ~/.local/bin/splash-server
+  ```
+- **Restart LaunchAgent** (if driving deployment from a Splash session on MacBook, run this last since it causes a brief 1–2s reconnect):
+  ```bash
+  launchctl kickstart -k "gui/$(id -u)/com.junzerg.splash-server"
+  ```
+- **LaunchAgents**: `~/Library/LaunchAgents/com.junzerg.splash-server.plist` (runs under `/usr/bin/caffeinate -s`) and `~/Library/LaunchAgents/com.junzerg.splash-frpc.plist`.
+
+### 3. Token Recovery & Security Rules
+- Each host's second-door bearer/cookie token lives in `<SPLASH_DATA_DIR>/server.token`:
+  - MacBook: `~/Library/Application Support/splash/server.token`
+  - `peng-nuc`: `~/.local/share/splash/server.token`
+- To rotate a lost or leaked host token, remove or replace `server.token` on that host and restart its `splash-server` service (removing it auto-generates a new 64-hex token on startup).
+- **Never** print, log, paste into chat, or commit any `server.token`, `frpc.toml` token, Tinyauth user hash/TOTP secret, or SSH/TLS private keys.
