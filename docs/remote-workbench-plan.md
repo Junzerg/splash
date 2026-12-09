@@ -81,9 +81,13 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
 - [x] Run isolated MacBook smoke test against `target/release/splash-server` verifying `claude` (`2.1.207`), `codex` (`0.154.0`), `antigravity` (`1.5.27`, `probe_agent` ok), and PNG `image_data_url` preview
 
 ### Milestone 2 (Phases 3–5): Rollout
-- [ ] **Phase 3 (MacBook)**: Install `frpc 0.61.1`, configure `pmset -c`, install `launchd` agents (`splash-server`, `frpc`)
-- [ ] **Phase 4 (`peng-nuc`)**: Build headless `splash-server` from `dev/junzerg`, verify `agy acp` handshake, configure `systemd --user` + `loginctl enable-linger peng` + `frpc` proxy (`4781`)
-- [ ] **Phase 5 (`junzerg.cn`)**: DNS + Let's Encrypt TLS for `splash.junzerg.cn`, `iptables` loopback protection on `4781`/`4782`, Tinyauth 2FA container, Nginx reverse proxy + host shell, end-to-end verification on desktop Chrome & iPad/phone
+- [x] **Phase 3 (MacBook)**: Install `frpc 0.61.1`, install `splash-server` + `launchd` agents (`com.junzerg.splash-server` with `caffeinate -s`, `com.junzerg.splash-frpc`), verify Keychain `no-timeout` and cloud loopback `:4782` (optional `sudo pmset -c sleep 0 standby 0 autopoweroff 0 tcpkeepalive 1` left for user if desired)
+- [x] **Phase 4 (`peng-nuc`)**: Build headless `splash-server` from `dev/junzerg`, verify `agy acp` handshake & agents, enable `systemd --user` units (`splash-server.service`, `splash-frpc.service`, `Linger=yes`) without touching `code-platform`, verify cloud loopback `:4781`
+- [ ] **Phase 5 (`junzerg.cn`)**:
+  - [x] Loopback firewall guard (`splash-guard.service` on `4781`/`4782`)
+  - [x] Upload static Host Shell to `/www/wwwroot/splash.junzerg.cn/`
+  - [ ] Add DNS `A` record `splash.junzerg.cn -> 124.221.247.197` & issue Let's Encrypt TLS certificate
+  - [ ] Deploy Docker Tinyauth 2FA container on `127.0.0.1:3000` & enable Nginx vhost + run end-to-end browser tests
 
 ### Milestone 3 (Phase 6, Optional): SwiftUI + `WKWebView` Mac Client
 - [ ] Thin macOS wrapper connecting directly to `http://127.0.0.1:4780` (MacBook) and `https://splash.junzerg.cn/hosts/nuc/` (`peng-nuc`) with Keychain tokens & `MenuBarExtra` status
