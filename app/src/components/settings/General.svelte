@@ -10,6 +10,7 @@
   import { home } from "../../lib/paths";
   import { app } from "../../lib/sessions.svelte";
   import { prefs, setPref } from "../../lib/prefs.svelte";
+  import { theme, setTheme } from "../../lib/theme.svelte";
 
   const defaultAgent = $derived(prefs.default_agent ?? "claude");
   const isolation = $derived(prefs.default_isolation ?? "worktree");
@@ -21,8 +22,15 @@
 
 <div class="set-page">
   <PageHeader title="General">
-    {#snippet lede()}Defaults for new sessions, and how Splash gets your attention.{/snippet}
+    {#snippet lede()}Defaults for new sessions, appearance, and how Splash gets your attention.{/snippet}
   </PageHeader>
+
+  <SettingsGroup title="Appearance">
+    <SettingsRow label="Theme" desc="Choose dark, light, or follow your system setting.">
+      <SegmentedControl data-testid="settings-theme" label="Theme" value={theme.preference} onchange={(v) => setTheme(v)}
+        options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }, { value: "system", label: "System" }]} />
+    </SettingsRow>
+  </SettingsGroup>
 
   <SettingsGroup title="New sessions">
     <SettingsRow label="Default agent" labelId="set-default-agent" desc="Preselected in the new-session dialog.">

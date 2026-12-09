@@ -5,15 +5,89 @@
   ];
 
   const STORAGE_KEY = 'splash.shell.activeHost';
+  const THEME_STORAGE_KEY = 'splash.theme';
+  const THEME_CYCLE = ['dark', 'light', 'system'];
+  const THEME_META = {
+    dark: { icon: '☾', label: 'Dark' },
+    light: { icon: '☀', label: 'Light' },
+    system: { icon: '◐', label: 'System' },
+  };
   const tabsEl = document.getElementById('host-tabs');
   const stageEl = document.getElementById('stage');
   const titleEl = document.getElementById('active-title');
+  const themeBtn = document.getElementById('theme-toggle');
   const reloadBtn = document.getElementById('reload-host');
   const directLink = document.getElementById('open-direct');
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  const lightMedia = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: light)')
+    : null;
 
   const hostState = new Map();
   let hosts = DEFAULT_HOSTS;
   let activeId = DEFAULT_HOSTS[0].id;
+  let themePreference = 'dark';
+
+  function normalizeTheme(value) {
+    return THEME_CYCLE.includes(value) ? value : 'dark';
+  }
+
+  function resolveTheme(pref) {
+    if (pref === 'system') return lightMedia && lightMedia.matches ? 'light' : 'dark';
+    return pref;
+  }
+
+  function readStoredTheme() {
+    try {
+      return normalizeTheme(localStorage.getItem(THEME_STORAGE_KEY));
+    } catch {
+      return 'dark';
+    }
+  }
+
+  function syncThemeColor() {
+    if (!themeColorMeta) return;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (bg) themeColorMeta.setAttribute('content', bg);
+  }
+
+  function renderThemeButton(pref, resolved) {
+    if (!themeBtn) return;
+    const meta = THEME_META[pref] || THEME_META.dark;
+    const iconEl = themeBtn.querySelector('.theme-icon');
+    const labelEl = themeBtn.querySelector('.theme-label');
+    if (iconEl) iconEl.textContent = meta.icon;
+    if (labelEl) labelEl.textContent = meta.label;
+    const desc = pref === 'system' ? `Theme: System (${resolved})` : `Theme: ${meta.label}`;
+    themeBtn.dataset.themePref = pref;
+    themeBtn.setAttribute('aria-label', desc);
+    themeBtn.title = `${desc} (click to switch)`;
+  }
+
+  function postThemeToFrame(frame, pref) {
+    try {
+      frame.contentWindow?.postMessage({ type: 'splash:set-theme', theme: pref }, location.origin);
+    } catch {}
+  }
+
+  function broadcastTheme(pref, excludeWindow = null) {
+    for (const rec of hostState.values()) {
+      if (excludeWindow && rec.frame.contentWindow === excludeWindow) continue;
+      postThemeToFrame(rec.frame, pref);
+    }
+  }
+
+  function applyTheme(nextPref, { persist = true, broadcast = true, excludeWindow = null } = {}) {
+    themePreference = normalizeTheme(nextPref);
+    if (persist) {
+      try { localStorage.setItem(THEME_STORAGE_KEY, themePreference); } catch {}
+    }
+    const resolved = resolveTheme(themePreference);
+    document.documentElement.dataset.theme = resolved;
+    syncThemeColor();
+    renderThemeButton(themePreference, resolved);
+    if (broadcast) broadcastTheme(themePreference, excludeWindow);
+  }
 
   function parseInitialHash() {
     const raw = location.hash.replace(/^#/, '');
@@ -94,6 +168,8 @@
   }
 
   async function init() {
+    applyTheme(readStoredTheme(), { persist: false, broadcast: false });
+
     hosts = await loadHostsConfig();
     const initial = parseInitialHash();
     let startId = hosts[0].id;
@@ -131,6 +207,7 @@
       frame.title = `${host.label} Splash`;
       const initialSub = initial && initial.id === host.id ? initial.subHash : '';
       frame.src = `${host.path}${initialSub}`;
+      frame.addEventListener('load', () => postThemeToFrame(frame, themePreference));
       stageEl.append(frame);
 
       hostState.set(host.id, {
@@ -153,6 +230,12 @@
       if (event.data.type === 'splash:switch-host') {
         const idx = Number(event.data.index);
         if (Number.isInteger(idx) && idx >= 0 && idx < hosts.length) activateHost(hosts[idx].id);
+        return;
+      }
+      if (event.data.type === 'splash:theme-changed') {
+        if (THEME_CYCLE.includes(event.data.theme)) {
+          applyTheme(event.data.theme, { persist: true, broadcast: true, excludeWindow: event.source });
+        }
         return;
       }
       if (event.data.type === 'splash:host-state') {
@@ -199,6 +282,25 @@
     reloadBtn.addEventListener('click', () => {
       const rec = hostState.get(activeId);
       if (rec) rec.frame.src = rec.frame.src;
+    });
+
+    if (themeBtn) {
+      themeBtn.addEventListener('click', () => {
+        const idx = THEME_CYCLE.indexOf(themePreference);
+        const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+        applyTheme(next);
+      });
+    }
+
+    if (lightMedia) {
+      lightMedia.addEventListener('change', () => {
+        if (themePreference === 'system') applyTheme('system', { persist: false, broadcast: true });
+      });
+    }
+
+    window.addEventListener('storage', (event) => {
+      if (event.key !== THEME_STORAGE_KEY) return;
+      applyTheme(event.newValue, { persist: false, broadcast: true });
     });
   }
 

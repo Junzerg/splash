@@ -66,6 +66,14 @@
     };
   }
 
+  /** Re-apply CSS terminal tokens to every live xterm instance after a theme switch. */
+  export function refreshTerminalThemes() {
+    const theme = themeFromCss();
+    for (const inst of instances.values()) {
+      inst.term.options.theme = theme;
+    }
+  }
+
   async function attach(id: string, inst: Instance): Promise<boolean> {
     if (!isCurrent(id, inst)) return false;
     inst.fit.fit();

@@ -34,7 +34,9 @@
   import { sessionTabs } from "./lib/tabs.svelte";
   import { applyWorkspace } from './lib/workspace.svelte';
   import { reconnectTerminals } from './components/TerminalPane.svelte';
+  import { installTheme } from "./lib/theme.svelte";
 
+  installTheme();
   installLive();
   // Loaded and routed: the URL's view is shown (data-ready, for the tests).
   let routeInstalled = $state(false);

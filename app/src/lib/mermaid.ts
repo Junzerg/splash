@@ -24,6 +24,7 @@ const FLOW = /^\s*(?:flowchart|graph)\b/im;
 let loading: Promise<MermaidApi> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 let count = 0;
+let generation = 0;
 const rendered = new Map<string, Promise<string>>();
 
 /**
@@ -31,26 +32,37 @@ const rendered = new Map<string, Promise<string>>();
  * SVG is ready. An invalid diagram keeps showing its source, with the error.
  */
 export function mountDiagrams(root: ParentNode): void {
+  const gen = generation;
   for (const block of root.querySelectorAll<HTMLElement>('.mermaid[data-status="pending"]')) {
     const source = block.querySelector(".mermaid-source code")?.textContent ?? "";
     const target = block.querySelector<HTMLElement>(".mermaid-diagram");
     const note = block.querySelector<HTMLElement>(".mermaid-error");
     if (!target || !note) continue;
     block.dataset.status = "rendering";
-    render(source).then(
+    render(source, gen).then(
       (svg) => {
-        if (!block.isConnected) return;
+        if (!block.isConnected || gen !== generation) return;
         target.innerHTML = svg;
         block.dataset.status = "ready";
         fitOrScroll(block, target);
       },
       (error: unknown) => {
-        if (!block.isConnected) return;
+        if (!block.isConnected || gen !== generation) return;
         note.textContent = `Not a valid diagram: ${describe(error)}`;
         block.dataset.status = "error";
       },
     );
   }
+}
+
+/** Drops cached SVGs and redraws any mounted diagrams in the current theme. */
+export function refreshDiagrams(root: ParentNode = document): void {
+  generation++;
+  rendered.clear();
+  for (const block of root.querySelectorAll<HTMLElement>('.mermaid[data-status="ready"], .mermaid[data-status="rendering"]')) {
+    block.dataset.status = "pending";
+  }
+  mountDiagrams(root);
 }
 
 /**
@@ -80,13 +92,13 @@ function fitOrScroll(block: HTMLElement, target: HTMLElement): void {
 }
 
 /** The SVG for a source, from the cache or the queue. */
-function render(source: string): Promise<string> {
+function render(source: string, gen: number): Promise<string> {
   let hit = rendered.get(source);
   if (!hit) {
     hit = queue.then(() => draw(source));
     queue = hit.catch(() => {});
     if (rendered.size > 200) rendered.clear();
-    rendered.set(source, hit);
+    if (gen === generation) rendered.set(source, hit);
   }
   return hit;
 }
