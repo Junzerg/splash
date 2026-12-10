@@ -416,12 +416,32 @@ export type Project = {
 	created_at: number,
 };
 
+export type PromptEdit = {
+	id: string,
+	token: string,
+};
+
+export type PromptQueue = {
+	items: QueuedPrompt[],
+	phase: QueuePhase,
+	editing: PromptEdit | null,
+};
+
 export type PullRequest = {
 	number: number,
 	url: string,
 	/**  OPEN, CLOSED, MERGED. */
 	state: string,
 	title: string,
+};
+
+export type QueueAction = { kind: "add"; text: string } | { kind: "edit"; item: string } | { kind: "save"; token: string; text: string } | { kind: "cancel_edit"; token: string } | { kind: "withdraw"; item: string } | { kind: "resume" };
+
+export type QueuePhase = "waiting" | "paused" | "sending" | "unconfirmed";
+
+export type QueuedPrompt = {
+	id: string,
+	text: string,
 };
 
 export type RpcLine = {
@@ -445,6 +465,7 @@ export type SessionMeta = {
 	/**  True when `options` holds legacy modes (changed via `session/set_mode`). */
 	legacy_modes: boolean,
 	commands: SlashCommand[],
+	can_steer?: boolean,
 	usage: Usage | null,
 	title: string | null,
 	source_updated_at?: string | null,
@@ -507,6 +528,7 @@ export type SessionView = {
 	status: Status,
 	detail: string | null,
 	meta: SessionMeta,
+	prompt_queue?: PromptQueue,
 } & SessionRecord;
 
 /**  One of the agent's `authMethods`. */
@@ -546,6 +568,8 @@ export type SlashCommand = {
 };
 
 export type Status = "starting" | "idle" | "running" | "awaiting_permission" | "error" | "exited";
+
+export type SteerDelivery = "steered" | "queued";
 
 export type TermAttach = {
 	/**  Everything still in the scrollback, base64. */
@@ -762,6 +786,9 @@ export const api = {
   set_setting(key: string, value: string): Promise<null> {
     return invoke("set_setting", key, value);
   },
+  steer_prompt(id: string, text: string): Promise<SteerDelivery> {
+    return invoke("steer_prompt", id, text);
+  },
   term_close(id: string): Promise<null> {
     return invoke("term_close", id);
   },
@@ -773,6 +800,9 @@ export const api = {
   },
   term_write(id: string, data: string): Promise<null> {
     return invoke("term_write", id, data);
+  },
+  update_prompt_queue(id: string, action: QueueAction): Promise<null> {
+    return invoke("update_prompt_queue", id, action);
   },
   watch_rpc(id: string, on: boolean): Promise<null> {
     return invoke("watch_rpc", id, on);

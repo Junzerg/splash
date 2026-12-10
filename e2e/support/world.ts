@@ -33,6 +33,7 @@ export class World {
     );
     const fake = join(E2E, "fakes", "agent");
     const names = new Set<string>(options.agents);
+    if (names.delete("antigravity")) names.add("agy");
     if (options.agents.some((a) => a === "claude" || a === "codex" || a === "pi" || a === "amp")) names.add("npx");
     for (const name of names) symlinkSync(fake, join(this.bin, name));
     if (options.gh) symlinkSync(join(E2E, "fakes", "gh"), join(this.bin, "gh"));

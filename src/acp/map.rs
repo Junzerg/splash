@@ -206,9 +206,13 @@ impl Transcript {
     }
 
     pub fn begin_turn(&mut self, prompt: &str) {
-        self.close_open();
         self.turn_start = self.entries.len();
         self.turn_active = true;
+        self.user_message(prompt);
+    }
+
+    pub fn user_message(&mut self, prompt: &str) {
+        self.close_open();
         self.push(Entry::User {
             text: prompt.to_string(),
         });

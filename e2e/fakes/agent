@@ -88,6 +88,13 @@ amp)
 	*) exit 2 ;;
 	esac
 	;;
+agy)
+	case "$*" in
+	--version) echo "1.5.27" ;;
+	acp) launch antigravity "$@" ;;
+	*) exit 2 ;;
+	esac
+	;;
 glue | pool | pi)
 	if [ "${1:-}" = --version ]; then
 		case "$name" in

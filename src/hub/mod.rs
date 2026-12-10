@@ -19,7 +19,10 @@ mod workspace;
 
 pub use agents::Agents;
 pub use customize::Customize;
-pub use sessions::{short_title, RpcLine, SessionPreview, SessionView, Sessions, TranscriptEvent};
+pub use sessions::{
+    short_title, PromptQueue, QueueAction, RpcLine, SessionPreview, SessionView, Sessions,
+    SteerDelivery, TranscriptEvent,
+};
 pub use workspace::{Workspace, WorkspaceEvent};
 
 pub use crate::error::{Error, Result};

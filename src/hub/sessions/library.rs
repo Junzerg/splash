@@ -526,6 +526,7 @@ impl Sessions {
 
     pub async fn disconnect(&self, id: &str) -> Result<()> {
         let _guard = self.startup_lock.lock().await;
+        let _queue_guard = self.queue_lock.lock().await;
         if self.live.lock().get(id).is_some_and(|l| {
             matches!(
                 l.status,
@@ -536,6 +537,8 @@ impl Sessions {
                 "Stop the current turn before disconnecting.".into(),
             ));
         }
+        self.disarm_prompt_queue(id);
+        self.pause_prompt_queue(id).await?;
         let (done, wait) = tokio::sync::oneshot::channel();
         if self.send(id, SessionCmd::Disconnect(done)).is_ok() {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), wait).await;
@@ -575,6 +578,7 @@ impl Sessions {
 
     pub async fn restart(self: &Arc<Self>, id: &str) -> Result<()> {
         let _startup = self.startup_lock.lock().await;
+        let _queue_guard = self.queue_lock.lock().await;
         // Restart is a public lifecycle action. It may be the first command
         // after opening Splash, before `list` has populated the in-memory
         // records cache.
@@ -594,6 +598,7 @@ impl Sessions {
             ));
         }
         self.stop(id);
+        self.pause_prompt_queue(id).await?;
         self.store().await?.settle().await;
         self.start_live(id).await
     }

@@ -18,16 +18,17 @@ use std::time::{Duration, Instant};
 
 use agent_client_protocol::schema::v1::{
     CancelNotification, ClientCapabilities, ContentBlock, Implementation, InitializeRequest,
-    LoadSessionRequest, NewSessionRequest, PromptRequest, PromptResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
-    SelectedPermissionOutcome, SessionId, SetSessionConfigOptionRequest, SetSessionModeRequest,
-    TextContent,
+    InitializeResponse, LoadSessionRequest, NewSessionRequest, PromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    ResumeSessionRequest, SelectedPermissionOutcome, SessionId, SetSessionConfigOptionRequest,
+    SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, ConnectionTo, Responder, UntypedMessage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::mpsc;
+use tokio::sync::oneshot;
 
 use super::map::{Change, Transcript};
 use super::model::{Entry, SessionMeta};
@@ -62,6 +63,10 @@ pub enum SessionCmd {
         text: String,
         admitted: tokio::sync::oneshot::Sender<Result<(), String>>,
     },
+    Steer {
+        text: String,
+        done: oneshot::Sender<Result<SteerOutcome, String>>,
+    },
     Cancel,
     SetOption {
         id: String,
@@ -75,11 +80,44 @@ pub enum SessionCmd {
     Disconnect(tokio::sync::oneshot::Sender<()>),
 }
 
+#[derive(Clone, Copy)]
+pub enum SteerOutcome {
+    Injected,
+    TurnEnded,
+}
+
+#[derive(Clone, Copy)]
+enum Steering {
+    Prompt,
+    Extension,
+}
+
+impl Steering {
+    fn from_initialize(agent: &str, init: &InitializeResponse) -> Option<Self> {
+        if agent == "antigravity" {
+            let version = &init.agent_info.as_ref()?.version;
+            let mut parts = version.trim_start_matches('v').split('.');
+            let major = parts.next()?.parse::<u32>().ok()?;
+            let minor = parts.next()?.parse::<u32>().ok()?;
+            return ((major, minor) >= (1, 5)).then_some(Self::Prompt);
+        }
+        (matches!(agent, "claude" | "codex")
+            && init
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get("steering"))
+                .and_then(|steering| steering["supported"].as_bool())
+                == Some(true))
+        .then_some(Self::Extension)
+    }
+}
+
 /// Where a session's output goes. The app implements it with the EventBus
 /// and SQLite; tests record into memory.
 pub trait Sink: Send + Sync + 'static {
     fn changes(&self, key: &str, changes: Vec<Change>);
     fn status(&self, key: &str, status: Status, detail: Option<&str>, meta: &SessionMeta);
+    fn turn_settled(&self, _key: &str, _completed: bool) {}
     fn persist(&self, key: &str, entries: Vec<(usize, Entry)>);
     /// The agent's own session id, for `session/load` after a restart.
     fn agent_session(&self, key: &str, agent_session_id: &str);
@@ -120,6 +158,14 @@ type PromptFut = Pin<
             + Send,
     >,
 >;
+
+type SteerFut = Pin<Box<dyn std::future::Future<Output = Result<SteerOutcome, String>> + Send>>;
+
+struct PendingSteer {
+    result: SteerFut,
+    text: String,
+    done: oneshot::Sender<Result<SteerOutcome, String>>,
+}
 
 /// Start a session; returns the command channel. The task ends on
 /// `Shutdown`, when the agent exits, or when every sender is dropped.
@@ -278,6 +324,8 @@ async fn run(
                 return Err(agent_client_protocol::Error::invalid_params().data("This agent did not negotiate ACP v1"));
             }
             let caps = super::history::HistoryCapabilities::from(&init.agent_capabilities);
+            let steering = Steering::from_initialize(spec_agent.id, &init);
+            transcript.meta.can_steer = steering.is_some();
             if !spec.additional_directories.is_empty() && !caps.additional_directories {
                 return Err(agent_client_protocol::Error::invalid_params().data("This agent does not support the session's additional workspace folders."));
             }
@@ -319,6 +367,9 @@ async fn run(
             sink.status(&key, status, None, &transcript.meta);
 
             let mut prompt: Option<PromptFut> = None;
+            let mut finished_prompt = None;
+            let mut pending_steer: Option<PendingSteer> = None;
+            let mut stopping = false;
             let mut admission: Option<tokio::sync::oneshot::Sender<Result<(), String>>> = None;
             let mut turn_started = Instant::now();
             let mut permissions: HashMap<String, Responder<RequestPermissionResponse>> = HashMap::new();
@@ -374,45 +425,19 @@ async fn run(
                             return Ok(());
                         }
                     },
-                    result = async { prompt.as_mut().unwrap().await }, if prompt.is_some() => {
-                        prompt = None;
-                        let elapsed = turn_started.elapsed().as_secs_f64() * 1000.0;
-                        // An agent that closed its output can't read an answer, and
-                        // writing one to it would only break the connection.
-                        let gone = result.as_ref().is_err_and(agent_client_protocol::is_incoming_transport_closed);
-                        for (_, r) in permissions.drain() {
-                            if !gone {
-                                let _ = r.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
-                            }
+                    result = async { prompt.as_mut().unwrap().await }, if prompt.is_some() && finished_prompt.is_none() => {
+                        finished_prompt = Some(result);
+                        if finished_prompt.as_ref().is_some_and(|result| result.as_ref().is_err_and(agent_client_protocol::is_incoming_transport_closed)) {
+                            pending_steer = None;
                         }
-                        match result {
-                            Ok(resp) => {
-                                let reason = serde_json::to_value(resp.stop_reason).ok()
-                                    .and_then(|v| v.as_str().map(String::from))
-                                    .unwrap_or_else(|| "end_turn".into());
-                                transcript.end_turn(&reason, elapsed);
-                                status = Status::Idle;
-                                detail = None;
-                            }
-                            Err(e) if agent_client_protocol::is_incoming_transport_closed(&e) => {
-                                // The agent closed its output: Splash is stopping it,
-                                // or it is exiting and its exit status and stderr,
-                                // which say why, follow. The protocol error doesn't.
-                                if crate::procs::is_shutting_down() {
-                                    stopped_by_splash(&*sink, &key, &mut transcript, Some(elapsed));
-                                    return Ok(());
-                                }
-                                transcript.end_turn("error", elapsed);
-                                closed = Some(Instant::now());
-                            }
-                            Err(e) => {
-                                transcript.end_turn("error", elapsed);
-                                transcript.push(Entry::Error { text: e.to_string() });
-                                status = Status::Error;
-                                detail = Some(e.to_string());
-                            }
+                    }
+                    result = async { pending_steer.as_mut().unwrap().result.as_mut().await }, if pending_steer.is_some() => {
+                        let pending = pending_steer.take().unwrap();
+                        if matches!(result, Ok(SteerOutcome::Injected)) {
+                            transcript.user_message(&pending.text);
+                            flush(&*sink, &key, &mut transcript, false);
                         }
-                        sink.workspace_dirty(&key);
+                        let _ = pending.done.send(result);
                     }
                     Some(cmd) = cmds.recv() => match cmd {
                         SessionCmd::Prompt { text, admitted } => {
@@ -426,10 +451,26 @@ async fn run(
                             prompt = Some(Box::pin(cx.send_request(req).block_task()));
                             status = Status::Running;
                             detail = None;
+                            stopping = false;
                             admission = Some(admitted);
+                        }
+                        SessionCmd::Steer { text, done } => {
+                            if status == Status::AwaitingPermission {
+                                let _ = done.send(Err("Answer the permission request or queue your message.".into()));
+                            } else if status == Status::Idle || finished_prompt.is_some() {
+                                let _ = done.send(Ok(SteerOutcome::TurnEnded));
+                            } else if status != Status::Running || stopping || pending_steer.is_some() || closed.is_some() {
+                                let _ = done.send(Err("The agent cannot receive another steer right now.".into()));
+                            } else if let Some(method) = steering {
+                                let result = Box::pin(send_steer(cx.clone(), session_id.clone(), method, text.clone()));
+                                pending_steer = Some(PendingSteer { result, text, done });
+                            } else {
+                                let _ = done.send(Err("This agent does not support steering.".into()));
+                            }
                         }
                         SessionCmd::Cancel => {
                             if prompt.is_some() {
+                                stopping = true;
                                 let _ = cx.send_notification(CancelNotification::new(session_id.clone()));
                             }
                             for (id, r) in permissions.drain() {
@@ -495,9 +536,49 @@ async fn run(
                     }
                     else => break,
                 }
+                let mut settled = None;
+                if let Some(result) = finished_prompt.take_if(|_| pending_steer.is_none()) {
+                    prompt = None;
+                    let elapsed = turn_started.elapsed().as_secs_f64() * 1000.0;
+                    let gone = result.as_ref().is_err_and(agent_client_protocol::is_incoming_transport_closed);
+                    for (_, responder) in permissions.drain() {
+                        if !gone {
+                            let _ = responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
+                        }
+                    }
+                    match result {
+                        Ok(resp) => {
+                            let reason = stop_reason(&resp);
+                            transcript.end_turn(&reason, elapsed);
+                            status = Status::Idle;
+                            detail = None;
+                            settled = Some(reason == "end_turn" && !stopping);
+                        }
+                        Err(_) if gone => {
+                            if crate::procs::is_shutting_down() {
+                                stopped_by_splash(&*sink, &key, &mut transcript, Some(elapsed));
+                                return Ok(());
+                            }
+                            transcript.end_turn("error", elapsed);
+                            closed = Some(Instant::now());
+                            settled = Some(false);
+                        }
+                        Err(error) => {
+                            transcript.end_turn("error", elapsed);
+                            transcript.push(Entry::Error { text: error.to_string() });
+                            status = Status::Error;
+                            detail = Some(error.to_string());
+                            settled = Some(false);
+                        }
+                    }
+                    sink.workspace_dirty(&key);
+                }
                 if status != before {
                     flush(&*sink, &key, &mut transcript, false);
                     sink.status(&key, status, detail.as_deref(), &transcript.meta);
+                }
+                if let Some(completed) = settled {
+                    sink.turn_settled(&key, completed);
                 }
                 if let Some(admitted) = admission.take() {
                     let _ = admitted.send(Ok(()));
@@ -525,6 +606,62 @@ async fn run(
             Some(&e.to_string()),
             &SessionMeta::default(),
         );
+    }
+}
+
+fn stop_reason(response: &PromptResponse) -> String {
+    serde_json::to_value(response.stop_reason)
+        .ok()
+        .and_then(|value| value.as_str().map(String::from))
+        .unwrap_or_else(|| "end_turn".into())
+}
+
+async fn send_steer(
+    cx: ConnectionTo<Agent>,
+    session: SessionId,
+    steering: Steering,
+    text: String,
+) -> Result<SteerOutcome, String> {
+    let prompt = vec![ContentBlock::Text(TextContent::new(text))];
+    match steering {
+        Steering::Prompt => {
+            let response = cx
+                .send_request(PromptRequest::new(session, prompt))
+                .block_task()
+                .await
+                .map_err(|error| error.to_string())?;
+            if stop_reason(&response) == "end_turn" {
+                Ok(SteerOutcome::Injected)
+            } else {
+                Err(format!(
+                    "The agent ended the steer with {}.",
+                    stop_reason(&response)
+                ))
+            }
+        }
+        Steering::Extension => {
+            let request = UntypedMessage::new(
+                "_session/steering",
+                serde_json::json!({
+                    "sessionId": session,
+                    "prompt": prompt,
+                    "_meta": {"steering": {"idleBehavior": "promptRequired"}}
+                }),
+            )
+            .map_err(|error| error.to_string())?;
+            let result = tokio::time::timeout(
+                Duration::from_secs(15),
+                cx.send_request(request).block_task(),
+            )
+            .await
+            .map_err(|_| "The agent did not confirm the steer.".to_string())?
+            .map_err(|error| error.to_string())?;
+            match result["outcome"].as_str() {
+                Some("injected") => Ok(SteerOutcome::Injected),
+                Some("promptRequired") => Ok(SteerOutcome::TurnEnded),
+                _ => Err("The agent did not confirm that the message joined the turn.".into()),
+            }
+        }
     }
 }
 

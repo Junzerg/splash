@@ -5,6 +5,7 @@
   import Icon from "./Icon.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import SlashMenu from "./SlashMenu.svelte";
+  import PromptQueue from "./PromptQueue.svelte";
   import { api, type SessionView } from "../bindings";
   import { withKey } from "../lib/keybindings.svelte";
   import { registerComposer } from "../lib/focus";
@@ -20,6 +21,7 @@
   let menu: SlashMenu | undefined = $state();
   let lastId = "";
   let sending = $state<Record<string, boolean>>({});
+  let steerNotes = $state<Record<string, string>>({});
 
   $effect(() => input && registerComposer(input));
 
@@ -36,7 +38,13 @@
   });
 
   const busy = $derived(isBusy(session.status));
-  const archived = $derived(session.archived || session.source?.deleted);
+  const archived = $derived(session.archived || !!session.source?.deleted);
+  const queue = $derived(session.prompt_queue);
+  const slashWhileBusy = $derived(!!queue && busy && text.trimStart().startsWith("/"));
+  const queueMode = $derived(!!queue && (busy || (session.status === "idle" &&
+    queue.items.length > 0 && queue.phase === "waiting" && !text.trimStart().startsWith("/"))));
+  const submissionDisabled = $derived(serverUnavailable() || !text.trim() || archived ||
+    sending[session.id] || session.status === "starting" || slashWhileBusy || (busy && !queue));
   const project = $derived(projectById(session.project_id));
   const agent = $derived(agentById(session.agent_id));
 
@@ -57,13 +65,21 @@
     void tick().then(autosize);
   });
 
-  async function send() {
+  async function send(delivery: "default" | "steer" = "default") {
     const prompt = text.trim();
     const id = session.id;
-    if (serverUnavailable() || !prompt || busy || archived || sending[id] || session.status === "starting") return;
+    if (submissionDisabled) return;
     sending[id] = true;
+    delete steerNotes[id];
     try {
-      await api.send_prompt(id, prompt);
+      if (delivery === "steer") {
+        const result = await api.steer_prompt(id, prompt);
+        if (result === "queued") steerNotes[id] = "The turn ended. Your message was queued.";
+      } else if (queueMode) {
+        await api.update_prompt_queue(id, { kind: "add", text: prompt });
+      } else {
+        await api.send_prompt(id, prompt);
+      }
       if (app.view.kind === "session" && app.view.id === id) app.focusEntry = null;
       if (drafts[id]?.trim() === prompt) drafts[id] = "";
       if (session.id === id && text.trim() === prompt) text = "";
@@ -109,6 +125,7 @@
 </script>
 
 <div class="composer" data-testid="composer">
+  {#if queue}<PromptQueue {session} {queue} readonly={archived} />{/if}
   <SlashMenu bind:this={menu} {text} commands={session.meta.commands} oncomplete={complete} />
 
   <div class="box field-box" class:disabled={archived}>
@@ -125,11 +142,27 @@
       {placeholder}
     ></textarea>
     {#if busy}
+      {#if queueMode}
+        <button class="btn sm" type="button" data-testid="composer-queue-add" disabled={submissionDisabled}
+          onclick={() => send()}>Queue</button>
+      {/if}
+      {#if queue && session.meta.can_steer}
+        <button class="btn sm" type="button" data-testid="composer-steer"
+          disabled={submissionDisabled || session.status !== "running"} onclick={() => send("steer")}>Steer</button>
+      {/if}
       <IconButton data-testid="composer-stop" class="stop" size="sm" icon="stop" title={withKey("Stop", "session.stop")} label="Stop" disabled={serverUnavailable()} onclick={stop} />
+    {:else if queueMode}
+      <button class="btn sm" type="button" data-testid="composer-queue-add" disabled={submissionDisabled}
+        onclick={() => send()}>Queue</button>
     {:else}
-      <IconButton data-testid="composer-send" size="sm" icon="send" title="Send (⏎)" label="Send" disabled={serverUnavailable() || !text.trim() || archived || sending[session.id] || session.status === "starting"} onclick={send} />
+      <IconButton data-testid="composer-send" size="sm" icon="send" title="Send (⏎)" label="Send" disabled={submissionDisabled} onclick={() => send()} />
     {/if}
   </div>
+  {#if slashWhileBusy}
+    <p class="submission-note" data-testid="composer-slash-busy" role="status">Slash commands can be sent once the current turn finishes.</p>
+  {:else if steerNotes[session.id]}
+    <p class="submission-note" role="status">{steerNotes[session.id]}</p>
+  {/if}
 
   <!-- One row under the box: reconnect (when stopped), how the agent may act,
        where it works, then the model and how hard it thinks. -->
@@ -174,6 +207,7 @@
   }
   .box.disabled { opacity: 0.6; }
   textarea { resize: none; line-height: var(--lh-base); padding: 1px 0; max-height: 40vh; }
+  .submission-note { margin: 4px 0 0; padding: 0 2px; font-size: var(--fs-sm); color: var(--muted); }
   .box :global(.stop) { color: var(--err); }
   .box :global(.stop:is(:hover, :focus-visible)) { background: var(--del-bg); color: var(--err); }
   .controls { display: flex; align-items: center; gap: 2px; margin-top: 6px; padding: 0 2px; min-height: var(--control-h-xs); }

@@ -181,6 +181,23 @@ impl RustMigration for SessionLibrary {
     }
 }
 
+struct PendingPrompts;
+impl RustMigration for PendingPrompts {
+    fn version(&self) -> &str {
+        "20261210000001"
+    }
+    fn name(&self) -> &str {
+        "pending_prompts"
+    }
+    fn up(&self, _driver: Driver) -> Vec<String> {
+        vec!["CREATE TABLE pending_prompts (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+            queue TEXT NOT NULL
+        )"
+        .into()]
+    }
+}
+
 struct Schema;
 struct Settings;
 struct SessionUsage;
@@ -302,6 +319,31 @@ pub struct Store {
 }
 
 impl Store {
+    pub async fn pending_prompts(&self) -> Result<Vec<(String, String)>> {
+        sqlx::query_as("SELECT session_id, queue FROM pending_prompts")
+            .fetch_all(self.db.pool())
+            .await
+            .map_err(err)
+    }
+
+    pub async fn set_pending_prompts(&self, id: &str, queue: Option<&str>) -> Result<()> {
+        if let Some(queue) = queue {
+            sqlx::query("INSERT INTO pending_prompts (session_id, queue) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET queue = excluded.queue")
+                .bind(id)
+                .bind(queue)
+                .execute(self.db.pool())
+                .await
+                .map_err(err)?;
+        } else {
+            sqlx::query("DELETE FROM pending_prompts WHERE session_id = ?")
+                .bind(id)
+                .execute(self.db.pool())
+                .await
+                .map_err(err)?;
+        }
+        Ok(())
+    }
+
     /// Open (creating if needed) and migrate. Must run inside a tokio runtime.
     pub async fn open(path: &std::path::Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -326,6 +368,7 @@ impl Store {
             Box::new(SessionUsage),
             Box::new(SessionLibrary),
             Box::new(SessionLifecycle),
+            Box::new(PendingPrompts),
         ];
         db.migrator(std::path::PathBuf::from("migrations"))
             .run_rust(&migrations, Driver::Sqlite)

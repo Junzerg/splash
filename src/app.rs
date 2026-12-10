@@ -15,8 +15,8 @@ use crate::github::{
     Github, GithubCatalog, GithubComments, GithubItem, GithubKind, GithubPage, GithubSearch,
 };
 use crate::hub::{
-    Agents, Customize, Hub, RpcLine, SessionView, Sessions, TranscriptEvent, Workspace,
-    WorkspaceEvent,
+    Agents, Customize, Hub, QueueAction, RpcLine, SessionView, Sessions, SteerDelivery,
+    TranscriptEvent, Workspace, WorkspaceEvent,
 };
 use crate::store::{Isolation, Project};
 use crate::terminal::{TermAttach, TermEvent};
@@ -364,8 +364,21 @@ async fn send_prompt(ctx: Ctx, id: String, text: String) -> elyra::Result<()> {
 }
 
 #[command]
+async fn update_prompt_queue(ctx: Ctx, id: String, action: QueueAction) -> elyra::Result<()> {
+    Ok(ctx
+        .get::<Sessions>()
+        .update_prompt_queue(&id, action)
+        .await?)
+}
+
+#[command]
+async fn steer_prompt(ctx: Ctx, id: String, text: String) -> elyra::Result<SteerDelivery> {
+    Ok(ctx.get::<Sessions>().steer_prompt(&id, &text).await?)
+}
+
+#[command]
 async fn cancel(ctx: Ctx, id: String) -> elyra::Result<()> {
-    Ok(ctx.get::<Sessions>().cancel(&id)?)
+    Ok(ctx.get::<Sessions>().cancel(&id).await?)
 }
 
 #[command]
@@ -618,6 +631,8 @@ pub fn build_with_sessions(
             open_session,
             session_transcript,
             send_prompt,
+            update_prompt_queue,
+            steer_prompt,
             cancel,
             resolve_permission,
             set_option,

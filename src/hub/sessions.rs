@@ -22,6 +22,8 @@ use crate::worktree;
 
 mod library;
 pub use library::SessionPreview;
+mod pending;
+pub use pending::{PromptQueue, QueueAction, SteerDelivery};
 
 /// A session as the UI sees it: the stored record plus live state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -31,6 +33,8 @@ pub struct SessionView {
     pub status: Status,
     pub detail: Option<String>,
     pub meta: SessionMeta,
+    #[serde(default)]
+    pub prompt_queue: PromptQueue,
 }
 
 /// Pushed on `transcript`: one flush worth of changes for one session.
@@ -61,6 +65,7 @@ struct Live {
     status: Status,
     detail: Option<String>,
     meta: SessionMeta,
+    queue_ready: bool,
 }
 
 /// Owns a just-claimed live slot until an actor takes it over. Starting an
@@ -106,6 +111,8 @@ pub struct Sessions {
     loaded: OnceCell<()>,
     records: Mutex<HashMap<String, SessionRecord>>,
     live: Mutex<HashMap<String, Live>>,
+    prompt_queues: Mutex<HashMap<String, PromptQueue>>,
+    queue_lock: tokio::sync::Mutex<()>,
     mirrors: Mutex<HashMap<String, TranscriptSnapshot>>,
     rpc: Mutex<HashMap<String, VecDeque<RpcLine>>>,
     watching_rpc: Mutex<HashSet<String>>,
@@ -128,6 +135,8 @@ impl Sessions {
             loaded: OnceCell::new(),
             records: Mutex::default(),
             live: Mutex::default(),
+            prompt_queues: Mutex::default(),
+            queue_lock: tokio::sync::Mutex::new(()),
             mirrors: Mutex::default(),
             rpc: Mutex::default(),
             watching_rpc: Mutex::default(),
@@ -148,6 +157,11 @@ impl Sessions {
         self.loaded
             .get_or_try_init(|| async {
                 let sessions = store.sessions().await?;
+                let queues = store.pending_prompts().await?;
+                *self.prompt_queues.lock() = queues
+                    .into_iter()
+                    .map(|(id, json)| Ok((id, PromptQueue::recover(&json)?)))
+                    .collect::<Result<_>>()?;
                 let mut records = self.records.lock();
                 let mut auto = self.auto_titled.lock();
                 for r in sessions {
@@ -204,6 +218,7 @@ impl Sessions {
         // records the session. Keep removal on that same lifecycle seam so it
         // cannot delete the project between those steps.
         let _lifecycle = self.startup_lock.lock().await;
+        let _queue = self.queue_lock.lock().await;
         let store = self.store().await?;
         let ids: Vec<String> = self
             .records
@@ -215,6 +230,7 @@ impl Sessions {
         for sid in ids {
             self.stop(&sid);
             self.records.lock().remove(&sid);
+            self.prompt_queues.lock().remove(&sid);
         }
         store.remove_project(id).await
     }
@@ -245,17 +261,20 @@ impl Sessions {
     }
 
     fn view(&self, record: SessionRecord) -> SessionView {
+        let prompt_queue = self.prompt_queue(&record.id);
         let mut view = match self.live.lock().get(&record.id) {
             Some(l) => SessionView {
                 status: l.status,
                 detail: l.detail.clone(),
                 meta: l.meta.clone(),
+                prompt_queue,
                 record,
             },
             None => SessionView {
                 status: Status::Exited,
                 detail: None,
                 meta: SessionMeta::default(),
+                prompt_queue,
                 record,
             },
         };
@@ -400,6 +419,7 @@ impl Sessions {
                     status: Status::Starting,
                     detail: None,
                     meta: SessionMeta::default(),
+                    queue_ready: false,
                 },
             );
         }
@@ -531,7 +551,11 @@ impl Sessions {
                 Some((Status::Starting, _)) if tokio::time::Instant::now() < deadline => {
                     tokio::time::sleep(std::time::Duration::from_millis(25)).await;
                 }
-                Some((Status::Running | Status::AwaitingPermission, _)) => return Err(Error::Other("The agent is already working. Wait for this turn to finish.".into())),
+                Some((Status::Running | Status::AwaitingPermission, _)) => return Err(Error::Other(if text.starts_with('/') {
+                    pending::SLASH_WHILE_BUSY
+                } else {
+                    "The agent is already working. Wait for this turn to finish."
+                }.into())),
                 Some((_, detail)) => return Err(Error::Other(detail.unwrap_or_else(|| "Could not reconnect the saved conversation. Retry or start a separate session.".into()))),
                 None => return Err(Error::Other("The session stopped before the message could be sent.".into())),
             }
@@ -573,8 +597,12 @@ impl Sessions {
         Ok(())
     }
 
-    pub fn cancel(&self, id: &str) -> Result<()> {
-        self.send(id, SessionCmd::Cancel)
+    pub async fn cancel(&self, id: &str) -> Result<()> {
+        let _guard = self.queue_lock.lock().await;
+        self.disarm_prompt_queue(id);
+        let result = self.send(id, SessionCmd::Cancel);
+        self.pause_prompt_queue(id).await?;
+        result
     }
 
     pub fn resolve_permission(
@@ -681,7 +709,9 @@ impl Sessions {
         self.store().await?;
         let record = self.record(id)?;
         self.remove_worktree(&record, force).await?;
+        let _queue_guard = self.queue_lock.lock().await;
         self.stop(id);
+        self.pause_prompt_queue(id).await?;
         self.store().await?.set_archived(id, true).await?;
         self.update_record(id, |r| {
             r.archived = true;
@@ -698,9 +728,11 @@ impl Sessions {
         if let Ok(record) = self.record(id) {
             self.remove_worktree(&record, force).await?;
         }
+        let _queue_guard = self.queue_lock.lock().await;
         self.stop(id);
         self.store().await?.delete_session(id).await?;
         self.records.lock().remove(id);
+        self.prompt_queues.lock().remove(id);
         self.mirrors.lock().remove(id);
         self.rpc.lock().remove(id);
         self.auto_titled.lock().remove(id);
@@ -802,6 +834,9 @@ impl Sink for Sessions {
             let info_changed =
                 meta.info_revision != 0 && l.meta.info_revision != meta.info_revision;
             l.status = status;
+            if status != Status::Idle || before == Status::Starting {
+                l.queue_ready = status == Status::Idle;
+            }
             l.detail = detail.map(String::from);
             // A broken transport can report empty meta; keep the last known
             // pickers and source information until an actual update arrives.
@@ -1002,6 +1037,23 @@ impl Sink for ActiveSink {
     }
     fn status(&self, key: &str, status: Status, detail: Option<&str>, meta: &SessionMeta) {
         self.forward(|s| s.status(key, status, detail, meta));
+        if matches!(status, Status::Error | Status::Exited) && self.active.load(Ordering::Acquire) {
+            self.sessions.schedule_queue_pause(key, &self.active);
+        }
+    }
+    fn turn_settled(&self, key: &str, completed: bool) {
+        self.forward(|s| {
+            if let Some(live) = s.live.lock().get_mut(key) {
+                live.queue_ready = completed && live.status == Status::Idle;
+            }
+        });
+        if self.active.load(Ordering::Acquire) {
+            if completed {
+                self.sessions.schedule_prompt_queue(key);
+            } else {
+                self.sessions.schedule_queue_pause(key, &self.active);
+            }
+        }
     }
     fn persist(&self, key: &str, entries: Vec<(usize, Entry)>) {
         self.forward(|s| s.persist(key, entries));

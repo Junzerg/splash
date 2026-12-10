@@ -73,6 +73,9 @@ async fn main() {
     let apply_diffs = args.iter().any(|s| s == "--apply-diffs");
     let exit_mid_turn: Option<usize> = option("--exit-mid-turn").and_then(|n| n.parse().ok());
     let hold_after_cancel: Option<u64> = option("--hold-after-cancel").and_then(|n| n.parse().ok());
+    let mut hold_first_prompt = option("--hold-first-prompt");
+    let steer_outcome = option("--steer-outcome");
+    let agy_steering = args.iter().any(|s| s == "--agy-steering");
     let wait_initialize = option("--wait-initialize");
     let mut first_turn = true;
     let required_root = option("--require-root");
@@ -133,7 +136,13 @@ async fn main() {
             .map(|(_, line)| response_to(&line["id"]))
             .unwrap_or(json!({}))
     };
-    let init = result_of("initialize");
+    let mut init = result_of("initialize");
+    if steer_outcome.is_some() {
+        init["_meta"]["steering"]["supported"] = json!(true);
+    }
+    if agy_steering {
+        init["agentInfo"] = json!({"name":"Antigravity ACP Server","version":"1.5.27"});
+    }
     let new_session = result_of("session/new");
     // Updates the agent sent while creating the session, before and after its
     // result and before the first prompt (notices, command lists).
@@ -344,6 +353,37 @@ async fn main() {
             ),
             "session/prompt" => {
                 let sid = msg["params"]["sessionId"].clone();
+                if let Some(path) = hold_first_prompt.take() {
+                    send(json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId":sid,"update":{"sessionUpdate":"agent_message_chunk",
+                        "content":{"type":"text","text":"I’ll inspect the calculator and verify the result."}}
+                    }}));
+                    let mut cancelled = false;
+                    while !std::path::Path::new(&path).exists() {
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_millis(20)) => {},
+                            Some(next) = rx.recv() => {
+                                match next["method"].as_str() {
+                                    Some("session/cancel") => { cancelled = true; break; }
+                                    Some("_session/steering") if steer_outcome.is_some() => {
+                                        send(json!({"jsonrpc":"2.0", "id":next["id"], "result":{"outcome":steer_outcome}}));
+                                    }
+                                    Some("session/prompt") if agy_steering => {
+                                        send(json!({"jsonrpc":"2.0", "id":next["id"], "result":{"stopReason":"end_turn"}}));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            else => return,
+                        }
+                    }
+                    if cancelled {
+                        send(
+                            json!({"jsonrpc":"2.0", "id":id, "result":{"stopReason":"cancelled"}}),
+                        );
+                        continue;
+                    }
+                }
                 let exit_after = exit_mid_turn.filter(|_| std::mem::take(&mut first_turn));
                 let Some(turn) = turns.next() else {
                     send(json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn"}}));

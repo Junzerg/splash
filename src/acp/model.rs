@@ -174,6 +174,8 @@ pub struct SessionMeta {
     /// True when `options` holds legacy modes (changed via `session/set_mode`).
     pub legacy_modes: bool,
     pub commands: Vec<SlashCommand>,
+    #[serde(default)]
+    pub can_steer: bool,
     pub usage: Option<Usage>,
     pub title: Option<String>,
     #[serde(default)]
