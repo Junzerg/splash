@@ -419,6 +419,17 @@ The first build compiles all Rust dependencies and takes a few minutes. In the a
 
 Data lives in `~/Library/Application Support/Splash`. Set `SPLASH_DATA_DIR` to use another folder.
 
+## Splash for iPhone
+
+The [iPhone design](docs/iphone-app-plan.md) describes the native SwiftUI
+workspace for remote sessions, conversations, and approvals. The Xcode target
+currently contains the launch scaffold. See the [current handoff](docs/iphone-app-handoff.md)
+for the next implementation step.
+
+From a Splash session on a Mac with Xcode, run `just ios-build` to compile or
+`just ios-test` to verify the scaffold. The native tests use a disposable
+background simulator and reclaim it when they finish.
+
 ## Run as a web app over SSH
 
 Run `splash-server` on the machine that owns your repositories and agent logins.

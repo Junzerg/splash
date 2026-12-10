@@ -2,6 +2,9 @@
 
 Sanitized living design, deployment, and relay document for running Splash as a lightweight dual-host remote coding workbench across **MacBook** (Swift / iOS builds + `xcrun simctl` screenshots) and **peng-nuc** (Linux full-stack development), accessed via Chrome / iPad over `https://splash.junzerg.cn`.
 
+The [iPhone app plan](iphone-app-plan.md) describes how the Mac workbench
+builds and tests the iOS client and how the owner distributes it via TestFlight.
+
 > **Security note**: Never commit real tokens, passwords, TOTP secrets, or private keys to this file or any template under `deploy/`.
 
 ---
@@ -32,7 +35,7 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
 3. **Tunnel**: `frpc 0.61.1` on both `peng-nuc` and `MacBook`, connecting to existing `frps 0.61.1` (`junzerg.cn:7000`) with `transport.tls.enable = true` and `transport.useEncryption = true`.
 4. **MacBook power policy**: Plugged in (`AC`) + lid open + automatic display sleep/lock (`pmset -c sleep 0 standby 0 autopoweroff 0 tcpkeepalive 1`, `displaysleep 10`).
 5. **Multi-host UI**: Same-origin lightweight Host Shell (`deploy/host-shell/`) with kept-alive iframes, `postMessage` status/attention badges, `Alt+1`/`Alt+2` host switching, hash sync (`#nuc/...`, `#mac/...`), `< 860px` collapsible mobile/iPad left drawer, and workspace PNG/JPG/WebP/GIF preview for `xcrun simctl` screenshots.
-6. **Future Phase 6**: Optional thin `SwiftUI + WKWebView` macOS native shell using `Authorization: Bearer <token>` and `/__server/state` summaries (`busy_count`, `attention_count`) implemented in Phase 2.
+6. **Planned macOS client**: A separate `SwiftUI + WKWebView` remote client for the Mac, using `Authorization: Bearer <token>` and the `/__server/state` summaries (`busy_count`, `attention_count`) implemented in Phase 2.
 
 ---
 
@@ -101,7 +104,7 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
 - [ ] Rebuild `splash-server` on MacBook and peng-nuc from `dev/junzerg` and restart the service (the frontend is embedded in the binary)
 - [ ] Optional: `transport.useCompression = true` in both `frpc.toml`, then restart `splash-frpc`, to compress the cloud-to-home leg; not needed when the home uplink is fast
 
-### Milestone 3 (Phase 6, Optional): SwiftUI + `WKWebView` Mac Client
+### Milestone 3 (Phase 6): SwiftUI + `WKWebView` macOS Client
 - [ ] Thin macOS wrapper connecting directly to `http://127.0.0.1:4780` (MacBook) and `https://splash.junzerg.cn/hosts/nuc/` (`peng-nuc`) with Keychain tokens & `MenuBarExtra` status
 
 ---

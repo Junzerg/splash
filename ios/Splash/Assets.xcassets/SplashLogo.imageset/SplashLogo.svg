@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#0A0A0B"/>
+  <rect x=".08" y=".08" width="63.84" height="63.84" rx="13.92" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width=".16"/>
+  <!-- The SplashMark at 86%: 63% of the tile, centred halfway between its
+       bounding-box centre and its visual mass, so the heavy bulb sits mid-tile. -->
+  <g id="mark" transform="translate(32 32) scale(.86) translate(-32.1 -33.65)" fill="#FACC15">
+    <path d="M32 10 C32 10, 47 25, 47 35 C47 44, 40.3 51, 32 51 C23.7 51, 17 44, 17 35 C17 25, 32 10, 32 10Z"/>
+    <circle cx="12" cy="44" r="3.2"/>
+    <circle cx="53" cy="41" r="2.4"/>
+    <circle cx="47" cy="54" r="1.8"/>
+    <circle cx="17" cy="55" r="1.6"/>
+  </g>
+</svg>

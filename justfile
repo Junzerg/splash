@@ -146,6 +146,18 @@ serve *ARGS: frontend
 server-build: frontend
     cargo build --release --no-default-features --bin splash-server
 
+# Build the iPhone client with Xcode on macOS.
+[group('build')]
+[macos]
+ios-build:
+    xcodebuild -project ios/Splash.xcodeproj -scheme Splash -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios build
+
+# Run native UI tests on a temporary headless iPhone simulator.
+[group('qa')]
+[macos]
+ios-test:
+    node --experimental-strip-types e2e/scripts/test-ios.ts
+
 # Drive one agent headless over ACP; --record NAME writes fixtures/<agent>/NAME.jsonl
 [group('harness')]
 spike agent dir prompt *FLAGS:

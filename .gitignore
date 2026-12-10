@@ -8,3 +8,6 @@ __pycache__/
 
 # Local Apple signing credentials; never commit.
 /signing/
+
+# Local Xcode user settings
+/ios/**/xcuserdata/

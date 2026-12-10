@@ -17,6 +17,17 @@ and `python3 scripts/test-server-http.py target/debug/splash-server` after build
 the binary. Verify reconnects against an isolated server; do not interrupt the
 user's normal server or agents.
 
+## iPhone development
+
+Use the Mac workbench session and command-line builds, tests, and screenshots
+described in [the iPhone plan](docs/iphone-app-plan.md). Keep Simulator.app closed.
+Read and update the [iPhone handoff](docs/iphone-app-handoff.md) for each phase.
+Use `just ios-test` for native UI verification. It creates and deletes its own
+background simulator. Before handing work back, shut down any simulator you
+booted manually for the task and verify it is no longer running. Use the owner's
+iPhone only for acceptance or debugging that requires their participation.
+Upload for TestFlight internal testing after the owner accepts the build.
+
 ## Test ids
 
 Browser tests find elements by test id, not by visible text or CSS classes, so
