@@ -30,6 +30,10 @@ const LOGIN_MAX_FAILURES: usize = 5;
 
 const CSP_STRICT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const CSP_SAME_ORIGIN_FRAME: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
+/// No answer is stored, unless it is a content-hashed asset.
+const NO_STORE: &str = "no-store";
+/// Assets are served only after sign-in, so only that browser may keep them.
+const ASSET_CACHE: &str = "private, max-age=31536000, immutable";
 
 struct RequestPermits {
     commands: Arc<tokio::sync::Semaphore>,
@@ -558,6 +562,8 @@ impl WebServer {
 
     pub async fn handle(&self, mut request: Request<Vec<u8>>) -> Response<Vec<u8>> {
         let csp = self.csp_header();
+        // Set by the last branch when it routed a content-hashed asset.
+        let mut hashed_asset = false;
         let response = if let Err(message) = self.check_origin(&request) {
             response(StatusCode::FORBIDDEN, "text/plain", message)
         } else if request.body().len() as u64 > MAX_BODY {
@@ -709,9 +715,17 @@ impl WebServer {
                     "Unknown server endpoint",
                 )
             } else {
-                // Cached HTML must never carry stale initialization state.
-                request.headers_mut().remove("if-none-match");
-                request.headers_mut().remove("if-modified-since");
+                // Cached HTML must never carry stale initialization state, and
+                // a command's answer must never be replayed: neither keeps a
+                // validator. The shell also serves content-hashed assets, which
+                // never change; those keep their `ETag`, so a revalidation is
+                // answered with `304` instead of the body.
+                hashed_asset = matches!(request.method().as_str(), "GET" | "HEAD")
+                    && elyra::assets::is_fingerprinted(&path);
+                if !hashed_asset {
+                    request.headers_mut().remove("if-none-match");
+                    request.headers_mut().remove("if-modified-since");
+                }
                 let renew_cookie = if path == "/" && self.authenticated_by_cookie(&request) {
                     self.auth_cookie_header(&request)
                 } else {
@@ -743,11 +757,19 @@ impl WebServer {
                     body.into_owned()
                 };
                 parts.headers.remove("content-length");
-                parts.headers.remove("etag");
+                if !hashed_asset {
+                    parts.headers.remove("etag");
+                }
                 Response::from_parts(parts, bytes)
             }
         };
-        secure_headers(response, csp)
+        // A missing asset describes this deployment, not a file to keep.
+        let keepable = hashed_asset
+            && matches!(
+                response.status(),
+                StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::NOT_MODIFIED
+            );
+        secure_headers(response, csp, if keepable { ASSET_CACHE } else { NO_STORE })
     }
 }
 
@@ -771,13 +793,20 @@ fn response(
         .insert("content-type", http::HeaderValue::from_static(content_type));
     r
 }
-fn secure_headers(mut response: Response<Vec<u8>>, csp: &'static str) -> Response<Vec<u8>> {
+fn secure_headers(
+    mut response: Response<Vec<u8>>,
+    csp: &'static str,
+    cache_control: &'static str,
+) -> Response<Vec<u8>> {
     let headers = response.headers_mut();
     headers.insert(
         "content-security-policy",
         http::HeaderValue::from_static(csp),
     );
-    headers.insert("cache-control", http::HeaderValue::from_static("no-store"));
+    headers.insert(
+        "cache-control",
+        http::HeaderValue::from_static(cache_control),
+    );
     headers.insert(
         "x-content-type-options",
         http::HeaderValue::from_static("nosniff"),

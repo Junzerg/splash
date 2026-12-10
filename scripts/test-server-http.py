@@ -4,6 +4,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -48,14 +49,34 @@ with tempfile.TemporaryDirectory(prefix='splash-http-') as directory:
         with browser.open(url + '/__server/state', timeout=5) as response:
             assert json.load(response)['name'] == 'HTTP test'
         with browser.open(url, timeout=5) as response:
-            assert b'/server-bridge.js' in response.read()
+            page = response.read()
+            assert b'/server-bridge.js' in page
+            assert response.headers['Cache-Control'] == 'no-store'
+        # The page is never stored. Its content-hashed script is kept by the
+        # browser and revalidates with 304 instead of its body (needs a frontend build).
+        cached = ''
+        script = re.search(rb'"\./(assets/[^"]+\.js)"', page)
+        if script:
+            asset = f'{url}/{script.group(1).decode()}'
+            with browser.open(asset, timeout=5) as response:
+                policy = response.headers['Cache-Control']
+                etag = response.headers['ETag']
+            assert policy == 'private, max-age=31536000, immutable', policy
+            try:
+                browser.open(urllib.request.Request(asset, headers={'If-None-Match': etag}), timeout=5)
+                raise AssertionError('Expected 304 for a matching validator')
+            except urllib.error.HTTPError as error:
+                assert error.code == 304
+                assert error.headers['ETag'] == etag
+                assert error.headers['Cache-Control'] == policy
+            cached = 'hashed asset caching, '
         bad = urllib.request.Request(url + '/__server/state', headers={'Origin': 'https://other.example'})
         try:
             browser.open(bad, timeout=5)
             raise AssertionError('Foreign origin was accepted')
         except urllib.error.HTTPError as error:
             assert error.code == 403
-        print('HTTP server: login, authenticated assets/state, origin checks and headless startup passed')
+        print(f'HTTP server: login, authenticated assets/state, {cached}origin checks and headless startup passed')
     finally:
         process.terminate()
         process.wait(timeout=10)

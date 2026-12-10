@@ -18,12 +18,16 @@ struct TestServer {
 }
 impl TestServer {
     fn new() -> Self {
+        Self::with(|_| {})
+    }
+    fn with(tune: impl FnOnce(&mut Options)) -> Self {
         let dir = std::env::temp_dir().join(splash::store::new_id("splash-server-test"));
-        let app = WebServer::new(&Options {
+        let mut options = Options {
             data_dir: dir.clone(),
             ..Options::default()
-        })
-        .unwrap();
+        };
+        tune(&mut options);
+        let app = WebServer::new(&options).unwrap();
         let token = std::fs::read_to_string(dir.join("server.token")).unwrap();
         Self { dir, app, token }
     }
@@ -186,6 +190,25 @@ fn header(response: &[u8], name: &str) -> String {
         .map(|(_, value)| value.trim().to_owned())
         .unwrap()
 }
+
+fn response_header(response: &http::Response<Vec<u8>>, name: &str) -> String {
+    response
+        .headers()
+        .get(name)
+        .map(|value| value.to_str().unwrap().to_owned())
+        .unwrap_or_default()
+}
+
+/// The first script the built page loads, such as `/assets/index-B6b7THef.js`.
+/// Its name carries a content hash. `None` without a frontend build.
+fn hashed_script(page: &[u8]) -> Option<String> {
+    let page = String::from_utf8_lossy(page);
+    let start = page.find("\"./assets/")? + 2;
+    let end = start + page[start..].find('"')?;
+    Some(page[start..end].to_owned())
+}
+
+const ASSET_CACHE: &str = "private, max-age=31536000, immutable";
 
 fn command_request(
     port: u16,
@@ -413,6 +436,85 @@ async fn different_servers_can_share_a_browser_cookie_jar() {
             .insert("cookie", cookies.join("; ").parse().unwrap());
         assert_eq!(s.app.handle(request).await.status(), StatusCode::OK);
     }
+}
+
+/// Opening the server again must not download the frontend once more: the
+/// browser keeps content-hashed assets and revalidates them with `304`. The
+/// page, API answers and errors are never stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn browsers_keep_hashed_assets_and_nothing_else() {
+    let s = TestServer::new();
+    let page = s.app.handle(s.request("/", "GET", true, vec![])).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    for path in ["/", "/icon.svg", "/server-bridge.js", "/__server/state"] {
+        let res = s.app.handle(s.request(path, "GET", true, vec![])).await;
+        assert_eq!(response_header(&res, "cache-control"), "no-store", "{path}");
+        assert!(res.headers().get("etag").is_none(), "{path}");
+    }
+
+    let Some(script) = hashed_script(page.body()) else {
+        eprintln!("no frontend build: hashed asset checks skipped");
+        return;
+    };
+    let get = |path: &str| s.request(path, "GET", true, vec![]);
+    let first = s.app.handle(get(&script)).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(response_header(&first, "cache-control"), ASSET_CACHE);
+    assert!(!response_header(&first, "content-security-policy").is_empty());
+    let etag = response_header(&first, "etag");
+    assert!(etag.starts_with('"'), "a quoted validator: {etag}");
+
+    // The browser still has this build: no body, the same validator and policy.
+    let mut revalidate = get(&script);
+    revalidate
+        .headers_mut()
+        .insert("if-none-match", etag.parse().unwrap());
+    let unchanged = s.app.handle(revalidate).await;
+    assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+    assert!(unchanged.body().is_empty());
+    assert_eq!(response_header(&unchanged, "etag"), etag);
+    assert_eq!(response_header(&unchanged, "cache-control"), ASSET_CACHE);
+
+    // It has another build's copy: the whole asset again.
+    let mut stale = get(&script);
+    stale
+        .headers_mut()
+        .insert("if-none-match", "\"another-build\"".parse().unwrap());
+    let full = s.app.handle(stale).await;
+    assert_eq!(full.status(), StatusCode::OK);
+    assert_eq!(full.body(), first.body());
+    assert_eq!(response_header(&full, "cache-control"), ASSET_CACHE);
+
+    // An asset that does not exist, and a signed-out request, are not kept.
+    let missing = s.app.handle(get("/assets/missing-1234567890.js")).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response_header(&missing, "cache-control"), "no-store");
+    let signed_out = s.app.handle(s.request(&script, "GET", false, vec![])).await;
+    assert_eq!(signed_out.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response_header(&signed_out, "cache-control"), "no-store");
+}
+
+/// The same behind a reverse proxy that mounts the server under a base path.
+#[tokio::test(flavor = "multi_thread")]
+async fn hashed_assets_are_cacheable_under_a_base_path() {
+    let s = TestServer::with(|options| options.base_path = "/hosts/nuc".into());
+    let page = s
+        .app
+        .handle(s.request("/hosts/nuc/", "GET", true, vec![]))
+        .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(response_header(&page, "cache-control"), "no-store");
+    let Some(script) = hashed_script(page.body()) else {
+        eprintln!("no frontend build: hashed asset checks skipped");
+        return;
+    };
+    let asset = s
+        .app
+        .handle(s.request(&format!("/hosts/nuc{script}"), "GET", true, vec![]))
+        .await;
+    assert_eq!(asset.status(), StatusCode::OK);
+    assert_eq!(response_header(&asset, "cache-control"), ASSET_CACHE);
+    assert!(response_header(&asset, "etag").starts_with('"'));
 }
 
 /// A window loads its state with commands, then starts polling for events. An

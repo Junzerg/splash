@@ -442,7 +442,10 @@ The server binds only to loopback and requires a token. Login uses an HttpOnly,
 SameSite cookie; foreign origins and non-loopback Host headers are rejected.
 This is a personal, single-user service intended for SSH forwarding, not a public
 or multi-user web deployment. Several hosts can use different local tunnel ports;
-each server keeps its own login cookie and database.
+each server keeps its own login cookie and database. The page and every API
+answer are sent with `Cache-Control: no-store`; the frontend's content-hashed
+files may be kept by the signed-in browser, so opening the server again
+downloads little.
 
 `--port`, `--data-dir`, `--name`, `--help` and `--version` are available. The default
 data folder is `SplashServer` under the OS data directory, separate from the
