@@ -74,6 +74,19 @@
     }
   }
 
+  function terminalFontSize() {
+    const scale = Number(getComputedStyle(document.documentElement).getPropertyValue("--text-scale")) || 1;
+    return 12.5 * scale;
+  }
+
+  export function refreshTerminalFontSizes() {
+    const fontSize = terminalFontSize();
+    for (const inst of instances.values()) {
+      inst.term.options.fontSize = fontSize;
+      if (inst.el.isConnected) inst.fit.fit();
+    }
+  }
+
   async function attach(id: string, inst: Instance): Promise<boolean> {
     if (!isCurrent(id, inst)) return false;
     inst.fit.fit();
@@ -112,7 +125,7 @@
     el.className = "xterm-host";
     const term = new Terminal({
       fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Menlo, monospace',
-      fontSize: 12.5,
+      fontSize: terminalFontSize(),
       lineHeight: 1.25,
       cursorBlink: true,
       allowProposedApi: false,

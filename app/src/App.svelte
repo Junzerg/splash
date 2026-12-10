@@ -35,8 +35,10 @@
   import { refreshWorkspace } from './lib/workspace.svelte';
   import { reconnectTerminals } from './components/TerminalPane.svelte';
   import { installTheme } from "./lib/theme.svelte";
+  import { installFontSize } from "./lib/font-size.svelte";
 
   installTheme();
+  installFontSize();
   installLive();
   // Loaded and routed: the URL's view is shown (data-ready, for the tests).
   let routeInstalled = $state(false);

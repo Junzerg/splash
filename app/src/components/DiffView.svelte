@@ -81,7 +81,7 @@
 
 <!-- A scroll pane: tabindex so the keyboard reaches it in WebKit too. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="diff syntax selectable scroll-region" style:max-height={maxHeight} tabindex="0" role="region" aria-label="Diff">
+<div class="diff syntax selectable scroll-region" data-testid="diff-code" style:max-height={maxHeight} tabindex="0" role="region" aria-label="Diff">
   {#if mode === "unified"}
     <table>
       <tbody>

@@ -121,13 +121,14 @@
 
   /* Type scale. Mono runs about half a pixel larger than Inter optically, so
      mono only uses --fs-xs (meta) and --fs-sm (values, code). */
-  --fs-2xs: 10.5px;  /* tags, badges */
-  --fs-xs: 11px;     /* eyebrows, mono meta, counts, keycaps */
-  --fs-sm: 12px;     /* secondary UI, descriptions, tabs, mono values, code */
-  --fs-base: 13px;   /* body, controls, rows */
-  --fs-md: 14px;     /* pane titles, markdown h2 */
-  --fs-lg: 16px;     /* page and dialog titles, markdown h1 */
-  --fs-xl: 22px;     /* the Welcome wordmark only */
+  --text-scale: 1;
+  --fs-2xs: calc(10.5px * var(--text-scale));  /* tags, badges */
+  --fs-xs: calc(11px * var(--text-scale));     /* eyebrows, mono meta, counts, keycaps */
+  --fs-sm: calc(12px * var(--text-scale));     /* secondary UI, descriptions, tabs, mono values, code */
+  --fs-base: calc(13px * var(--text-scale));   /* body, controls, rows */
+  --fs-md: calc(14px * var(--text-scale));     /* pane titles, markdown h2 */
+  --fs-lg: calc(16px * var(--text-scale));     /* page and dialog titles, markdown h1 */
+  --fs-xl: calc(22px * var(--text-scale));     /* the Welcome wordmark only */
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;

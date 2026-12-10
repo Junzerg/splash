@@ -176,6 +176,9 @@ export class Workbench {
   get diffDeleted() {
     return testId(this.tools, "diff-deleted");
   }
+  get diffCode() {
+    return testId(this.pane, "diff-code");
+  }
   diffLayout(value: "unified" | "split") {
     return testId(testId(this.tools, "diff-layout"), "segment", { value });
   }

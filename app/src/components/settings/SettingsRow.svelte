@@ -85,6 +85,8 @@
   .link:has(> .main:is(:hover, :focus-visible)) { background: var(--row-hover); }
   @container (max-width: 460px) {
     .row, .main { flex-wrap: wrap; gap: 8px; }
+    .row > .text { flex-basis: min(100%, 160px); }
+    .controls { max-width: 100%; }
     .value, .value.path { max-width: 100%; }
     .row > .value, .main > .value { flex-basis: 100%; }
   }

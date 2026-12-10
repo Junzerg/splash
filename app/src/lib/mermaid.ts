@@ -55,7 +55,7 @@ export function mountDiagrams(root: ParentNode): void {
   }
 }
 
-/** Drops cached SVGs and redraws any mounted diagrams in the current theme. */
+/** Drops cached SVGs and redraws mounted diagrams with the current appearance. */
 export function refreshDiagrams(root: ParentNode = document): void {
   generation++;
   rendered.clear();
@@ -253,7 +253,7 @@ type Theme = {
   muted: string;
 };
 
-/** Splash's tokens, resolved: mermaid's theme code needs plain colours, not var(). */
+/** Resolve Splash's tokens to colours and font sizes Mermaid can use. */
 function theme(): Theme {
   const root = document.documentElement;
   const css = getComputedStyle(root);
@@ -265,13 +265,18 @@ function theme(): Theme {
     return parseColor(getComputedStyle(probe).color) ?? [128, 128, 128];
   };
   const token = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  const resolveFontSize = (name: string, fallback: string) => {
+    if (!css.getPropertyValue(name).trim()) return fallback;
+    probe.style.fontSize = `var(${name})`;
+    return getComputedStyle(probe).fontSize;
+  };
   try {
     const surface = resolve("--diagram-surface");
     return {
       dark: luma(surface) < 128,
       font: token("--font-ui", "sans-serif"),
-      fontSize: token("--fs-base", "13px"),
-      labelSize: token("--fs-sm", "12px"),
+      fontSize: resolveFontSize("--fs-base", "13px"),
+      labelSize: resolveFontSize("--fs-sm", "12px"),
       radius: token("--radius-lg", "8px"),
       surface,
       node: hex(resolve("--diagram-node")),

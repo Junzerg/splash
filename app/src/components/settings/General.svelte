@@ -11,6 +11,8 @@
   import { app } from "../../lib/sessions.svelte";
   import { prefs, setPref } from "../../lib/prefs.svelte";
   import { theme, setTheme } from "../../lib/theme.svelte";
+  import { serverMode } from "../../lib/server.svelte";
+  import { DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE, FONT_SIZE_STEP, fontSize, setFontSize } from "../../lib/font-size.svelte";
 
   const defaultAgent = $derived(prefs.default_agent ?? "claude");
   const isolation = $derived(prefs.default_isolation ?? "worktree");
@@ -30,6 +32,19 @@
       <SegmentedControl data-testid="settings-theme" label="Theme" value={theme.preference} onchange={(v) => setTheme(v)}
         options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }, { value: "system", label: "System" }]} />
     </SettingsRow>
+    {#if serverMode}
+      <SettingsRow label="Font size" labelId="set-font-size" desc="Changes text size immediately and saves it in this browser.">
+        <div class="font-size-controls" role="group" aria-labelledby="set-font-size">
+          <button class="btn sm" type="button" data-testid="settings-font-size-decrease" aria-label="Decrease font size"
+            disabled={fontSize.percent === MIN_FONT_SIZE} onclick={() => setFontSize(fontSize.percent - FONT_SIZE_STEP)}>A−</button>
+          <output data-testid="settings-font-size-value" data-percent={fontSize.percent}>{fontSize.percent}%</output>
+          <button class="btn sm" type="button" data-testid="settings-font-size-increase" aria-label="Increase font size"
+            disabled={fontSize.percent === MAX_FONT_SIZE} onclick={() => setFontSize(fontSize.percent + FONT_SIZE_STEP)}>A+</button>
+          <button class="btn sm ghost font-size-reset" type="button" data-testid="settings-font-size-reset" aria-label="Reset font size"
+            disabled={fontSize.percent === DEFAULT_FONT_SIZE} onclick={() => setFontSize(DEFAULT_FONT_SIZE)}>Reset</button>
+        </div>
+      </SettingsRow>
+    {/if}
   </SettingsGroup>
 
   <SettingsGroup title="New sessions">
@@ -68,6 +83,12 @@
 </div>
 
 <style>
+  .font-size-controls { display: flex; align-items: center; gap: 6px; }
+  .font-size-controls output { min-width: 4ch; text-align: center; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  @container (max-width: 260px) {
+    .font-size-controls { display: grid; grid-template-columns: repeat(3, auto); }
+    .font-size-reset { grid-column: 1 / -1; justify-self: start; }
+  }
   .agent-choices { max-width: 360px; }
   .agent-choices :global(.choice) { gap: 6px; padding: 4px 8px; font-size: var(--fs-sm); white-space: nowrap; }
   .agent-choices :global(.is-row) { justify-content: flex-end; }

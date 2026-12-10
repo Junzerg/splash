@@ -19,6 +19,7 @@
   import { agentPages, preview } from "../../lib/customize.svelte";
   import { readinessBadge } from "../../lib/agents";
   import { matches } from "../../lib/format";
+  import { serverMode } from "../../lib/server.svelte";
 
   let query = $state("");
   let searchEl: HTMLInputElement | undefined = $state();
@@ -31,7 +32,7 @@
   const openAgent = $derived(app.settings?.startsWith("agent:") ? app.settings.split(":")[1] : null);
 
   const appItems = [
-    { id: "general", title: "General", icon: "gear", keywords: "default agent isolation worktree notifications data folder" },
+    { id: "general", title: "General", icon: "gear", keywords: `appearance theme default agent isolation worktree notifications data folder${serverMode ? " font size text" : ""}` },
     { id: "shortcuts", title: "Keyboard shortcuts", icon: "keyboard", keywords: "keys hotkeys keybindings rebind" },
   ];
 
@@ -81,7 +82,7 @@
 </script>
 
 <Modal data-testid="settings" label="Settings" width="1000px" height="720px" onclose={close}>
-  <div class="settings" onkeydowncapture={onkeydown} role="presentation">
+  <div class="settings" class:web={serverMode} onkeydowncapture={onkeydown} role="presentation">
     <nav class="rail">
       <div class="search"><FilterInput data-testid="settings-search" bind:value={query} bind:ref={searchEl} placeholder="Search" label="Search settings" /></div>
       <div class="groups">
@@ -189,5 +190,9 @@
   @media (max-width: 800px) {
     .settings { grid-template-columns: 180px minmax(0, 1fr); }
     .page { padding: 28px 20px 32px; }
+  }
+  @media (max-width: 520px) {
+    .settings.web { grid-template-columns: minmax(76px, 28%) minmax(0, 1fr); }
+    .settings.web .page { padding-inline: 12px; }
   }
 </style>

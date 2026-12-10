@@ -127,6 +127,19 @@ export class Settings {
 
   // ── General ────────────────────────────────────────────────────────────────
 
+  get fontSize() {
+    return testId(this.current, "settings-font-size-value");
+  }
+  get decreaseFontSize() {
+    return testId(this.current, "settings-font-size-decrease");
+  }
+  get increaseFontSize() {
+    return testId(this.current, "settings-font-size-increase");
+  }
+  get resetFontSize() {
+    return testId(this.current, "settings-font-size-reset");
+  }
+
   /** A card of Default agent, by agent id. Only installed agents (and the saved default) have one. */
   defaultAgent(agent: string) {
     return testId(testId(this.current, "settings-default-agent"), "choice", { value: agent });

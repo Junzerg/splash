@@ -86,6 +86,13 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
     <td width="50%" valign="top"><strong>Server session library</strong><br><a href="screenshots/quality-web-library.jpg"><img src="screenshots/quality-web-library.jpg" alt="Connected server status and saved conversations in the browser" width="100%"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Browser font size</strong><br><a href="screenshots/web-font-size-settings.jpg"><img src="screenshots/web-font-size-settings.jpg" alt="General settings with the browser font size set to 130 percent and controls to decrease, increase, and reset it" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Conversation at 130%</strong><br><a href="screenshots/web-font-size-conversation.jpg"><img src="screenshots/web-font-size-conversation.jpg" alt="Browser session at 130 percent font size with a fixture agent's plan, inline code changes, and composer" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>File diff at 130%</strong><br><a href="screenshots/web-font-size-diff.jpg"><img src="screenshots/web-font-size-diff.jpg" alt="Browser workbench showing the enlarged source diff for a fixture Python file and the Review panel" width="100%"></a></td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><strong>Choose a folder on the server</strong><br><a href="screenshots/server-folders.jpg"><img src="screenshots/server-folders.jpg" alt="Browser folder picker showing projects on the server filesystem" width="100%"></a></td>
     <td width="50%" valign="top"><strong>Keep drafts during a disconnect</strong><br><a href="screenshots/quality-web-offline-draft.jpg"><img src="screenshots/quality-web-offline-draft.jpg" alt="Offline banner with a saved conversation and an unsent draft preserved" width="100%"></a></td>
   </tr>
