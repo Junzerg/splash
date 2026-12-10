@@ -60,7 +60,7 @@
       <Icon name="branch" size={12} /><span class="truncate">{branch}</span>
     </button>
   {:else}
-    <span class="link">{home(session.cwd)}</span>
+    <span class="link cwd" data-testid="session-working-directory">{home(session.cwd)}</span>
   {/if}
   {#if git?.pr}
     <button class="plain link pr" data-testid="session-pr" data-number={git.pr.number} data-state={git.pr.state.toLowerCase()} title={git.pr.title} onclick={() => open(git?.pr?.url)}>
@@ -113,13 +113,15 @@
   /* A narrow centre pane still needs its title, state, and panel controls.
      Secondary repository metadata has full detail in the Details panel. */
   @container (max-width: 440px) {
-    header { gap: 6px; padding: 0 8px; }
-    .agent, .repo, .branch, .pr, .cost { display: none; }
+    .agent, .repo, .branch, .cwd, .pr, .cost { display: none; }
     .title { flex: 1 1 auto; min-width: 0; }
     .toggles { margin-left: 0; }
   }
   @container (max-width: 320px) {
     .status { gap: 0; }
     .status-label { display: none; }
+  }
+  @media (max-width: 500px) {
+    header { gap: 6px; padding: 0 10px; }
   }
 </style>

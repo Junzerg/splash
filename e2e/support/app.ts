@@ -276,6 +276,9 @@ export class App {
   get status() {
     return testId(this.page, "session-status");
   }
+  get workingDirectory() {
+    return testId(this.page, "session-working-directory");
+  }
   get cost() {
     return testId(this.page, "session-cost");
   }

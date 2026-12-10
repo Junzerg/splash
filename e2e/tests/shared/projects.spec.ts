@@ -30,6 +30,20 @@ test.describe("without projects", () => {
     await expect(app.dialogChoice("where", "in_place")).toBeChecked();
     expect(db.projects()[0].is_git).toBe(0);
   });
+
+  test("a phone has room for the session title and controls when working outside git", async ({ splash }) => {
+    const { app, page, world } = splash;
+    await splash.addProject(world.folder("Calculator Demo", { "calc.py": "print(2 + 3)\n" }));
+    await app.dialogStart.click();
+    await app.expectStatus("idle");
+    await expect(app.workingDirectory).toBeVisible();
+
+    await page.setViewportSize({ width: 402, height: 735 });
+    await expect(app.workingDirectory).toBeHidden();
+    await expect(app.title).toBeInViewport();
+    await expect(app.terminalToggle).toBeInViewport();
+    await expect(app.panelToggle).toBeInViewport();
+  });
 });
 
 test("removing a project removes its sessions but not its files", async ({ splash }) => {
