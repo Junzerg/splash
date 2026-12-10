@@ -40,7 +40,6 @@ test("queued edits hold a batch, withdrawn text stays out, and slash commands st
   await app.composer.press("Enter");
   await expect(queue.slashBusy).toBeVisible();
   await expect(queue.add).toBeDisabled();
-  await expect(queue.steer).toBeDisabled();
   await expect(app.composer).toHaveValue("/compact keep the relevant context");
   expect(prompts("claude", world)).toEqual([initial]);
 
@@ -70,12 +69,33 @@ test("steering falls back to the queue when the adapter did not consume the mess
   await app.send("Inspect the calculator");
   await app.expectStatus("running");
   await app.composer.fill("Check the division tests");
-  await queue.steer.click();
+  await queue.add.click();
+  await queue.steer(0).click();
+  await expect.poll(() => world.agents.requests("claude", "_session/steering")).toHaveLength(1);
+  await expect(queue.steer(0)).toBeEnabled();
   await expect(queue.items.first()).toContainText("Check the division tests");
   expect(prompts("claude", world)).toEqual(["Inspect the calculator"]);
   writeFileSync(join(world.control, "release-prompt"), "");
   await expect.poll(() => prompts("claude", world)).toEqual(["Inspect the calculator", "Check the division tests"]);
   await expect(app.turnEnds()).toHaveCount(2);
+});
+
+test("an unconfirmed steer keeps its message and prevents automatic replay", async ({ splash }) => {
+  const { app, page, world } = splash;
+  world.agents.flags("claude", ...hold, "--steer-outcome", "failed");
+  const queue = new PromptQueue(page);
+  await app.newSession({ where: "in_place" });
+  await app.send("Inspect the calculator");
+  await app.expectStatus("running");
+  await app.composer.fill("Check for divide-by-zero");
+  await queue.add.click();
+  await queue.steer(0).click();
+  await expect(queue.list).toHaveAttribute("data-phase", "unconfirmed");
+  await expect(queue.items.first()).toContainText("Check for divide-by-zero");
+  writeFileSync(join(world.control, "release-prompt"), "");
+  await app.expectStatus("idle");
+  await expect(queue.list).toHaveAttribute("data-phase", "unconfirmed");
+  expect(prompts("claude", world)).toEqual(["Inspect the calculator"]);
 });
 
 test("stopping pauses the queue, whose messages survive reload and server restart", async ({ splash }) => {
@@ -126,10 +146,19 @@ test.describe("steer an active turn", () => {
       await app.newSession({ where: "in_place", agent });
       await app.send("Inspect the calculator");
       await app.expectStatus("running");
+      await app.composer.fill("Run the calculator tests afterward");
+      await queue.add.click();
       await app.composer.fill("Keep the changes scoped to the calculator");
-      await queue.steer.click();
+      await queue.add.click();
+      await app.composer.fill("Summarize those results");
+      await queue.add.click();
+      await app.composer.fill("Keep this draft");
+      await queue.steer(1).click();
       await expect(app.entries("user").last()).toHaveText("Keep the changes scoped to the calculator");
-      await expect(queue.list).toHaveCount(0);
+      await expect(queue.items).toHaveCount(2);
+      await expect(queue.items.first()).toContainText("Run the calculator tests afterward");
+      await expect(queue.items.last()).toContainText("Summarize those results");
+      await expect(app.composer).toHaveValue("Keep this draft");
       await expect(app.turnEnds()).toHaveCount(0);
       if (agent === "antigravity") {
         expect(prompts(agent, world)).toEqual(["Inspect the calculator", "Keep the changes scoped to the calculator"]);
@@ -138,7 +167,9 @@ test.describe("steer an active turn", () => {
         expect(prompts(agent, world)).toEqual(["Inspect the calculator"]);
       }
       writeFileSync(join(world.control, "release-prompt"), "");
-      await expect(app.turnEnds()).toHaveCount(1);
+      await expect(app.turnEnds()).toHaveCount(2);
+      await expect(queue.list).toHaveCount(0);
+      expect(prompts(agent, world).at(-1)).toBe("1. Run the calculator tests afterward\n\n2. Summarize those results");
     });
   }
 });

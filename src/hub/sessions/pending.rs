@@ -39,14 +39,18 @@ pub struct PromptQueue {
     pub items: Vec<QueuedPrompt>,
     pub phase: QueuePhase,
     pub editing: Option<PromptEdit>,
+    #[serde(default)]
+    pub steering: Option<String>,
 }
 
 impl PromptQueue {
     pub(super) fn recover(json: &str) -> Result<Self> {
         let mut queue: Self =
             serde_json::from_str(json).map_err(|error| Error::Store(error.to_string()))?;
-        queue.phase = match queue.phase {
-            QueuePhase::Sending | QueuePhase::Unconfirmed => QueuePhase::Unconfirmed,
+        queue.phase = match (queue.phase, queue.steering.take()) {
+            (QueuePhase::Sending | QueuePhase::Unconfirmed, _) | (_, Some(_)) => {
+                QueuePhase::Unconfirmed
+            }
             _ => QueuePhase::Paused,
         };
         queue.editing = None;
@@ -95,6 +99,7 @@ pub enum QueueAction {
     Save { token: String, text: String },
     CancelEdit { token: String },
     Withdraw { item: String },
+    Steer { item: String },
     Resume,
 }
 
@@ -163,11 +168,21 @@ impl Sessions {
         id: &str,
         action: QueueAction,
     ) -> Result<()> {
+        if let QueueAction::Steer { item } = action {
+            let sessions = self.clone();
+            let id = id.to_string();
+            // Keep the claim and its settlement together even if the browser disconnects.
+            return tokio::spawn(async move { sessions.steer_queued_prompt(&id, &item).await })
+                .await
+                .map_err(|error| Error::Other(error.to_string()))?;
+        }
         let _guard = self.queue_lock.lock().await;
         self.store().await?;
         self.check_writable(id)?;
         let mut queue = self.prompt_queue(id);
-        if queue.phase == QueuePhase::Sending {
+        if queue.phase == QueuePhase::Sending
+            || (queue.steering.is_some() && !matches!(action, QueueAction::Add { .. }))
+        {
             return Err(Error::Other("These queued messages are being sent.".into()));
         }
         match action {
@@ -208,6 +223,7 @@ impl Sessions {
                     queue.editing = None;
                 }
             }
+            QueueAction::Steer { .. } => unreachable!("steering has its own transaction"),
             QueueAction::Resume => {
                 if queue.items.is_empty() || queue.editing.is_some() {
                     return Err(Error::Other(
@@ -238,30 +254,95 @@ impl Sessions {
         Ok(())
     }
 
+    fn request_steer(
+        &self,
+        id: &str,
+        text: String,
+    ) -> Result<oneshot::Receiver<std::result::Result<SteerOutcome, String>>> {
+        let (done, wait) = oneshot::channel();
+        self.send(id, SessionCmd::Steer { text, done })?;
+        Ok(wait)
+    }
+
     pub async fn steer_prompt(self: &Arc<Self>, id: &str, text: &str) -> Result<SteerDelivery> {
         let text = checked_text(text)?;
         self.store().await?;
         self.check_writable(id)?;
-        let (done, wait) = oneshot::channel();
-        self.send(
-            id,
-            SessionCmd::Steer {
-                text: text.clone(),
-                done,
-            },
-        )?;
-        match wait
+        match self
+            .request_steer(id, text.clone())?
             .await
             .map_err(|_| Error::Other("The agent stopped before confirming the steer.".into()))?
             .map_err(Error::Other)?
         {
             SteerOutcome::Injected => Ok(SteerDelivery::Steered),
+            SteerOutcome::Rejected(message) => Err(Error::Other(message)),
             SteerOutcome::TurnEnded => {
                 self.update_prompt_queue(id, QueueAction::Add { text })
                     .await?;
                 Ok(SteerDelivery::Queued)
             }
         }
+    }
+
+    async fn steer_queued_prompt(self: &Arc<Self>, id: &str, item: &str) -> Result<()> {
+        let requested = {
+            let _guard = self.queue_lock.lock().await;
+            self.store().await?;
+            self.check_writable(id)?;
+            let mut queue = self.prompt_queue(id);
+            if matches!(queue.phase, QueuePhase::Sending | QueuePhase::Unconfirmed)
+                || queue.steering.is_some()
+                || queue.editing.is_some()
+            {
+                return Err(Error::Other("The queue is not ready to steer.".into()));
+            }
+            let text = queue
+                .items
+                .iter()
+                .find(|queued| queued.id == item)
+                .ok_or(Error::NotFound("This queued message is no longer waiting."))?
+                .text
+                .clone();
+            queue.steering = Some(item.into());
+            self.save_prompt_queue(id, queue).await?;
+            self.request_steer(id, text)
+        };
+
+        let delivery = match requested {
+            Ok(wait) => {
+                match tokio::time::timeout(std::time::Duration::from_secs(20), wait).await {
+                    Ok(Ok(delivery)) => delivery,
+                    _ => Err("The agent did not confirm the steer.".into()),
+                }
+            }
+            Err(error) => Ok(SteerOutcome::Rejected(error.to_string())),
+        };
+        let _guard = self.queue_lock.lock().await;
+        let mut queue = self.prompt_queue(id);
+        if queue.steering.as_deref() != Some(item) {
+            return Ok(());
+        }
+        queue.steering = None;
+        let mut unconfirmed = queue.clone();
+        unconfirmed.phase = QueuePhase::Unconfirmed;
+        let result = match delivery {
+            Ok(SteerOutcome::Injected) => {
+                queue.items.retain(|queued| queued.id != item);
+                Ok(())
+            }
+            Ok(SteerOutcome::TurnEnded) => Ok(()),
+            Ok(SteerOutcome::Rejected(message)) => Err(Error::Other(message)),
+            Err(message) => {
+                queue.phase = QueuePhase::Unconfirmed;
+                Err(Error::Other(message))
+            }
+        };
+        if let Err(error) = self.save_prompt_queue(id, queue).await {
+            self.publish_prompt_queue(id, unconfirmed);
+            return Err(error);
+        }
+        self.schedule_prompt_queue(id);
+        result
     }
 
     pub(super) fn disarm_prompt_queue(&self, id: &str) {
@@ -303,7 +384,11 @@ impl Sessions {
 
     pub(super) fn schedule_prompt_queue(self: &Arc<Self>, id: &str) {
         let queue = self.prompt_queue(id);
-        if queue.items.is_empty() || queue.phase != QueuePhase::Waiting || queue.editing.is_some() {
+        if queue.items.is_empty()
+            || queue.phase != QueuePhase::Waiting
+            || queue.editing.is_some()
+            || queue.steering.is_some()
+        {
             return;
         }
         let (sessions, id) = (self.clone(), id.to_string());
@@ -318,7 +403,11 @@ impl Sessions {
         let _guard = self.queue_lock.lock().await;
         self.check_writable(id)?;
         let mut queue = self.prompt_queue(id);
-        if queue.items.is_empty() || queue.phase != QueuePhase::Waiting || queue.editing.is_some() {
+        if queue.items.is_empty()
+            || queue.phase != QueuePhase::Waiting
+            || queue.editing.is_some()
+            || queue.steering.is_some()
+        {
             return Ok(());
         }
         let ready = || {
@@ -375,6 +464,18 @@ mod tests {
         assert_eq!(restored.phase, QueuePhase::Unconfirmed);
         assert_eq!(restored.items, queue.items);
         assert_eq!(restored.batch(), "1. Run tests\n\n2. Summarize the result");
+    }
+
+    #[test]
+    fn interrupted_steer_recovers_without_replaying() {
+        let mut queue = PromptQueue::default();
+        queue.add("Explain the error".into()).unwrap();
+        queue.steering = Some(queue.items[0].id.clone());
+
+        let restored = PromptQueue::recover(&serde_json::to_string(&queue).unwrap()).unwrap();
+        assert_eq!(restored.phase, QueuePhase::Unconfirmed);
+        assert_eq!(restored.items, queue.items);
+        assert_eq!(restored.steering, None);
     }
 
     #[test]

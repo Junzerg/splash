@@ -18,6 +18,8 @@ export const ICONS: Record<string, string> = {
   external: "M9 3h4v4M13 3 7.5 8.5M11 9.5V13H3V5h3.5",
   plus: "M8 3v10M3 8h10",
   copy: "M6 6h7.5v7.5H6zM3.5 10h-1V2.5H10v1",
+  edit: "M3 13l.8-3.5L10.5 2.8l2.7 2.7-6.7 6.7L3 13Zm6-8.7 2.7 2.7",
+  bolt: "M9 1.8 3.5 9H8l-1 5.2L12.5 7H8l1-5.2Z",
   check: "M3.5 8.5 6.5 11.5 12.5 4.5",
   // Step states (tool calls, plan items): to do, and under way.
   circle: "M8 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",

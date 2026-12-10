@@ -7,8 +7,8 @@ export class PromptQueue {
 
   get list() { return testId(this.page, "composer-queue-list"); }
   get items() { return testId(this.list, "composer-queued-message"); }
-  get add() { return testId(this.page, "composer-queue-add"); }
-  get steer() { return testId(this.page, "composer-steer"); }
+  get add() { return testId(this.page, "composer-send", { delivery: "queue" }); }
+  steer(index: number) { return testId(this.items.nth(index), "composer-queue-steer"); }
   get slashBusy() { return testId(this.page, "composer-slash-busy"); }
   get status() { return testId(this.list, "composer-queue-status"); }
   edit(index: number) { return testId(this.items.nth(index), "composer-queue-edit"); }

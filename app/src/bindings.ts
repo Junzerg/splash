@@ -425,6 +425,7 @@ export type PromptQueue = {
 	items: QueuedPrompt[],
 	phase: QueuePhase,
 	editing: PromptEdit | null,
+	steering?: string | null,
 };
 
 export type PullRequest = {
@@ -435,7 +436,7 @@ export type PullRequest = {
 	title: string,
 };
 
-export type QueueAction = { kind: "add"; text: string } | { kind: "edit"; item: string } | { kind: "save"; token: string; text: string } | { kind: "cancel_edit"; token: string } | { kind: "withdraw"; item: string } | { kind: "resume" };
+export type QueueAction = { kind: "add"; text: string } | { kind: "edit"; item: string } | { kind: "save"; token: string; text: string } | { kind: "cancel_edit"; token: string } | { kind: "withdraw"; item: string } | { kind: "steer"; item: string } | { kind: "resume" };
 
 export type QueuePhase = "waiting" | "paused" | "sending" | "unconfirmed";
 

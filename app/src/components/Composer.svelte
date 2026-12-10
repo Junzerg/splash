@@ -21,7 +21,6 @@
   let menu: SlashMenu | undefined = $state();
   let lastId = "";
   let sending = $state<Record<string, boolean>>({});
-  let steerNotes = $state<Record<string, string>>({});
 
   $effect(() => input && registerComposer(input));
 
@@ -65,17 +64,13 @@
     void tick().then(autosize);
   });
 
-  async function send(delivery: "default" | "steer" = "default") {
+  async function send() {
     const prompt = text.trim();
     const id = session.id;
     if (submissionDisabled) return;
     sending[id] = true;
-    delete steerNotes[id];
     try {
-      if (delivery === "steer") {
-        const result = await api.steer_prompt(id, prompt);
-        if (result === "queued") steerNotes[id] = "The turn ended. Your message was queued.";
-      } else if (queueMode) {
+      if (queueMode) {
         await api.update_prompt_queue(id, { kind: "add", text: prompt });
       } else {
         await api.send_prompt(id, prompt);
@@ -141,27 +136,17 @@
       data-disconnected={disconnected}
       {placeholder}
     ></textarea>
+    {#if !busy || queueMode}
+      <IconButton data-testid="composer-send" data-delivery={queueMode ? "queue" : "send"} size="sm" icon="send"
+        title={queueMode ? "Queue message (⏎)" : "Send (⏎)"} label={queueMode ? "Queue message" : "Send"}
+        disabled={submissionDisabled} onclick={send} />
+    {/if}
     {#if busy}
-      {#if queueMode}
-        <button class="btn sm" type="button" data-testid="composer-queue-add" disabled={submissionDisabled}
-          onclick={() => send()}>Queue</button>
-      {/if}
-      {#if queue && session.meta.can_steer}
-        <button class="btn sm" type="button" data-testid="composer-steer"
-          disabled={submissionDisabled || session.status !== "running"} onclick={() => send("steer")}>Steer</button>
-      {/if}
       <IconButton data-testid="composer-stop" class="stop" size="sm" icon="stop" title={withKey("Stop", "session.stop")} label="Stop" disabled={serverUnavailable()} onclick={stop} />
-    {:else if queueMode}
-      <button class="btn sm" type="button" data-testid="composer-queue-add" disabled={submissionDisabled}
-        onclick={() => send()}>Queue</button>
-    {:else}
-      <IconButton data-testid="composer-send" size="sm" icon="send" title="Send (⏎)" label="Send" disabled={submissionDisabled} onclick={() => send()} />
     {/if}
   </div>
   {#if slashWhileBusy}
     <p class="submission-note" data-testid="composer-slash-busy" role="status">Slash commands can be sent once the current turn finishes.</p>
-  {:else if steerNotes[session.id]}
-    <p class="submission-note" role="status">{steerNotes[session.id]}</p>
   {/if}
 
   <!-- One row under the box: reconnect (when stopped), how the agent may act,

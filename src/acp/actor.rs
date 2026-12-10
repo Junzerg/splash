@@ -87,10 +87,10 @@ pub enum SessionCmd {
     Disconnect(tokio::sync::oneshot::Sender<()>),
 }
 
-#[derive(Clone, Copy)]
 pub enum SteerOutcome {
     Injected,
     TurnEnded,
+    Rejected(String),
 }
 
 #[derive(Clone, Copy)]
@@ -550,16 +550,16 @@ async fn run(
                         }
                         SessionCmd::Steer { text, done } => {
                             if status == Status::AwaitingPermission {
-                                let _ = done.send(Err("Answer the pending request or queue your message.".into()));
+                                let _ = done.send(Ok(SteerOutcome::Rejected("Answer the pending request or queue your message.".into())));
                             } else if status == Status::Idle || finished_prompt.is_some() {
                                 let _ = done.send(Ok(SteerOutcome::TurnEnded));
                             } else if status != Status::Running || stopping || pending_steer.is_some() || closed.is_some() {
-                                let _ = done.send(Err("The agent cannot receive another steer right now.".into()));
+                                let _ = done.send(Ok(SteerOutcome::Rejected("The agent cannot receive another steer right now.".into())));
                             } else if let Some(method) = steering {
                                 let result = Box::pin(send_steer(cx.clone(), session_id.clone(), method, text.clone()));
                                 pending_steer = Some(PendingSteer { result, text, done });
                             } else {
-                                let _ = done.send(Err("This agent does not support steering.".into()));
+                                let _ = done.send(Ok(SteerOutcome::Rejected("This agent does not support steering.".into())));
                             }
                         }
                         SessionCmd::Cancel => {

@@ -93,7 +93,7 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
     <td colspan="2" valign="top"><strong>File diff at 130%</strong><br><a href="screenshots/web-font-size-diff.jpg"><img src="screenshots/web-font-size-diff.jpg" alt="Browser workbench showing the enlarged source diff for a fixture Python file and the Review panel" width="100%"></a></td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><strong>Queue or steer while the agent works</strong><br><a href="screenshots/prompt-queue-workbench.jpg"><img src="screenshots/prompt-queue-workbench.jpg" alt="A fixture agent is working while three numbered messages wait above the composer, which offers Queue and Steer" width="100%"></a></td>
+    <td colspan="2" valign="top"><strong>Queue or steer while the agent works</strong><br><a href="screenshots/prompt-queue-workbench.jpg"><img src="screenshots/prompt-queue-workbench.jpg" alt="A fixture agent is working while three numbered messages wait above the composer, each with edit, withdraw and steer icons" width="100%"></a></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>Edit a queued message</strong><br><a href="screenshots/prompt-queue-edit.jpg"><img src="screenshots/prompt-queue-edit.jpg" alt="An inline editor holds the queued batch until the user saves or cancels, while a slash command stays in the composer" width="100%"></a></td>
