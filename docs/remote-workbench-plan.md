@@ -65,6 +65,10 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
   - Returns `{ name, instance, token, version, base_path, busy_count, attention_count }`
 - `read_file` workspace command:
   - Returns `image_data_url` (`data:image/<type>;base64,...`) for `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` up to 8 MiB.
+- Browser caching:
+  - Content-hashed frontend files (`<base_path>/assets/*`) answer with `Cache-Control: private, max-age=31536000, immutable` and an `ETag`; a matching `If-None-Match` gets `304` without the body.
+  - HTML, `/__server/state`, commands and events stay `Cache-Control: no-store` (the page carries the base-path tag and must never be stale).
+  - Responses leave `splash-server` uncompressed. The Nginx example turns on gzip for CSS, JavaScript, SVG and JSON in both `/hosts/*` locations; MessagePack commands and the `/__events` long-poll are left as they are.
 
 ---
 
@@ -89,6 +93,13 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
   - [x] Add DNS `A` record `splash.junzerg.cn -> 124.221.247.197`, issue Let's Encrypt TLS certificate (`splash-cert-renew.timer`)
   - [x] Deploy Docker Tinyauth v5 2FA container (`splash-tinyauth` on `127.0.0.1:3000`) & enable Nginx vhost + verify public HTTPS redirects and external port blocking
   - [x] User interactive setup: run `ssh -t root@junzerg.cn /usr/local/sbin/splash-set-auth` to set password & scan TOTP QR code, then test browser login on `https://splash.junzerg.cn`
+
+### Milestone 2b (Delivery tuning, 2026-12-10): faster repeat opens and smaller first loads
+- [x] `splash-server`: browsers keep content-hashed assets (`private, max-age=31536000, immutable`, `ETag`, `304`); the page and every API answer stay `no-store`
+- [x] Nginx example: gzip for CSS, JavaScript, SVG and JSON in both `/hosts/*` locations
+- [ ] Apply the `gzip` block to the live `splash.junzerg.cn` vhost, then `nginx -t && nginx -s reload`
+- [ ] Rebuild `splash-server` on MacBook and peng-nuc from `dev/junzerg` and restart the service (the frontend is embedded in the binary)
+- [ ] Optional: `transport.useCompression = true` in both `frpc.toml`, then restart `splash-frpc`, to compress the cloud-to-home leg; not needed when the home uplink is fast
 
 ### Milestone 3 (Phase 6, Optional): SwiftUI + `WKWebView` Mac Client
 - [ ] Thin macOS wrapper connecting directly to `http://127.0.0.1:4780` (MacBook) and `https://splash.junzerg.cn/hosts/nuc/` (`peng-nuc`) with Keychain tokens & `MenuBarExtra` status

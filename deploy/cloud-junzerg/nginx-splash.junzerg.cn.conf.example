@@ -114,6 +114,16 @@ server {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         client_max_body_size 16m;
+        # Splash sends its responses uncompressed. Compress the frontend's
+        # text files on the public leg; commands and the /__events long-poll
+        # are MessagePack and are not listed, so nothing interactive is
+        # buffered. Hashed files under /assets/ are also kept by the browser.
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_comp_level 5;
+        gzip_min_length 1024;
+        gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
     }
 
     location = /hosts/mac { return 308 /hosts/mac/; }
@@ -134,6 +144,16 @@ server {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         client_max_body_size 16m;
+        # Splash sends its responses uncompressed. Compress the frontend's
+        # text files on the public leg; commands and the /__events long-poll
+        # are MessagePack and are not listed, so nothing interactive is
+        # buffered. Hashed files under /assets/ are also kept by the browser.
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_comp_level 5;
+        gzip_min_length 1024;
+        gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
     }
 
     location / {
