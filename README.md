@@ -143,7 +143,10 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
   <tr>
     <td width="50%" valign="top">
       <strong>Review response, diffs, and feedback</strong><br>
-      <a href="screenshots/review.jpg"><img src="screenshots/review.jpg" alt="Review panel beside a code diff, with the final response and feedback composer" width="100%"></a>
+      <a href="screenshots/review-web-changes.jpg"><img src="screenshots/review-web-changes.jpg" alt="Web Review panel with the changed calc.py row, its diff, the fixture agent response, and the feedback composer" width="100%"></a><br>
+      Web server with a sample Git repository and a replayed agent conversation.
+      <a href="screenshots/review-web-no-changes.jpg">No changes</a> ·
+      <a href="screenshots/review-desktop-changes.jpg">Desktop UI in the browser test harness</a>
     </td>
     <td width="50%" valign="top">
       <strong>Library empty state</strong><br>

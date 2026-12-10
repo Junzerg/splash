@@ -6,6 +6,7 @@ import { errorMessage } from "./format";
 
 export type Workspace = {
   changes: FileChange[];
+  /** Waiting for the first status read. Background refreshes keep the current list. */
   loading: boolean;
   tree: Record<string, DirEntry[]>;
   /** Directory reads that failed (rather than a real empty directory). */
@@ -37,7 +38,7 @@ export function workspace(id: string): Workspace {
 
 /** Create a session's workspace before it's shown. */
 export function ensureWorkspace(id: string) {
-  if (!workspaces[id]) workspaces[id] = { changes: [], loading: false, tree: {}, treeErrors: {}, expanded: { "": true }, touched: {} };
+  if (!workspaces[id]) workspaces[id] = { changes: [], loading: true, tree: {}, treeErrors: {}, expanded: { "": true }, touched: {} };
 }
 
 export function dropWorkspace(id: string) {
@@ -70,13 +71,11 @@ export function refreshStatus(id: string, delay = 0) {
   statusTimers[id] = setTimeout(async () => {
     if (lifetimeFor(id) !== lifetime || statusVersions[id] !== version) return;
     const w = workspaceFor(id);
-    w.loading = true;
     try {
       const changes = await api.workspace_status(id);
       if (lifetimeFor(id) === lifetime && statusVersions[id] === version) w.changes = changes;
     } catch {
-      // A missing worktree (archived) just shows no changes.
-      if (lifetimeFor(id) === lifetime && statusVersions[id] === version) w.changes = [];
+      // Keep the last successful result if a background request fails.
     } finally {
       if (lifetimeFor(id) === lifetime && statusVersions[id] === version) w.loading = false;
     }

@@ -317,7 +317,10 @@ pub fn watch(
     root: &Path,
     on_change: impl Fn(Vec<String>) + Send + 'static,
 ) -> Result<Watcher, String> {
-    use notify_debouncer_full::notify::RecursiveMode;
+    use notify_debouncer_full::notify::{
+        event::{AccessKind, AccessMode},
+        EventKind, RecursiveMode,
+    };
     let root_buf = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let base = root_buf.clone();
     let mut debouncer = notify_debouncer_full::new_debouncer(
@@ -327,6 +330,12 @@ pub fn watch(
             let Ok(events) = res else { return };
             let mut paths: Vec<String> = events
                 .iter()
+                // Our own Git, diff and directory reads can emit open/access
+                // events. Treating them as edits makes each refresh trigger another.
+                .filter(|e| match e.kind {
+                    EventKind::Access(kind) => kind == AccessKind::Close(AccessMode::Write),
+                    _ => true,
+                })
                 .flat_map(|e| e.paths.iter())
                 .filter_map(|p| p.strip_prefix(&base).ok())
                 .filter(|rel| !noise(rel))

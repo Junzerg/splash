@@ -1,6 +1,7 @@
 <script lang="ts">
   // The side panel: the review (what changed, the answer, feedback), the
   // session's files, and its details.
+  import { untrack } from "svelte";
   import ReviewPanel from "./ReviewPanel.svelte";
   import FileTree from "./FileTree.svelte";
   import DetailsPanel from "./DetailsPanel.svelte";
@@ -16,7 +17,9 @@
   $effect(() => {
     const id = session.id;
     refreshStatus(id);
-    if (!workspace(id).tree[""]) loadDir(id, "");
+    untrack(() => {
+      if (!workspace(id).tree[""]) loadDir(id, "");
+    });
   });
 
   const tabs = $derived([

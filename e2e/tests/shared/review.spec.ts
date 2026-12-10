@@ -1,7 +1,65 @@
 // The Review tab: the latest response, failed tools, changed files, feedback
 // for the agent, and asking it to review its own work.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "../../fixtures.ts";
-import { Review } from "../../support/views.ts";
+import { capture } from "../../support/capture.ts";
+import { Review, Workbench } from "../../support/views.ts";
+
+test("the review refreshes after edits and settles while files are only read", async ({ splash }) => {
+  const { app, page, world, harness } = splash;
+  const bench = new Workbench(page);
+  await app.newSession({ where: "in_place" });
+  await app.prompt("What does subtract do?");
+  await app.sideTab("review").click();
+  await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+
+  const file = join(world.repo, "calc.py");
+  const original = readFileSync(file, "utf8");
+  writeFileSync(file, original + "\n# Explain subtraction in the calculation demo.\n");
+  await expect(bench.changes("calc.py")).toHaveAttribute("data-status", "M");
+  await bench.changes("calc.py").click();
+  await expect(bench.pane).toContainText("# Explain subtraction in the calculation demo.");
+
+  // Observe longer than the filesystem and frontend debounce windows combined.
+  const statusRequest = page.waitForRequest("**/__cmd/workspace_status", { timeout: 1_800 });
+  readFileSync(file);
+  await expect(statusRequest).rejects.toThrow(/Timeout/);
+  await expect(bench.changes("calc.py")).toBeVisible();
+  if (process.env.SPLASH_CAPTURE_SCREENSHOTS === "1") await capture(page, `review-${harness}-changes`);
+
+  writeFileSync(file, original);
+  await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+  if (process.env.SPLASH_CAPTURE_SCREENSHOTS === "1" && harness === "web") {
+    await app.sessionTab("chat").click();
+    await capture(page, "review-web-no-changes");
+  }
+});
+
+test("background status requests keep the review's empty state visible", async ({ splash }) => {
+  const { app, page } = splash;
+  const bench = new Workbench(page);
+  await app.newSession({ where: "in_place" });
+  await app.sideTab("review").click();
+  await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+
+  const command = "**/__cmd/workspace_status";
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(command, async (route) => {
+    await released;
+    await route.continue();
+  });
+  try {
+    const request = page.waitForRequest(command);
+    await bench.refreshSidePanel.click();
+    await request;
+    await expect(bench.noChanges).toHaveAttribute("data-loading", "false", { timeout: 1_000 });
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
 
 test("the review shows the response and the tools that failed", async ({ splash }) => {
   const { app, page, world } = splash;
