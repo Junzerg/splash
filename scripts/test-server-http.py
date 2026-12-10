@@ -48,6 +48,10 @@ with tempfile.TemporaryDirectory(prefix='splash-http-') as directory:
         assert browser.open(login, timeout=5).status == 204
         with browser.open(url + '/__server/state', timeout=5) as response:
             assert json.load(response)['name'] == 'HTTP test'
+            assert 'Set-Cookie' not in response.headers
+        renew = urllib.request.Request(url + '/__server/renew', method='POST', headers={'Origin': url})
+        with browser.open(renew, timeout=5) as response:
+            assert response.status == 204 and 'Max-Age=2592000' in response.headers['Set-Cookie']
         with browser.open(url, timeout=5) as response:
             page = response.read()
             assert b'/server-bridge.js' in page

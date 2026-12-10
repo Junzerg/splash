@@ -2,8 +2,9 @@
   import CodeView from "./ui/CodeView.svelte";
   import FilePane from "./FilePane.svelte";
   import type { PaneTools } from "../lib/tabs.svelte";
-  import { api, type SessionView } from "../bindings";
+  import type { SessionView } from "../bindings";
   import { workspace } from "../lib/workspace.svelte";
+  import { readWorkspaceFile } from "../lib/workspace-reads";
   import { load } from "../lib/load.svelte";
   import { rel } from "../lib/paths";
   import { bytes } from "../lib/format";
@@ -17,11 +18,12 @@
     return () => setTools(owner, null);
   });
 
+  const id = $derived(session.id);
   const relPath = $derived(rel(path, session.cwd));
-  const touched = $derived(workspace(session.id).touched[relPath]);
+  const touched = $derived(workspace(id).touched[relPath]);
   const res = load(() => {
     void touched;
-    return api.read_file(session.id, path);
+    return readWorkspaceFile(id, path);
   });
   const file = $derived(res.value);
   const lineCount = $derived(file?.text ? file.text.split("\n").length : 0);

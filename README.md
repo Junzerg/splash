@@ -146,7 +146,10 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
       <a href="screenshots/review-web-changes.jpg"><img src="screenshots/review-web-changes.jpg" alt="Web Review panel with the changed calc.py row, its diff, the fixture agent response, and the feedback composer" width="100%"></a><br>
       Web server with a sample Git repository and a replayed agent conversation.
       <a href="screenshots/review-web-no-changes.jpg">No changes</a> ·
-      <a href="screenshots/review-desktop-changes.jpg">Desktop UI in the browser test harness</a>
+      <a href="screenshots/review-desktop-changes.jpg">Desktop UI in the browser test harness</a><br>
+      <a href="screenshots/review-web-status-error.jpg"><img src="screenshots/review-web-status-error.jpg" alt="Review reports that it could not read changes on the first attempt" width="48%"></a>
+      <a href="screenshots/review-web-refresh-error.jpg"><img src="screenshots/review-web-refresh-error.jpg" alt="Review displays the last successful file list after a refresh fails" width="48%"></a><br>
+      First read and refresh errors with simulated HTTP 503 responses in the browser test harness.
     </td>
     <td width="50%" valign="top">
       <strong>Library empty state</strong><br>
@@ -603,8 +606,11 @@ reconnected agent; an old request cannot be answered. On macOS and Linux, a
 turn still running when Splash quits needs recovery after the restart. **Review response &
 changes** opens the Review panel. Its file list describes the folder's current
 git changes, which may include work from another session sharing that folder.
-Send feedback or request a review to continue the same conversation, then use
-**Mark reviewed** when finished.
+Splash reads it when the panel opens and when an agent turn ends or is interrupted.
+**Refresh** in the panel's tab bar reads it again, with the expanded folders and
+any open files; a file changed outside a turn appears at the next of these
+reads. Send feedback or request a review to continue the same conversation,
+then use **Mark reviewed** when finished.
 
 ## GitHub view
 

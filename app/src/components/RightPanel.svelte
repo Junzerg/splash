@@ -8,19 +8,30 @@
   import IconButton from "./ui/IconButton.svelte";
   import Tabs from "./ui/Tabs.svelte";
   import { layout, saveLayout, type SideTab } from "../lib/layout.svelte";
-  import { workspace, refreshStatus, loadDir } from "../lib/workspace.svelte";
+  import { ensureWorkspace, refreshWorkspace, workspace } from "../lib/workspace.svelte";
+  import { openPaths } from "../lib/tabs.svelte";
   import type { SessionView } from "../bindings";
 
   let { session }: { session: SessionView } = $props();
-  const w = $derived(workspace(session.id));
+  // The session object is replaced on every status change. Only a different
+  // session is a reason to read its folder.
+  const id = $derived(session.id);
+  const w = $derived(workspace(id));
 
+  // Read the folder once when the panel opens. Only the id is tracked: the
+  // tree and the tabs change with every read, and reading them here would
+  // schedule another.
   $effect(() => {
-    const id = session.id;
-    refreshStatus(id);
+    void id;
     untrack(() => {
-      if (!workspace(id).tree[""]) loadDir(id, "");
+      ensureWorkspace(id);
+      refresh();
     });
   });
+
+  function refresh() {
+    refreshWorkspace(id, openPaths(id, session.cwd));
+  }
 
   const tabs = $derived([
     { id: "review", label: "Review", count: w.changes.length },
@@ -37,7 +48,7 @@
 <div class="panel">
   <Tabs data-testid="side-tabs" items={tabs} active={layout.rightTab} prefix="rp" label="Side panel" size="header" onselect={setTab}>
     {#snippet actions()}
-      <IconButton data-testid="side-panel-refresh" title="Refresh" size="sm" icon="refresh" onclick={() => { refreshStatus(session.id); loadDir(session.id, ""); }} />
+      <IconButton data-testid="side-panel-refresh" title="Refresh" size="sm" icon="refresh" onclick={refresh} />
     {/snippet}
   </Tabs>
   <div class="tabpanel" id="rp-panel-{layout.rightTab}" role="tabpanel" aria-labelledby="rp-tab-{layout.rightTab}">

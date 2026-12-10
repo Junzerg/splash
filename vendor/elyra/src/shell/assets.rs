@@ -76,7 +76,13 @@ fn serve_bytes(
 
     // Conditional request: nothing to send if the validator still matches.
     if let (Some(etag), Some(inm)) = (&quoted_etag, header_str("if-none-match")) {
-        if inm.split(',').any(|candidate| candidate.trim() == etag) {
+        // If-None-Match uses weak comparison, including tags weakened by gzip.
+        if inm.trim() == "*"
+            || inm.split(',').any(|candidate| {
+                let candidate = candidate.trim();
+                candidate.strip_prefix("W/").unwrap_or(candidate) == etag
+            })
+        {
             let resp = Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
                 .header(header::ETAG, etag.as_str())

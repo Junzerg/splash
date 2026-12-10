@@ -73,7 +73,7 @@ test.describe("an agent that plans and edits", () => {
     await expect(app.sessionTab("diff")).toHaveCount(2);
   });
 
-  test("a diff opened from an agent's absolute path follows later edits", async ({ splash }) => {
+  test("a diff opened from an agent's absolute path reloads on panel reopen and Refresh", async ({ splash }) => {
     const { app, page, db } = splash;
     const id = await app.newSession({ where: "worktree" });
     await app.prompt("Add a multiply function with a test");
@@ -83,12 +83,22 @@ test.describe("an agent that plans and edits", () => {
     await app.toolDiffOpen(edit).click();
     await expect(app.sessionTab("diff", join(cwd, "calc.py"))).toHaveAttribute("aria-selected", "true");
 
-    writeFileSync(join(cwd, "calc.py"), readFileSync(join(cwd, "calc.py"), "utf8").replace("return a * b", "return a * 99"));
-    await expect(new Workbench(page).pane).toContainText("return a * 99", { timeout: 15_000 });
+    const bench = new Workbench(page);
+    const file = join(cwd, "calc.py");
+    const initial = readFileSync(file, "utf8");
+    await expect(bench.pane).toContainText("return a * b");
+    await app.panelToggle.click();
+    writeFileSync(file, initial.replace("return a * b", "return a * 42"));
+    await app.panelToggle.click();
+    await expect(bench.pane).toContainText("return a * 42");
+
+    writeFileSync(file, initial.replace("return a * b", "return a * 99"));
+    await bench.refreshSidePanel.click();
+    await expect(bench.pane).toContainText("return a * 99");
   });
 });
 
-test("the Changes tab follows the files without a refresh", async ({ splash }) => {
+test("the Changes tab reads the files on Refresh", async ({ splash }) => {
   const { app, page, db } = splash;
   const id = await app.newSession({ where: "worktree" });
   const { cwd } = db.session(id)!;
@@ -99,7 +109,8 @@ test("the Changes tab follows the files without a refresh", async ({ splash }) =
   writeFileSync(join(cwd, "calc.py"), readFileSync(join(cwd, "calc.py"), "utf8").replace("a - b", "b - a"));
   writeFileSync(join(cwd, "notes.txt"), "todo\n");
   rmSync(join(cwd, "README.md"));
-  await expect(bench.changes()).toHaveCount(3, { timeout: 15_000 });
+  await bench.refreshSidePanel.click();
+  await expect(bench.changes()).toHaveCount(3);
   await expect(app.sideTab("review")).toContainText("3");
 
   await bench.changes("README.md").click();
@@ -129,6 +140,10 @@ test("the file tree opens files and changed files as diffs", async ({ splash }) 
   const bench = new Workbench(page);
   await expect(bench.node("README.md")).toBeVisible();
 
+  // The change made before the panel opened is listed once it is asked.
+  await bench.refreshSidePanel.click();
+  await expect(bench.changeMark(bench.node("calc.py"))).toHaveAttribute("data-status", "M");
+
   const src = bench.node("src");
   await expect(src).toHaveAttribute("aria-expanded", "false");
   await src.click();
@@ -144,8 +159,7 @@ test("the file tree opens files and changed files as diffs", async ({ splash }) 
   await expect(bench.fileMeta).toHaveAttribute("data-lines", "3");
   await expect(bench.fileContent).toContainText("return x * 2");
 
-  // A changed file is marked, and opens as its diff.
-  await expect(bench.changeMark(bench.node("calc.py"))).toHaveAttribute("data-status", "M", { timeout: 15_000 });
+  // A changed file opens as its diff.
   await bench.node("calc.py").click();
   await expect(app.sessionTab("diff", "calc.py")).toHaveAttribute("aria-selected", "true");
 });

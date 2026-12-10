@@ -39,7 +39,7 @@
 
   function setOpen(to: boolean) {
     setExpanded(session, entry.path, to);
-    if (to && !children) loadDir(session, entry.path);
+    if (to) loadDir(session, entry.path);
   }
 
   // Right opens a folder or steps into it, Left closes it or steps out to the

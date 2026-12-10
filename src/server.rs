@@ -8,7 +8,7 @@ use http::{Request, Response, StatusCode};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     io::{self, Read, Write},
     net::{IpAddr, SocketAddr},
     path::PathBuf,
@@ -20,43 +20,176 @@ pub mod folders;
 const MAX_BODY: u64 = 2 * 1024 * 1024;
 const BODY_READ_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_COMMAND_REQUESTS: usize = 32;
+const RESERVED_STARTUP_REQUESTS: usize = 4;
 // Event requests are deliberately long-lived. Keep their finite pool separate
 // so a set of open browser tabs never prevents a command from reaching Splash.
 const MAX_EVENT_REQUESTS: usize = 16;
+/// A full server refuses many requests a second; say what holds the permits now and then.
+const CAPACITY_LOG_INTERVAL: Duration = Duration::from_secs(5);
 const COOKIE_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
-const COOKIE_RENEW_INTERVAL: Duration = Duration::from_secs(3600);
 const LOGIN_WINDOW: Duration = Duration::from_secs(60);
 const LOGIN_MAX_FAILURES: usize = 5;
 
 const CSP_STRICT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const CSP_SAME_ORIGIN_FRAME: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
+
 /// No answer is stored, unless it is a content-hashed asset.
 const NO_STORE: &str = "no-store";
 /// Assets are served only after sign-in, so only that browser may keep them.
 const ASSET_CACHE: &str = "private, max-age=31536000, immutable";
+const ASSET_MANIFEST: &str = "__immutable-assets.json";
 
 struct RequestPermits {
     commands: Arc<tokio::sync::Semaphore>,
+    startup: Arc<tokio::sync::Semaphore>,
     events: Arc<tokio::sync::Semaphore>,
+    /// What the held permits are doing, for the log written when one is refused.
+    in_flight: Arc<Mutex<InFlight>>,
+}
+
+#[derive(Default)]
+struct InFlight {
+    /// When each request of a kind was admitted, oldest first.
+    started: HashMap<String, VecDeque<Instant>>,
+    /// When a refusal was last logged.
+    logged: Option<Instant>,
+}
+
+/// A held permit, dropped once its request has been answered.
+struct RequestPermit {
+    _held: tokio::sync::OwnedSemaphorePermit,
+    kind: String,
+    /// When this request was admitted. Its own start is what goes when it ends,
+    /// so one request that hangs stays the oldest in the log.
+    started: Instant,
+    in_flight: Arc<Mutex<InFlight>>,
+}
+
+impl Drop for RequestPermit {
+    fn drop(&mut self) {
+        let mut in_flight = self.in_flight.lock();
+        let empty = in_flight.started.get_mut(&self.kind).is_some_and(|starts| {
+            if let Some(i) = starts.iter().position(|at| *at == self.started) {
+                starts.remove(i);
+            }
+            starts.is_empty()
+        });
+        if empty {
+            in_flight.started.remove(&self.kind);
+        }
+    }
 }
 
 impl RequestPermits {
     fn new() -> Self {
         Self {
-            commands: Arc::new(tokio::sync::Semaphore::new(MAX_COMMAND_REQUESTS)),
+            commands: Arc::new(tokio::sync::Semaphore::new(
+                MAX_COMMAND_REQUESTS - RESERVED_STARTUP_REQUESTS,
+            )),
+            startup: Arc::new(tokio::sync::Semaphore::new(RESERVED_STARTUP_REQUESTS)),
             events: Arc::new(tokio::sync::Semaphore::new(MAX_EVENT_REQUESTS)),
+            in_flight: Arc::default(),
         }
     }
 
-    fn try_acquire(&self, url: &str) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    fn try_acquire(&self, url: &str, method: &str, no_body: bool) -> Option<RequestPermit> {
         let path = url.split_once('?').map_or(url, |(path, _)| path);
-        let permits = if path == "/__events" {
-            &self.events
+        let held = if path == "/__events" {
+            self.events.clone().try_acquire_owned().ok()
         } else {
-            &self.commands
-        };
-        permits.clone().try_acquire_owned().ok()
+            self.commands.clone().try_acquire_owned().ok().or_else(|| {
+                // The page, its bootstrap files and health checks must be
+                // reachable when regular commands have filled their pool.
+                let startup = matches!(
+                    path,
+                    "/" | "/index.html" | "/login.js" | "/server-bridge.js" | "/__server/state"
+                ) || path.starts_with("/assets/");
+                if startup && no_body && matches!(method, "GET" | "HEAD") {
+                    self.startup.clone().try_acquire_owned().ok()
+                } else {
+                    None
+                }
+            })
+        }?;
+        let kind = request_kind(path);
+        let started = Instant::now();
+        self.in_flight
+            .lock()
+            .started
+            .entry(kind.clone())
+            .or_default()
+            .push_back(started);
+        Some(RequestPermit {
+            _held: held,
+            kind,
+            started,
+            in_flight: Arc::clone(&self.in_flight),
+        })
     }
+
+    /// The held permits, by what their requests are.
+    fn describe(&self) -> String {
+        let now = Instant::now();
+        let mut busy: Vec<String> = self
+            .in_flight
+            .lock()
+            .started
+            .iter()
+            .map(|(kind, starts)| {
+                let age = starts
+                    .front()
+                    .map_or(0, |at| now.saturating_duration_since(*at).as_secs());
+                format!("{kind} x{} (oldest {age}s)", starts.len())
+            })
+            .collect();
+        busy.sort();
+        if busy.is_empty() {
+            "nothing".to_owned()
+        } else {
+            busy.join(", ")
+        }
+    }
+
+    /// Log a refused page or command with what holds the permits.
+    fn refused(&self, method: &str, path: &str) {
+        let now = Instant::now();
+        if self
+            .in_flight
+            .lock()
+            .logged
+            .is_some_and(|at| now.saturating_duration_since(at) < CAPACITY_LOG_INTERVAL)
+        {
+            return;
+        }
+        self.in_flight.lock().logged = Some(now);
+        eprintln!(
+            "Splash server is at capacity: refused {} {}; in flight: {}",
+            printable(method),
+            printable(path),
+            self.describe()
+        );
+    }
+}
+
+/// How the capacity log names what a request is doing.
+fn request_kind(path: &str) -> String {
+    if let Some(name) = path.strip_prefix("/__cmd/") {
+        return format!("command {}", printable(name));
+    }
+    match path {
+        "/__events" => "event poll".to_owned(),
+        "/" => "page".to_owned(),
+        _ if path.starts_with("/assets/") => "static asset".to_owned(),
+        _ => printable(path),
+    }
+}
+
+/// Text for a log line: printable ASCII and bounded, so a request cannot forge terminal output.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_ascii_graphic() { c } else { '?' })
+        .take(120)
+        .collect()
 }
 
 #[derive(Debug)]
@@ -319,8 +452,8 @@ pub struct WebServer {
     public_origin: Option<PublicOrigin>,
     base_path: String,
     allow_same_origin_frame: bool,
+    immutable_assets: HashSet<String>,
     login_throttle: Mutex<LoginThrottle>,
-    last_cookie_renew: Mutex<Option<Instant>>,
 }
 impl WebServer {
     pub fn new(options: &Options) -> io::Result<Self> {
@@ -333,6 +466,9 @@ impl WebServer {
         let token = load_token(&options.data_dir)?;
         let (app, sessions) =
             crate::app::build_with_sessions(options.data_dir.clone(), options.folders.clone());
+        let immutable_assets = crate::app::Assets::get(ASSET_MANIFEST)
+            .and_then(|manifest| serde_json::from_slice(&manifest.data).ok())
+            .unwrap_or_default();
         Ok(Self {
             shell: TestShell::new(app.prepare()),
             sessions,
@@ -342,8 +478,8 @@ impl WebServer {
             public_origin,
             base_path,
             allow_same_origin_frame: options.allow_same_origin_frame,
+            immutable_assets,
             login_throttle: Mutex::default(),
-            last_cookie_renew: Mutex::default(),
         })
     }
 
@@ -415,30 +551,6 @@ impl WebServer {
 
     fn authenticated(&self, request: &Request<Vec<u8>>) -> bool {
         self.authenticated_by_cookie(request) || self.authenticated_by_bearer(request)
-    }
-
-    fn maybe_renew_cookie(
-        &self,
-        request: &Request<Vec<u8>>,
-        response: &mut Response<Vec<u8>>,
-        force: bool,
-    ) {
-        if !self.authenticated_by_cookie(request) {
-            return;
-        }
-        let now = Instant::now();
-        {
-            let mut last = self.last_cookie_renew.lock();
-            if !force
-                && last.is_some_and(|at| now.saturating_duration_since(at) < COOKIE_RENEW_INTERVAL)
-            {
-                return;
-            }
-            *last = Some(now);
-        }
-        if let Some(cookie) = self.auth_cookie_header(request) {
-            response.headers_mut().insert("set-cookie", cookie);
-        }
     }
 
     fn check_origin(&self, request: &Request<Vec<u8>>) -> Result<(), &'static str> {
@@ -612,7 +724,6 @@ impl WebServer {
                     &self.token,
                 ) {
                     self.login_throttle.lock().reset();
-                    *self.last_cookie_renew.lock() = Some(now);
                     let mut r = response(StatusCode::NO_CONTENT, "text/plain", "");
                     if let Some(cookie) = self.auth_cookie_header(&request) {
                         r.headers_mut().insert("set-cookie", cookie);
@@ -650,6 +761,20 @@ impl WebServer {
                         "Sign in to this Splash server",
                     )
                 }
+            } else if path == "/__server/renew" && request.method() == "POST" {
+                if self.authenticated_by_cookie(&request) {
+                    let mut r = response(StatusCode::NO_CONTENT, "text/plain", "");
+                    if let Some(cookie) = self.auth_cookie_header(&request) {
+                        r.headers_mut().insert("set-cookie", cookie);
+                    }
+                    r
+                } else {
+                    response(
+                        StatusCode::UNAUTHORIZED,
+                        "text/plain",
+                        "Sign in to this Splash server",
+                    )
+                }
             } else if path == "/logout" && request.method() == "POST" {
                 let mut r = response(StatusCode::NO_CONTENT, "text/plain", "");
                 let secure = if self.secure_cookie(&request) {
@@ -679,11 +804,7 @@ impl WebServer {
                     busy_count,
                     attention_count,
                 }) {
-                    Ok(body) => {
-                        let mut r = response(StatusCode::OK, "application/json", body);
-                        self.maybe_renew_cookie(&request, &mut r, false);
-                        r
-                    }
+                    Ok(body) => response(StatusCode::OK, "application/json", body),
                     Err(_) => response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "text/plain",
@@ -721,16 +842,11 @@ impl WebServer {
                 // never change; those keep their `ETag`, so a revalidation is
                 // answered with `304` instead of the body.
                 hashed_asset = matches!(request.method().as_str(), "GET" | "HEAD")
-                    && elyra::assets::is_fingerprinted(&path);
+                    && self.immutable_assets.contains(path.trim_start_matches('/'));
                 if !hashed_asset {
                     request.headers_mut().remove("if-none-match");
                     request.headers_mut().remove("if-modified-since");
                 }
-                let renew_cookie = if path == "/" && self.authenticated_by_cookie(&request) {
-                    self.auth_cookie_header(&request)
-                } else {
-                    None
-                };
                 let routed = self.shell.handle(request).await;
                 let (mut parts, body) = routed.into_parts();
                 let is_html = parts
@@ -739,10 +855,6 @@ impl WebServer {
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.starts_with("text/html"));
                 let bytes = if is_html {
-                    if let Some(cookie) = renew_cookie {
-                        *self.last_cookie_renew.lock() = Some(Instant::now());
-                        parts.headers.insert("set-cookie", cookie);
-                    }
                     String::from_utf8_lossy(&body)
                         .replacen(
                             "<head>",
@@ -851,12 +963,27 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
             req.abort_body();
             continue;
         }
-        let Some(permit) = permits.try_acquire(app.stripped_path(req.url())) else {
+        let path = app.stripped_path(req.url());
+        let Some(permit) = permits.try_acquire(
+            path,
+            req.method().as_str(),
+            !body_can_block && req.body_length().unwrap_or_default() == 0,
+        ) else {
             if body_can_block {
                 // Drop does drain incomplete EqualReaders for HTTP keep-alive.
                 // Close the read side first so that cleanup cannot stall this
                 // accept loop behind a rejected partial body.
                 req.abort_body();
+            }
+            let path = app
+                .stripped_path(req.url())
+                .split('?')
+                .next()
+                .unwrap_or_default();
+            // A refused event poll only makes the page retry later. Anything
+            // else is a page or a command the user is waiting for.
+            if path != "/__events" {
+                permits.refused(req.method().as_str(), path);
             }
             let _ = req.respond(
                 tiny_http::Response::from_string("Too many concurrent requests")
@@ -942,14 +1069,118 @@ mod tests {
         let polls: Vec<_> = (0..MAX_EVENT_REQUESTS)
             .map(|_| {
                 permits
-                    .try_acquire("/__events?wait=1")
+                    .try_acquire("/__events?wait=1", "POST", true)
                     .expect("event capacity")
             })
             .collect();
 
-        assert!(permits.try_acquire("/__events").is_none());
-        assert!(permits.try_acquire("/__cmd/list_sessions").is_some());
+        assert!(permits.try_acquire("/__events", "POST", true).is_none());
+        assert!(permits
+            .try_acquire("/__cmd/list_sessions", "POST", true)
+            .is_some());
         drop(polls);
+    }
+
+    #[test]
+    fn saturated_commands_leave_capacity_for_startup_and_health_checks() {
+        let permits = RequestPermits::new();
+        let commands: Vec<_> = (0..MAX_COMMAND_REQUESTS - RESERVED_STARTUP_REQUESTS)
+            .map(|_| {
+                permits
+                    .try_acquire("/__cmd/workspace_status", "POST", false)
+                    .unwrap()
+            })
+            .collect();
+        assert!(permits
+            .try_acquire("/__cmd/list_sessions", "POST", true)
+            .is_none());
+        assert!(permits
+            .try_acquire("/__server/renew", "POST", true)
+            .is_none());
+        assert!(permits.try_acquire("/", "GET", false).is_none());
+        assert!(permits
+            .try_acquire("/__server/state", "POST", true)
+            .is_none());
+
+        let startup: Vec<_> = [
+            "/",
+            "/__server/state?probe=1",
+            "/server-bridge.js",
+            "/assets/app.js",
+        ]
+        .into_iter()
+        .map(|path| permits.try_acquire(path, "GET", true).unwrap())
+        .collect();
+        assert!(permits.try_acquire("/", "GET", true).is_none());
+        drop(startup);
+        assert!(permits.try_acquire("/", "GET", true).is_some());
+        drop(commands);
+        assert!(permits
+            .try_acquire("/__cmd/list_sessions", "POST", true)
+            .is_some());
+    }
+
+    #[test]
+    fn a_full_pool_can_say_what_holds_its_permits() {
+        let permits = RequestPermits::new();
+        assert_eq!(permits.describe(), "nothing");
+        let first = permits
+            .try_acquire("/__cmd/workspace_status", "POST", false)
+            .unwrap();
+        let second = permits
+            .try_acquire("/__cmd/workspace_status", "POST", false)
+            .unwrap();
+        let poll = permits
+            .try_acquire("/__events?wait=1", "POST", true)
+            .unwrap();
+        let page = permits.try_acquire("/", "GET", true).unwrap();
+        assert_eq!(
+            kinds(&permits),
+            ["command workspace_status x2", "event poll x1", "page x1"]
+        );
+        drop((first, poll));
+        assert_eq!(kinds(&permits), ["command workspace_status x1", "page x1"]);
+        drop((second, page));
+        assert_eq!(permits.describe(), "nothing");
+    }
+
+    /// What holds the permits, without the ages: those depend on the clock.
+    fn kinds(permits: &RequestPermits) -> Vec<String> {
+        permits
+            .describe()
+            .split(", ")
+            .map(|part| part.split(" (oldest").next().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_request_that_outlives_a_later_one_stays_the_oldest_in_the_log() {
+        let permits = RequestPermits::new();
+        let hung = permits
+            .try_acquire("/__cmd/workspace_status", "POST", false)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        let quick = permits
+            .try_acquire("/__cmd/workspace_status", "POST", false)
+            .unwrap();
+        drop(quick);
+        // "... (oldest 1s)": a slow machine can only make it older.
+        let described = permits.describe();
+        let seconds = described
+            .rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u64>()
+            .unwrap_or_default();
+        assert!(
+            seconds >= 1,
+            "the request that is still running lost its age: {described}"
+        );
+        drop(hung);
+        assert_eq!(permits.describe(), "nothing");
     }
 
     #[test]
@@ -1081,49 +1312,45 @@ mod tests {
         assert_eq!(state["busy_count"], 0);
         assert_eq!(state["attention_count"], 0);
 
-        // Sliding renewal: cookie-authenticated /__server/state renews after cooldown,
-        // skips immediate repeat within cooldown, and GET / always refreshes.
+        // Only the explicit POST renews the cookie, and it requires cookie auth.
         let cookie_pair = format!("{}={token}", srv.cookie_name());
-        *srv.last_cookie_renew.lock() = None;
-        let state_cookie_1 = Request::builder()
-            .method("GET")
-            .uri("/hosts/mac/__server/state")
-            .header("host", "splash.junzerg.cn")
-            .header("cookie", &cookie_pair)
-            .body(Vec::new())
-            .unwrap();
-        let res_1 = srv.handle(state_cookie_1).await;
-        assert_eq!(res_1.status(), StatusCode::OK);
-        let renewed = res_1
-            .headers()
-            .get("set-cookie")
-            .expect("expected sliding cookie renewal")
-            .to_str()
-            .unwrap();
-        assert!(renewed.contains("Max-Age=2592000"));
-        assert!(renewed.contains("; Secure"));
+        let cookie_request = |method: &str, path: &str| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "splash.junzerg.cn")
+                .header("origin", "https://splash.junzerg.cn")
+                .header("cookie", &cookie_pair)
+                .body(Vec::new())
+                .unwrap()
+        };
+        for path in ["/hosts/mac/", "/hosts/mac/__server/state"] {
+            let res = srv.handle(cookie_request("GET", path)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(res.headers().get("set-cookie").is_none());
+        }
+        let mut renew = cookie_request("POST", "/hosts/mac/__server/renew");
+        let mut cross_origin = renew.clone();
+        cross_origin.headers_mut().insert(
+            "origin",
+            http::HeaderValue::from_static("https://another.example"),
+        );
+        let denied = srv.handle(cross_origin).await;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert!(denied.headers().get("set-cookie").is_none());
 
-        let state_cookie_2 = Request::builder()
-            .method("GET")
-            .uri("/hosts/mac/__server/state")
-            .header("host", "splash.junzerg.cn")
-            .header("cookie", &cookie_pair)
-            .body(Vec::new())
-            .unwrap();
-        let res_2 = srv.handle(state_cookie_2).await;
-        assert_eq!(res_2.status(), StatusCode::OK);
-        assert!(res_2.headers().get("set-cookie").is_none());
+        let renewed = srv.handle(renew.clone()).await;
+        assert_eq!(renewed.status(), StatusCode::NO_CONTENT);
+        assert_eq!(renewed.headers()["cache-control"], "no-store");
+        assert_eq!(renewed.headers()["set-cookie"], set_cookie);
 
-        let page_req = Request::builder()
-            .method("GET")
-            .uri("/hosts/mac/")
-            .header("host", "splash.junzerg.cn")
-            .header("cookie", &cookie_pair)
-            .body(Vec::new())
-            .unwrap();
-        let page_res = srv.handle(page_req).await;
-        assert_eq!(page_res.status(), StatusCode::OK);
-        assert!(page_res.headers().get("set-cookie").is_some());
+        renew.headers_mut().remove("cookie");
+        renew
+            .headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let denied = srv.handle(renew).await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        assert!(denied.headers().get("set-cookie").is_none());
 
         let _ = std::fs::remove_dir_all(dir);
     }

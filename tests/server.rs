@@ -446,7 +446,13 @@ async fn browsers_keep_hashed_assets_and_nothing_else() {
     let s = TestServer::new();
     let page = s.app.handle(s.request("/", "GET", true, vec![])).await;
     assert_eq!(page.status(), StatusCode::OK);
-    for path in ["/", "/icon.svg", "/server-bridge.js", "/__server/state"] {
+    for path in [
+        "/",
+        "/icon.svg",
+        "/server-bridge.js",
+        "/__server/state",
+        "/__immutable-assets.json",
+    ] {
         let res = s.app.handle(s.request(path, "GET", true, vec![])).await;
         assert_eq!(response_header(&res, "cache-control"), "no-store", "{path}");
         assert!(res.headers().get("etag").is_none(), "{path}");
@@ -465,15 +471,27 @@ async fn browsers_keep_hashed_assets_and_nothing_else() {
     assert!(etag.starts_with('"'), "a quoted validator: {etag}");
 
     // The browser still has this build: no body, the same validator and policy.
-    let mut revalidate = get(&script);
-    revalidate
-        .headers_mut()
-        .insert("if-none-match", etag.parse().unwrap());
-    let unchanged = s.app.handle(revalidate).await;
-    assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
-    assert!(unchanged.body().is_empty());
-    assert_eq!(response_header(&unchanged, "etag"), etag);
-    assert_eq!(response_header(&unchanged, "cache-control"), ASSET_CACHE);
+    for validator in [etag.clone(), format!("W/{etag}"), "*".into()] {
+        let mut revalidate = get(&script);
+        revalidate
+            .headers_mut()
+            .insert("if-none-match", validator.parse().unwrap());
+        let unchanged = s.app.handle(revalidate).await;
+        assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+        assert!(unchanged.body().is_empty());
+        assert_eq!(response_header(&unchanged, "etag"), etag);
+        assert_eq!(response_header(&unchanged, "cache-control"), ASSET_CACHE);
+    }
+
+    let generated = splash::app::Assets::get("__immutable-assets.json").unwrap();
+    let generated: Vec<String> = serde_json::from_slice(&generated.data).unwrap();
+    let previously_missed = generated
+        .iter()
+        .find(|path| path.ends_with(".js") && !elyra::assets::is_fingerprinted(path))
+        .unwrap();
+    let asset = s.app.handle(get(&format!("/{previously_missed}"))).await;
+    assert_eq!(asset.status(), StatusCode::OK);
+    assert_eq!(response_header(&asset, "cache-control"), ASSET_CACHE);
 
     // It has another build's copy: the whole asset again.
     let mut stale = get(&script);
@@ -711,7 +729,7 @@ fn idle_event_polls_leave_capacity_for_commands() {
 
 #[test]
 fn incomplete_bodies_expire_without_breaking_a_long_event_connection() {
-    const PARTIAL_BODIES: usize = 32;
+    const PARTIAL_BODIES: usize = 28;
 
     let data = std::env::temp_dir().join(splash::store::new_id("splash-server-body-timeout"));
     let port = free_port();
@@ -830,7 +848,7 @@ fn incomplete_bodies_expire_without_breaking_a_long_event_connection() {
     }
 
     // Each 100 Continue is emitted by Request::as_reader only after this
-    // request acquired its command permit. This proves all 32 permits are held
+    // request acquired its command permit. This proves all regular permits are held
     // before checking that a normal command is rejected.
     let saturated = http(
         port,
@@ -839,6 +857,15 @@ fn incomplete_bodies_expire_without_breaking_a_long_event_connection() {
         "list_sessions while admitted incomplete bodies occupy command capacity",
     );
     assert_eq!(status(&saturated), 503);
+    for path in ["/", "/__server/state", "/server-bridge.js"] {
+        let startup = http(
+            port,
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nCookie: {cookie}\r\n\r\n").as_bytes(),
+            Duration::from_secs(2),
+            "read a startup route while ordinary command capacity is saturated",
+        );
+        assert_eq!(status(&startup), 200, "{path}");
+    }
 
     // The server's ten-second body inactivity timeout must release permits even
     // when the clients keep their connections open.
@@ -910,11 +937,11 @@ fn incomplete_bodies_expire_without_breaking_a_long_event_connection() {
     );
     assert_eq!(status(&recovered_after_oversize), 200);
 
-    // One command must be rejected when 33 incomplete streaming bodies race
-    // for the 32 command slots. If the prior over-limit request leaked a
+    // One command must be rejected when more incomplete streaming bodies race
+    // than there are regular command slots. If the prior over-limit request leaked a
     // permit during EqualReader cleanup, two requests are rejected here.
     let mut admission_checks = Vec::new();
-    for client in 0..33 {
+    for client in 0..=PARTIAL_BODIES {
         let mut partial = TcpStream::connect(("127.0.0.1", port)).unwrap();
         partial
             .write_all(
@@ -940,7 +967,7 @@ fn incomplete_bodies_expire_without_breaking_a_long_event_connection() {
             .filter(|status| status.is_some())
             .count(),
         1,
-        "only the 33rd incomplete body should be rejected immediately: {admission_statuses:?}"
+        "only one incomplete body should be rejected immediately: {admission_statuses:?}"
     );
     assert_eq!(
         admission_statuses.into_iter().flatten().collect::<Vec<_>>(),

@@ -10,8 +10,8 @@ import { showError, notifyUser } from "./system";
 import { serverMode } from "./server.svelte";
 import { pickServerFolder } from "./folder-picker.svelte";
 import { dropTranscript, newTranscript, openTranscript } from "./transcripts.svelte";
-import { dropTabs, ensureTabs, openTab } from "./tabs.svelte";
-import { dropWorkspace, ensureWorkspace } from "./workspace.svelte";
+import { dropTabs, ensureTabs, openTab, openPaths } from "./tabs.svelte";
+import { dropWorkspace, ensureWorkspace, refreshWorkspace } from "./workspace.svelte";
 import { dropTerminal } from "../components/TerminalPane.svelte";
 import { groupByFrom, groupSessions, type GroupBy } from "./sidebar-groups";
 
@@ -189,6 +189,12 @@ export function applySession(s: SessionView | undefined) {
 
   const before = previousStatus[s.id];
   previousStatus[s.id] = s.status;
+  // The agent stopped working: read the folder of the session being shown,
+  // once. Files changing on disk start no read of their own.
+  const stopped = s.status === "idle" || s.status === "error" || s.status === "exited";
+  if (before !== undefined && isBusy(before) && stopped && s.id === currentId()) {
+    refreshWorkspace(s.id, openPaths(s.id, s.cwd));
+  }
   if (before !== "idle" && s.status === "idle" && s.attention?.kind === "review" && s.id === currentId()) showSideTab("review", false);
   const background = (s.id !== currentId() || document.hidden) && prefs.notify !== "off";
   if (!background || before === undefined || before === s.status) return;

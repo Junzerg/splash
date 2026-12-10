@@ -58,7 +58,7 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
   - `--base-path PATH` (`SPLASH_BASE_PATH`): e.g. `/hosts/mac` or `/hosts/nuc`
   - `--allow-same-origin-frame` (`SPLASH_ALLOW_SAME_ORIGIN_FRAME`): sets CSP `frame-ancestors 'self'`
 - Authentication:
-  - Cookie `splash_auth_<12hex>=<token>; HttpOnly; SameSite=Strict; Path=<base_path>/; Max-Age=2592000` (+ `Secure` on HTTPS), automatically renewed on active use (on page loads and at most once per hour on `/__server/state` polls)
+  - Cookie `splash_auth_<12hex>=<token>; HttpOnly; SameSite=Strict; Path=<base_path>/; Max-Age=2592000` (+ `Secure` on HTTPS). Each connected browser renews it hourly with `POST /__server/renew`, sharing renewal timing across its tabs.
   - `Authorization: Bearer <token>` accepted alongside the cookie
   - `/login` throttled after 5 failed attempts in a 60s rolling window (`429 Too Many Requests`)
 - `GET <base_path>/__server/state`:

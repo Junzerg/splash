@@ -1,5 +1,6 @@
 // Editor tabs, per session: the chat, the RPC log, files and diffs.
 import { currentId } from "./sessions.svelte";
+import { rel } from "./paths";
 
 export type Tab =
   | { kind: "chat" }
@@ -67,4 +68,9 @@ export function closeTab(index: number) {
   if (t.list[index]?.kind === "chat") return;
   t.list.splice(index, 1);
   if (t.active >= index) t.active = Math.max(0, t.active - 1);
+}
+
+/** A session's open files and diffs, as paths in its folder: the form its workspace stamps. */
+export function openPaths(id: string, cwd: string): string[] {
+  return sessionTabs(id).list.flatMap((tab) => ("path" in tab ? [rel(tab.path, cwd)] : []));
 }

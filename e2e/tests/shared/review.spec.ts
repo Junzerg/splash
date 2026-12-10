@@ -1,39 +1,210 @@
 // The Review tab: the latest response, failed tools, changed files, feedback
 // for the agent, and asking it to review its own work.
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page, Request } from "@playwright/test";
 import { expect, test } from "../../fixtures.ts";
 import { capture } from "../../support/capture.ts";
 import { Review, Workbench } from "../../support/views.ts";
 
-test("the review refreshes after edits and settles while files are only read", async ({ splash }) => {
+const STATUS = "**/__cmd/workspace_status";
+const isStatus = (r: Request) => r.url().includes("/__cmd/workspace_status");
+const EXPLAINED = "\n# Explain subtraction in the calculation demo.\n";
+
+/** Once no status read is running and none has started for a moment, so a
+ *  read that arrives next was asked for by what the test did meanwhile. */
+async function settled(page: Page) {
+  let running = 0;
+  let last = Date.now();
+  const started = (r: Request) => { if (isStatus(r)) { running++; last = Date.now(); } };
+  const ended = (r: Request) => { if (isStatus(r)) { running--; last = Date.now(); } };
+  page.on("request", started);
+  page.on("requestfinished", ended);
+  page.on("requestfailed", ended);
+  try {
+    await expect.poll(() => running === 0 && Date.now() - last > 300, { timeout: 10_000 }).toBe(true);
+  } finally {
+    page.off("request", started);
+    page.off("requestfinished", ended);
+    page.off("requestfailed", ended);
+  }
+}
+
+test("the review reads the folder when asked, not when its files change", async ({ splash }) => {
   const { app, page, world, harness } = splash;
   const bench = new Workbench(page);
   await app.newSession({ where: "in_place" });
   await app.prompt("What does subtract do?");
   await app.sideTab("review").click();
   await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+  await settled(page);
 
+  // A file changing on disk starts no read, so a busy folder costs nothing.
+  const automatic = page.waitForRequest(STATUS, { timeout: 1_800 });
   const file = join(world.repo, "calc.py");
   const original = readFileSync(file, "utf8");
-  writeFileSync(file, original + "\n# Explain subtraction in the calculation demo.\n");
+  writeFileSync(file, original + EXPLAINED);
+  await expect(automatic).rejects.toThrow(/Timeout/);
+  await expect(bench.noChanges).toBeVisible();
+
+  // Refresh reads it.
+  const read = page.waitForRequest(STATUS);
+  await bench.refreshSidePanel.click();
+  await read;
   await expect(bench.changes("calc.py")).toHaveAttribute("data-status", "M");
   await bench.changes("calc.py").click();
   await expect(bench.pane).toContainText("# Explain subtraction in the calculation demo.");
-
-  // Observe longer than the filesystem and frontend debounce windows combined.
-  const statusRequest = page.waitForRequest("**/__cmd/workspace_status", { timeout: 1_800 });
-  readFileSync(file);
-  await expect(statusRequest).rejects.toThrow(/Timeout/);
-  await expect(bench.changes("calc.py")).toBeVisible();
   if (process.env.SPLASH_CAPTURE_SCREENSHOTS === "1") await capture(page, `review-${harness}-changes`);
 
   writeFileSync(file, original);
-  await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+  await bench.refreshSidePanel.click();
+  await expect(bench.noChanges).toBeVisible();
   if (process.env.SPLASH_CAPTURE_SCREENSHOTS === "1" && harness === "web") {
     await app.sessionTab("chat").click();
     await capture(page, "review-web-no-changes");
   }
+});
+
+test("a refresh waits for the running read instead of stacking on the server", async ({ splash }) => {
+  const { app, page } = splash;
+  const bench = new Workbench(page);
+  await app.newSession({ where: "in_place" });
+  await app.sideTab("review").click();
+  await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+
+  let arrived = 0;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(STATUS, async (route) => {
+    arrived++;
+    await released;
+    await route.continue();
+  });
+  try {
+    await bench.refreshSidePanel.click();
+    await expect.poll(() => arrived).toBe(1);
+
+    // Refreshed again while that read is held: no second read starts.
+    const stacked = page.waitForRequest(STATUS, { timeout: 1_500 });
+    await bench.refreshSidePanel.click();
+    await expect(stacked).rejects.toThrow(/Timeout/);
+    expect(arrived).toBe(1);
+
+    // One read follows the held one.
+    release();
+    await expect.poll(() => arrived).toBe(2);
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
+
+test("refresh limits directory reads and skips folded subtrees", async ({ splash }) => {
+  const { app, page, world } = splash;
+  const bench = new Workbench(page);
+  const dirs = Array.from({ length: 6 }, (_, i) => `folder-${i}`);
+  for (const dir of dirs) {
+    mkdirSync(join(world.repo, dir));
+    writeFileSync(join(world.repo, dir, "notes.txt"), "A fixture file\n");
+  }
+  await app.newSession({ where: "in_place" });
+  await app.sideTab("files").click();
+  for (const dir of dirs) {
+    await bench.node(dir).click();
+    await expect(bench.node(`${dir}/notes.txt`)).toBeVisible();
+  }
+  await bench.node(dirs[0]).click();
+
+  const listDir = "**/__cmd/list_dir";
+  let arrived = 0;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(listDir, async (route) => {
+    arrived++;
+    await released;
+    await route.continue();
+  });
+  try {
+    await bench.refreshSidePanel.click();
+    await expect.poll(() => arrived).toBe(4);
+    await expect(page.waitForRequest(listDir, { timeout: 500 })).rejects.toThrow(/Timeout/);
+    release();
+    await expect.poll(() => arrived).toBe(dirs.length);
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
+
+test("status errors distinguish failed reads from confirmed changes", async ({ splash }) => {
+  const { app, page, world, harness } = splash;
+  const bench = new Workbench(page);
+  const file = join(world.repo, "calc.py");
+  writeFileSync(file, readFileSync(file, "utf8") + EXPLAINED);
+  const rejectStatus = () => page.route(STATUS, (route) =>
+    route.fulfill({ status: 503, body: "Too many concurrent requests" }),
+  );
+  await rejectStatus();
+  await app.newSession({ where: "in_place" });
+  await app.sideTab("review").click();
+  await expect(bench.changesError).toBeVisible();
+  await expect(bench.noChanges).toHaveCount(0);
+  if (process.env.SPLASH_CAPTURE_SCREENSHOTS === "1" && harness === "web") {
+    await capture(page, "review-web-status-error");
+  }
+
+  await page.unroute(STATUS);
+  await bench.refreshSidePanel.click();
+  await expect(bench.changes("calc.py")).toHaveAttribute("data-status", "M");
+  await expect(bench.changesError).toHaveCount(0);
+
+  await rejectStatus();
+  await bench.refreshSidePanel.click();
+  await expect(bench.changesError).toBeVisible();
+  await expect(bench.changes("calc.py")).toHaveAttribute("data-status", "M");
+  if (process.env.SPLASH_CAPTURE_SCREENSHOTS === "1" && harness === "web") {
+    await capture(page, "review-web-refresh-error");
+  }
+});
+
+test("an interrupted turn refreshes the changed files", async ({ splash }) => {
+  const { app, page, world } = splash;
+  const bench = new Workbench(page);
+  const file = join(world.repo, "calc.py");
+  world.agents.fixture("claude", "pool/read.jsonl");
+  await app.newSession({ where: "in_place" });
+  await app.sideTab("review").click();
+  await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+  await app.send("Find calc.py");
+  await app.expectStatus("awaiting_permission");
+  writeFileSync(file, readFileSync(file, "utf8") + EXPLAINED);
+  process.kill(world.agents.launches("claude").at(-1)!.pid);
+  await app.expectStatus("exited");
+  await expect(bench.changes("calc.py")).toHaveAttribute("data-status", "M");
+});
+
+test("the review reads the folder when the agent's turn ends", async ({ splash }) => {
+  const { app, page, world } = splash;
+  world.agents.fixture("claude", "pool/read.jsonl");
+  const bench = new Workbench(page);
+  await app.newSession({ where: "in_place" });
+  await app.sideTab("review").click();
+  await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
+  await settled(page);
+  await app.send("Find calc.py");
+
+  // The folder changes while the agent waits for a permission. Nothing reads
+  // it until the turn ends.
+  const automatic = page.waitForRequest(STATUS, { timeout: 1_800 });
+  const file = join(world.repo, "calc.py");
+  writeFileSync(file, readFileSync(file, "utf8") + EXPLAINED);
+  await expect(automatic).rejects.toThrow(/Timeout/);
+
+  await app.allowPermissions(2);
+  await expect(app.turnEnds()).toBeVisible();
+  // Finishing selects the Review tab, which now shows what changed.
+  await expect(app.sideTab("review")).toHaveAttribute("aria-selected", "true");
+  await expect(bench.changes("calc.py")).toHaveAttribute("data-status", "M");
 });
 
 test("background status requests keep the review's empty state visible", async ({ splash }) => {

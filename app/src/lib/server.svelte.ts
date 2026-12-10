@@ -1,4 +1,3 @@
-import { api } from '../bindings';
 import { ServerConnection, type ServerInfo } from './server-connection-model';
 
 export type { ServerInfo } from './server-connection-model';
@@ -13,7 +12,6 @@ export const inHostShell = (() => {
     return false;
   }
 })();
-export const workspaceClient = crypto.randomUUID();
 export const connection = $state({ status: 'connecting' as 'connecting' | 'online' | 'offline' | 'auth' | 'syncing', name: globalThis.__SPLASH_SERVER__?.name ?? '', error: '', recovered: 0, checking: false });
 const unavailable = $derived(serverMode && connection.status !== 'online');
 /** True in the web version while commands can't reach the server: connecting,
@@ -22,6 +20,41 @@ export const serverUnavailable = () => unavailable;
 let soon: ReturnType<typeof setTimeout> | undefined;
 let retryDelay = 0;
 let connectionMonitor: ServerConnection | undefined;
+const COOKIE_RENEW_INTERVAL = 60 * 60 * 1000;
+const COOKIE_RETRY_INTERVAL = 60 * 1000;
+const cookieRenewalKey = `splash.cookieRenewal:${serverBasePath}`;
+let nextCookieRenewal = 0;
+let renewingCookie: Promise<void> | undefined;
+let signingOut = false;
+
+async function withCookieLock<T>(operation: () => Promise<T>): Promise<T> {
+  // Serialize renewal and sign-out in same-origin tabs where Web Locks is available.
+  return navigator.locks?.request(cookieRenewalKey, operation) ?? operation();
+}
+
+function cookieRenewalDue() {
+  let next = nextCookieRenewal;
+  try { next = Math.max(next, Number(localStorage.getItem(cookieRenewalKey)) || 0); } catch {}
+  const now = Date.now();
+  return now >= next || next - now > COOKIE_RENEW_INTERVAL;
+}
+
+function scheduleCookieRenewal(delay: number) {
+  nextCookieRenewal = Date.now() + delay;
+  try { localStorage.setItem(cookieRenewalKey, String(nextCookieRenewal)); } catch {}
+}
+
+function renewCookieIfDue() {
+  if (signingOut || renewingCookie || !cookieRenewalDue()) return;
+  renewingCookie = withCookieLock(async () => {
+    if (signingOut || connection.status !== 'online' || !cookieRenewalDue()) return;
+    scheduleCookieRenewal(COOKIE_RETRY_INTERVAL);
+    const response = await fetch(`${serverBasePath}/__server/renew`, {
+      method: 'POST', cache: 'no-store', priority: 'low', signal: AbortSignal.timeout(4500),
+    });
+    if (response.status === 204) scheduleCookieRenewal(COOKIE_RENEW_INTERVAL);
+  }).catch(() => {}).finally(() => { renewingCookie = undefined; });
+}
 
 function markOffline() {
   if (!connectionMonitor?.offline()) return;
@@ -87,14 +120,21 @@ export async function checkConnection() {
   if (await connectionMonitor.check()) {
     retryDelay = Math.min(retryDelay ? retryDelay * 2 : 250, 2000);
     checkSoon(retryDelay);
-  } else if (connection.status === 'online') retryDelay = 0;
+  } else if (connection.status === 'online') {
+    retryDelay = 0;
+    renewCookieIfDue();
+  }
 }
 
 export async function signOut() {
+  if (signingOut) return;
+  signingOut = true;
   let response: Response;
   try {
-    response = await fetch(`${serverBasePath}/logout`, { method: 'POST' });
+    await renewingCookie;
+    response = await withCookieLock(() => fetch(`${serverBasePath}/logout`, { method: 'POST' }));
   } catch (error) {
+    signingOut = false;
     markOffline();
     const lost = new Error('Could not reach the Splash server', { cause: error });
     lost.name = 'ServerUnreachableError';
@@ -106,10 +146,9 @@ export async function signOut() {
     location.reload();
     return;
   }
-  if (!response.ok) throw new Error(`Could not sign out (${response.status})`);
+  if (!response.ok) {
+    signingOut = false;
+    throw new Error(`Could not sign out (${response.status})`);
+  }
   location.reload();
-}
-
-export async function renewWorkspace(id: string) {
-  await api.watch_workspace(id, true, workspaceClient);
 }

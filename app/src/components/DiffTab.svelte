@@ -6,9 +6,10 @@
   import Tag from "./ui/Tag.svelte";
   import Checkbox from "./ui/Checkbox.svelte";
   import type { PaneTools } from "../lib/tabs.svelte";
-  import { api, type SessionView } from "../bindings";
+  import type { SessionView } from "../bindings";
   import { openTab } from "../lib/tabs.svelte";
   import { workspace } from "../lib/workspace.svelte";
+  import { readWorkspaceDiff } from "../lib/workspace-reads";
   import { rel } from "../lib/paths";
   import { load } from "../lib/load.svelte";
 
@@ -23,15 +24,16 @@
   let mode: "unified" | "split" = $state((localStorage.getItem("splash.diffMode") as "unified" | "split") ?? "unified");
   let full = $state(false);
 
-  // Tool calls tend to use an absolute path while the watcher reports paths
-  // relative to the session folder. Keep the reload key in the watcher's
-  // namespace so an already-open tool diff stays current.
+  // Tool calls tend to use an absolute path, while the workspace stamps
+  // paths relative to the session folder. Keep the reload key in that
+  // namespace, so a refresh (lib/workspace.svelte) reloads an open tool diff.
+  const id = $derived(session.id);
   const relPath = $derived(rel(path, session.cwd));
-  const touched = $derived(workspace(session.id).touched[relPath]);
+  const touched = $derived(workspace(id).touched[relPath]);
 
   const res = load(() => {
     void touched;
-    return api.file_diff(session.id, path);
+    return readWorkspaceDiff(id, path);
   });
   const diff = $derived(res.value);
 

@@ -29,6 +29,11 @@
     <span class="t-mono-meta" data-testid="changes-base" title={session.base_sha ?? ""}>vs {session.isolation === "worktree" ? (session.base_sha?.slice(0, 7) ?? "base") : "HEAD"}</span>
   {/snippet}
 </Toolbar>
+{#if w.statusError}
+  <EmptyState data-testid="changes-error" inline={w.changes.length > 0} icon="alert"
+    title={w.changes.length ? "Couldn't refresh changes. Showing the last result." : "Couldn't read changes"}
+    detail={w.statusError} error />
+{/if}
 {#if w.changes.length}
   <div class="list">
     {#each w.changes as c (c.path)}
@@ -40,7 +45,7 @@
       </button>
     {/each}
   </div>
-{:else}
+{:else if !w.statusError}
   <EmptyState data-testid="changes-empty" data-loading={w.loading} loading={w.loading} icon="check" title={w.loading ? undefined : "No changes"} />
 {/if}
 

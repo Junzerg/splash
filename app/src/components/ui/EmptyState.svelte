@@ -34,7 +34,7 @@
   } & DataAttrs = $props();
 </script>
 
-<div {...rest} class="empty" class:inline role={loading ? "status" : undefined} aria-label={loading && !title ? "Loading" : undefined}>
+<div {...rest} class="empty" class:inline role={loading ? "status" : error ? "alert" : undefined} aria-label={loading && !title ? "Loading" : undefined}>
   {#if graphic}<span class="icon graphic">{@render graphic()}</span>{/if}
   {#if loading}<span class="spinner"></span>{:else if icon && !graphic}<span class="icon"><Icon name={icon} size={inline ? 16 : 24} /></span>{/if}
   {#if title}<p class="title" class:error>{title}</p>{/if}

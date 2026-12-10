@@ -1,10 +1,11 @@
 // The Rust side's event channels, each subscribed once, from App. The state
-// modules own what an event does; this only connects them.
+// modules own what an event does; this only connects them. The workspace
+// channel is not among them: a session's folder is read when asked
+// (lib/workspace.svelte), not when its files change.
 import { channel } from "../bindings";
 import { writeTerm } from "../components/TerminalPane.svelte";
 import { applyAgent, applyProject, applySession } from "./sessions.svelte";
 import { applyTranscript } from "./transcripts.svelte";
-import { applyWorkspace } from "./workspace.svelte";
 
 let installed = false;
 export function installLive() {
@@ -13,7 +14,6 @@ export function installLive() {
   channel("session").subscribe(applySession);
   channel("transcript").subscribe(applyTranscript);
   channel("agents").subscribe(applyAgent);
-  channel("workspace").subscribe(applyWorkspace);
   channel("project").subscribe(applyProject);
   channel("term").subscribe(writeTerm);
 }

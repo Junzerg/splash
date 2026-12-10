@@ -33,6 +33,99 @@ test.describe("sign in", () => {
     const res = await page.request.post(backend.url + "/__cmd/list_sessions", { headers: { origin: backend.url } });
     expect(res.status()).toBe(401);
   });
+
+  test("independent browsers renew their cookies and tabs share the cooldown", async ({ splash, browser }) => {
+    const { page, backend } = splash;
+    const context = await browser.newContext();
+    const second = await context.newPage();
+    const renew = "**/__server/renew";
+    const renewFrom = async (client: typeof page) => {
+      const login = await client.request.post(backend.url + "/login", { data: backend.token() });
+      expect(login.status()).toBe(204);
+      const [cookie] = await client.context().cookies(backend.url);
+      const expiresSoon = Math.floor(Date.now() / 1000) + 3600;
+      await client.context().addCookies([{ ...cookie, expires: expiresSoon }]);
+      const renewed = client.waitForResponse(renew);
+      await client.goto(backend.url + "/");
+      expect((await renewed).status()).toBe(204);
+      await expect.poll(async () => (await client.context().cookies(backend.url))[0].expires)
+        .toBeGreaterThan(expiresSoon + 28 * 24 * 3600);
+    };
+    try {
+      await renewFrom(page);
+      await renewFrom(second);
+
+      // A fresh tab in the first browser can use the cookie without renewing it again.
+      const tab = await page.context().newPage();
+      let renewals = 0;
+      tab.on("request", (r) => { if (r.url().endsWith("/__server/renew")) renewals++; });
+      await tab.clock.install();
+      await tab.goto(backend.url + "/");
+      await new Connection(tab).expectStatus("online");
+      await tab.clock.fastForward(6000);
+      expect(renewals).toBe(0);
+      const renewed = tab.waitForResponse(renew);
+      await tab.clock.fastForward("01:01:00");
+      expect((await renewed).status()).toBe(204);
+      await tab.close();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("sign out waits for a renewal in another tab", async ({ splash }) => {
+    const { page, backend } = splash;
+    await splash.signIn();
+    const second = await page.context().newPage();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/__server/renew", async (route) => {
+      await released;
+      await route.continue();
+    });
+    try {
+      const renewing = page.waitForRequest("**/__server/renew");
+      await page.goto(backend.url + "/");
+      await renewing;
+      await second.goto(backend.url + "/");
+      const connection = new Connection(second);
+      await connection.expectStatus("online");
+      const signOutStarted = second.waitForRequest("**/logout", { timeout: 500 });
+      await connection.signOut.click();
+      await expect(signOutStarted).rejects.toThrow(/Timeout/);
+      release();
+      await expect(new Login(second).token).toBeVisible();
+      expect(await second.context().cookies(backend.url)).toHaveLength(0);
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+      await second.close();
+    }
+  });
+
+  test("a failed renewal leaves the browser online and retries after a minute", async ({ splash }) => {
+    const { page, backend } = splash;
+    const renew = "**/__server/renew";
+    let attempts = 0;
+    await splash.signIn();
+    await page.clock.install();
+    await page.route(renew, (route) => {
+      if (++attempts === 1) return route.fulfill({ status: 503 });
+      return route.continue();
+    });
+    const failed = page.waitForResponse(renew);
+    await page.goto(backend.url + "/");
+    expect((await failed).status()).toBe(503);
+    const connection = new Connection(page);
+    await connection.expectStatus("online");
+    await page.clock.fastForward(10000);
+    expect(attempts).toBe(1);
+
+    const recovered = page.waitForResponse(renew);
+    await page.clock.fastForward(60000);
+    expect((await recovered).status()).toBe(204);
+    await connection.expectStatus("online");
+  });
 });
 
 test("a lost connection keeps drafts and blocks sending until it returns", async ({ splash }) => {

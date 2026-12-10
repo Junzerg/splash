@@ -245,7 +245,12 @@ server. Event polling can retry a stale token as 503. HTTP authentication uses a
 stable per-data-directory secret/cookie; the IPC token and instance change on
 restart. Foreign origins, invalid Host, oversized bodies and unsupported desktop
 system routes are rejected before command dispatch. Command and event concurrency
-permits are separate, so long polls cannot starve commands.
+permits are separate, so long polls cannot starve commands. Four of the 32
+non-event slots are reserved for bodyless page, bootstrap asset and state
+requests when regular requests use the other 28. Once online, each browser
+renews its existing HTTP cookie hourly through `POST /__server/renew`. Tabs of
+the same origin share renewal timing per host path. Where Web Locks are
+available, tabs also serialize renewal and sign-out.
 
 ## 8. Agent history discovery in the client
 

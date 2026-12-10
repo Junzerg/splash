@@ -167,6 +167,9 @@ export class Workbench {
   get noChanges() {
     return testId(this.page, "changes-empty");
   }
+  get changesError() {
+    return testId(this.page, "changes-error");
+  }
   get diffNewFile() {
     return testId(this.tools, "diff-new-file");
   }

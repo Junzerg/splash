@@ -29,10 +29,10 @@
   import ServerConnection from './components/ServerConnection.svelte';
   import ServerFolderPicker from './components/ServerFolderPicker.svelte';
   import { folderPicker } from './lib/folder-picker.svelte';
-  import { serverMode, inHostShell, installServerConnection, workspaceClient, renewWorkspace, publishHostState } from './lib/server.svelte';
+  import { serverMode, inHostShell, installServerConnection, publishHostState } from './lib/server.svelte';
   import { openTranscript } from './lib/transcripts.svelte';
-  import { sessionTabs } from "./lib/tabs.svelte";
-  import { applyWorkspace } from './lib/workspace.svelte';
+  import { openPaths } from "./lib/tabs.svelte";
+  import { refreshWorkspace } from './lib/workspace.svelte';
   import { reconnectTerminals } from './components/TerminalPane.svelte';
   import { installTheme } from "./lib/theme.svelte";
 
@@ -43,9 +43,9 @@
   async function restoreWorkspace() {
     await loadAll();
     if (!routeInstalled) { installRoute(); routeInstalled = true; }
-    const id = currentSession()?.id;
-    if (id) { await openTranscript(id); await renewWorkspace(id); applyWorkspace({ session: id, paths: [] });
-      applyWorkspace({ session: id, paths: sessionTabs(id).list.flatMap((tab) => "path" in tab ? [tab.path] : []) }); }
+    // The folder may have changed while the server was away: read it and the open files again.
+    const current = currentSession();
+    if (current) { await openTranscript(current.id); refreshWorkspace(current.id, openPaths(current.id, current.cwd)); }
     await reconnectTerminals(new Set(app.sessions.map((s) => s.id)));
   }
   if (serverMode) installServerConnection(restoreWorkspace);
@@ -59,7 +59,6 @@
   $effect(syncPlaygroundHash);
 
   const session = $derived(currentSession());
-  const sessionId = $derived(session?.id);
   let workbenchWidth = $state(window.innerWidth);
   const narrow = $derived(workbenchWidth < NARROW_WIDTH);
   const compact = $derived(workbenchWidth < COMPACT_WIDTH);
@@ -85,21 +84,6 @@
       ? `#/session/${encodeURIComponent(app.view.id)}${app.focusEntry !== null ? `?entry=${app.focusEntry}` : ""}`
       : app.view.kind === "welcome" ? "" : `#/${app.view.kind}`;
     publishHostState({ busyCount, attentionCount, hash, title: session?.title ?? "" });
-  });
-
-  // Watch the open session's folder (Changes, Files and open tabs follow it).
-  let watched: string | undefined;
-  $effect(() => {
-    const id = sessionId;
-    if (watched && watched !== id) api.watch_workspace(watched, false, workspaceClient).catch(() => {});
-    if (id && id !== watched) renewWorkspace(id).catch(() => {});
-    watched = id;
-  });
-  $effect(() => {
-    const id = sessionId;
-    if (!id) return;
-    const timer = setInterval(() => renewWorkspace(id).catch(() => {}), 30000);
-    return () => clearInterval(timer);
   });
 </script>
 
