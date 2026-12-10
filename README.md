@@ -100,6 +100,10 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
     <td width="50%" valign="top"><strong>Resume after stopping</strong><br><a href="screenshots/prompt-queue-paused.jpg"><img src="screenshots/prompt-queue-paused.jpg" alt="A paused queue retains its unsent message after the fixture turn is cancelled and offers a Resume queue button" width="100%"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Answer an agent question</strong><br><a href="screenshots/agent-question-form.jpg"><img src="screenshots/agent-question-form.jpg" alt="A fixture agent's report question with a selected format, two checked sections, and a text reply" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Find a question waiting for you</strong><br><a href="screenshots/agent-question-inbox.jpg"><img src="screenshots/agent-question-inbox.jpg" alt="The Needs attention inbox lists a fixture agent waiting for an answer" width="100%"></a></td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><strong>Choose a folder on the server</strong><br><a href="screenshots/server-folders.jpg"><img src="screenshots/server-folders.jpg" alt="Browser folder picker showing projects on the server filesystem" width="100%"></a></td>
     <td width="50%" valign="top"><strong>Keep drafts during a disconnect</strong><br><a href="screenshots/quality-web-offline-draft.jpg"><img src="screenshots/quality-web-offline-draft.jpg" alt="Offline banner with a saved conversation and an unsent draft preserved" width="100%"></a></td>
   </tr>

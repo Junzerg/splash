@@ -17,9 +17,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::schema::v1::{
-    CancelNotification, ClientCapabilities, ContentBlock, Implementation, InitializeRequest,
-    InitializeResponse, LoadSessionRequest, NewSessionRequest, PromptRequest, PromptResponse,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    CancelNotification, ClientCapabilities, ContentBlock, CreateElicitationRequest,
+    CreateElicitationResponse, ElicitationAcceptAction, ElicitationAction, ElicitationCapabilities,
+    ElicitationFormCapabilities, ElicitationMode, ElicitationScope, Implementation,
+    InitializeRequest, InitializeResponse, LoadSessionRequest, NewSessionRequest, PromptRequest,
+    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     ResumeSessionRequest, SelectedPermissionOutcome, SessionId, SetSessionConfigOptionRequest,
     SetSessionModeRequest, TextContent,
 };
@@ -75,6 +77,11 @@ pub enum SessionCmd {
     ResolvePermission {
         request_id: String,
         option_id: Option<String>,
+    },
+    ResolveQuestion {
+        request_id: String,
+        answer_json: Option<String>,
+        done: oneshot::Sender<Result<(), String>>,
     },
     Shutdown,
     Disconnect(tokio::sync::oneshot::Sender<()>),
@@ -147,9 +154,36 @@ enum Inbound {
         // Boxed: the responder dwarfs the other variants.
         responder: Box<Responder<RequestPermissionResponse>>,
     },
+    Question {
+        id: String,
+        request: Box<CreateElicitationRequest>,
+        answer: oneshot::Sender<ElicitationAction>,
+    },
+    QuestionCancelled(String),
     Options(Value),
     Error(String),
     Exited(String),
+}
+
+struct PendingQuestion {
+    index: usize,
+    blocking: bool,
+    answer: oneshot::Sender<ElicitationAction>,
+}
+
+fn cancel_questions(
+    questions: &mut HashMap<String, PendingQuestion>,
+    transcript: &mut Transcript,
+    include_background: bool,
+) {
+    questions.retain(|_, question| {
+        if question.blocking || include_background {
+            transcript.resolve_question(question.index, "cancelled");
+            false
+        } else {
+            true
+        }
+    });
 }
 
 type PromptFut = Pin<
@@ -300,6 +334,34 @@ async fn run(
             },
             agent_client_protocol::on_receive_request!(),
         )
+        .on_receive_request(
+            {
+                let in_tx = in_tx.clone();
+                async move |request: CreateElicitationRequest, responder: Responder<CreateElicitationResponse>, _cx| {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    let (answer, reply) = oneshot::channel();
+                    if in_tx.send(Inbound::Question { id: id.clone(), request: Box::new(request), answer }).is_err() {
+                        responder.respond(CreateElicitationResponse::new(ElicitationAction::Cancel))?;
+                        return Ok(());
+                    }
+                    let in_tx = in_tx.clone();
+                    let cancellation = responder.cancellation();
+                    tokio::spawn(async move {
+                        let action = tokio::select! {
+                            biased;
+                            _ = cancellation.cancelled() => {
+                                let _ = in_tx.send(Inbound::QuestionCancelled(id));
+                                ElicitationAction::Cancel
+                            }
+                            answer = reply => answer.unwrap_or(ElicitationAction::Cancel),
+                        };
+                        let _ = responder.respond(CreateElicitationResponse::new(action));
+                    });
+                    Ok(())
+                }
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
         .connect_with(conn, async move |cx: ConnectionTo<Agent>| {
             let sink = sink2;
             let key = key2;
@@ -313,7 +375,9 @@ async fn run(
                 INIT_TIMEOUT,
                 cx.send_request(
                     InitializeRequest::new(ProtocolVersion::V1)
-                        .client_capabilities(ClientCapabilities::new())
+                        .client_capabilities(ClientCapabilities::new().elicitation(
+                            ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()),
+                        ))
                         .client_info(Implementation::new("splash", env!("CARGO_PKG_VERSION"))),
                 )
                 .block_task(),
@@ -372,6 +436,7 @@ async fn run(
             let mut stopping = false;
             let mut admission: Option<tokio::sync::oneshot::Sender<Result<(), String>>> = None;
             let mut turn_started = Instant::now();
+            let mut questions: HashMap<String, PendingQuestion> = HashMap::new();
             let mut permissions: HashMap<String, Responder<RequestPermissionResponse>> = HashMap::new();
             let mut ticker = tokio::time::interval(FLUSH_EVERY);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -398,6 +463,34 @@ async fn run(
                             permissions.insert(id, *responder);
                             status = Status::AwaitingPermission;
                         }
+                        Inbound::Question { id, request, answer } => {
+                            let ElicitationMode::Form(form) = &request.mode else { continue };
+                            if !matches!(&form.scope, ElicitationScope::Session(scope) if scope.session_id == session_id) {
+                                continue;
+                            }
+                            let schema_json = serde_json::to_string(&form.requested_schema).unwrap_or_default();
+                            let background = request.meta.as_ref()
+                                .and_then(|meta| meta.get("codex"))
+                                .is_some_and(|codex| codex["delivery"] == "async");
+                            let blocking = prompt.is_some() && !background;
+                            let index = transcript.push(Entry::Question {
+                                request_id: id.clone(),
+                                message: request.message,
+                                schema_json,
+                                resolution: None,
+                            });
+                            questions.insert(id, PendingQuestion { index, blocking, answer });
+                            if blocking {
+                                status = Status::AwaitingPermission;
+                            }
+                        }
+                        Inbound::QuestionCancelled(id) => {
+                            if let Some(question) = questions.remove(&id) {
+                                transcript.resolve_question(question.index, "cancelled");
+                            }
+                            leave_permission_wait(&mut status, prompt.is_some(),
+                                permissions.is_empty() && !questions.values().any(|q| q.blocking));
+                        }
                         Inbound::Options(resp) => {
                             if let Some(opts) = resp.get("configOptions") {
                                 transcript.apply(&serde_json::json!({"sessionUpdate": "config_option_update", "configOptions": opts}));
@@ -408,6 +501,7 @@ async fn run(
                             transcript.push(Entry::Error { text });
                         }
                         Inbound::Exited(why) => {
+                            cancel_questions(&mut questions, &mut transcript, true);
                             let turn_ms = prompt.is_some().then(|| turn_started.elapsed().as_secs_f64() * 1000.0);
                             if crate::procs::is_shutting_down() {
                                 stopped_by_splash(&*sink, &key, &mut transcript, turn_ms);
@@ -441,7 +535,7 @@ async fn run(
                     }
                     Some(cmd) = cmds.recv() => match cmd {
                         SessionCmd::Prompt { text, admitted } => {
-                            if prompt.is_some() {
+                            if prompt.is_some() || status == Status::AwaitingPermission {
                                 let _ = admitted.send(Err("The agent is already working.".into()));
                                 continue;
                             }
@@ -456,7 +550,7 @@ async fn run(
                         }
                         SessionCmd::Steer { text, done } => {
                             if status == Status::AwaitingPermission {
-                                let _ = done.send(Err("Answer the permission request or queue your message.".into()));
+                                let _ = done.send(Err("Answer the pending request or queue your message.".into()));
                             } else if status == Status::Idle || finished_prompt.is_some() {
                                 let _ = done.send(Ok(SteerOutcome::TurnEnded));
                             } else if status != Status::Running || stopping || pending_steer.is_some() || closed.is_some() {
@@ -477,6 +571,7 @@ async fn run(
                                 let _ = r.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
                                 transcript.resolve_permission(&id, "cancelled");
                             }
+                            cancel_questions(&mut questions, &mut transcript, true);
                             leave_permission_wait(&mut status, prompt.is_some(), permissions.is_empty());
                         }
                         SessionCmd::SetOption { id, value } => {
@@ -512,9 +607,33 @@ async fn run(
                                 let _ = r.respond(RequestPermissionResponse::new(outcome));
                                 transcript.resolve_permission(&request_id, option_id.as_deref().unwrap_or("cancelled"));
                             }
-                            leave_permission_wait(&mut status, prompt.is_some(), permissions.is_empty());
+                            leave_permission_wait(&mut status, prompt.is_some(),
+                                permissions.is_empty() && !questions.values().any(|q| q.blocking));
+                        }
+                        SessionCmd::ResolveQuestion { request_id, answer_json, done } => {
+                            let action = match answer_json {
+                                Some(json) => match serde_json::from_str::<std::collections::BTreeMap<String, agent_client_protocol::schema::v1::ElicitationContentValue>>(&json) {
+                                    Ok(content) => ElicitationAction::Accept(ElicitationAcceptAction::new().content(content)),
+                                    Err(_) => {
+                                        let _ = done.send(Err("Invalid answer.".into()));
+                                        continue;
+                                    }
+                                },
+                                None => ElicitationAction::Decline,
+                            };
+                            let Some(question) = questions.remove(&request_id) else {
+                                let _ = done.send(Err("This question is no longer open.".into()));
+                                continue;
+                            };
+                            let resolution = if matches!(action, ElicitationAction::Decline) { "skipped" } else { "answered" };
+                            let result = question.answer.send(action);
+                            transcript.resolve_question(question.index, if result.is_ok() { resolution } else { "cancelled" });
+                            leave_permission_wait(&mut status, prompt.is_some(),
+                                permissions.is_empty() && !questions.values().any(|q| q.blocking));
+                            let _ = done.send(result.map_err(|_| "This question is no longer open.".into()));
                         }
                         cmd @ (SessionCmd::Shutdown | SessionCmd::Disconnect(_)) => {
+                            cancel_questions(&mut questions, &mut transcript, true);
                             flush(&*sink, &key, &mut transcript, true);
                             if caps.close { super::history::close(&cx, session_id.clone()).await; }
                             sink.status(&key, Status::Exited, None, &transcript.meta);
@@ -541,6 +660,7 @@ async fn run(
                     prompt = None;
                     let elapsed = turn_started.elapsed().as_secs_f64() * 1000.0;
                     let gone = result.as_ref().is_err_and(agent_client_protocol::is_incoming_transport_closed);
+                    cancel_questions(&mut questions, &mut transcript, result.is_err() || stopping);
                     for (_, responder) in permissions.drain() {
                         if !gone {
                             let _ = responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
@@ -575,7 +695,12 @@ async fn run(
                 }
                 if status != before {
                     flush(&*sink, &key, &mut transcript, false);
-                    sink.status(&key, status, detail.as_deref(), &transcript.meta);
+                    let status_detail = if status == Status::AwaitingPermission && questions.values().any(|q| q.blocking) {
+                        Some("The agent is waiting for your answer.")
+                    } else {
+                        detail.as_deref()
+                    };
+                    sink.status(&key, status, status_detail, &transcript.meta);
                 }
                 if let Some(completed) = settled {
                     sink.turn_settled(&key, completed);
@@ -584,6 +709,7 @@ async fn run(
                     let _ = admitted.send(Ok(()));
                 }
             }
+            cancel_questions(&mut questions, &mut transcript, true);
             flush(&*sink, &key, &mut transcript, true);
             Ok(())
             }

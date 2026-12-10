@@ -1,0 +1,7 @@
+{"t":0,"dir":"out","line":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"t":0,"dir":"in","line":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}}
+{"t":1,"dir":"out","line":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}}
+{"t":1,"dir":"in","line":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"demo"}}}
+{"t":2,"dir":"out","line":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{}}}
+{"t":3,"dir":"in","line":{"jsonrpc":"2.0","id":4,"method":"elicitation/create","params":{"sessionId":"demo","mode":"form","message":"How should I format the report?","requestedSchema":{"type":"object","properties":{"output":{"type":"string","title":"Output format","oneOf":[{"const":"json","title":"JSON"},{"const":"markdown","title":"Markdown"}]},"sections":{"type":"array","title":"Sections","items":{"anyOf":[{"const":"summary","title":"Summary"},{"const":"examples","title":"Examples"}]}},"note":{"type":"string","title":"Additional instructions"}},"required":["output"]}}}}
+{"t":4,"dir":"in","line":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}

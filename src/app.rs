@@ -394,6 +394,19 @@ async fn resolve_permission(
 }
 
 #[command]
+async fn resolve_question(
+    ctx: Ctx,
+    id: String,
+    request_id: String,
+    answer_json: Option<String>,
+) -> elyra::Result<()> {
+    Ok(ctx
+        .get::<Sessions>()
+        .resolve_question(&id, request_id, answer_json)
+        .await?)
+}
+
+#[command]
 async fn set_option(ctx: Ctx, id: String, option: String, value: String) -> elyra::Result<()> {
     Ok(ctx.get::<Sessions>().set_option(&id, &option, &value)?)
 }
@@ -635,6 +648,7 @@ pub fn build_with_sessions(
             steer_prompt,
             cancel,
             resolve_permission,
+            resolve_question,
             set_option,
             rename_session,
             archive_session,

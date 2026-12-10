@@ -114,6 +114,15 @@ pub fn settle_interrupted_entry(entry: &mut Entry) -> bool {
             *resolution = Some("cancelled".into());
             true
         }
+        Entry::Question {
+            resolution: resolution @ None,
+            schema_json,
+            ..
+        } => {
+            *resolution = Some("cancelled".into());
+            schema_json.clear();
+            true
+        }
         _ => false,
     }
 }
@@ -203,6 +212,19 @@ impl Transcript {
         self.dirty.insert(i);
         self.unsaved.insert(i);
         self.pending.remove(&i);
+    }
+
+    pub fn resolve_question(&mut self, index: usize, outcome: &str) {
+        if let Some(Entry::Question {
+            resolution,
+            schema_json,
+            ..
+        }) = self.entries.get_mut(index)
+        {
+            *resolution = Some(outcome.into());
+            schema_json.clear();
+            self.touch(index);
+        }
     }
 
     pub fn begin_turn(&mut self, prompt: &str) {

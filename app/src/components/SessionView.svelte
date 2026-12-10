@@ -1,5 +1,6 @@
 <script lang="ts">
   import Transcript from "./Transcript.svelte";
+  import QuestionForm from "./QuestionForm.svelte";
   import Composer from "./Composer.svelte";
   import RpcLog from "./RpcLog.svelte";
   import FileTab from "./FileTab.svelte";
@@ -9,7 +10,7 @@
   import SessionHeader from "./SessionHeader.svelte";
   import Tabs, { type TabItem } from "./ui/Tabs.svelte";
   import { modalOpen, isComposer, isTypingTarget } from "../lib/focus";
-  import { api, type SessionView } from "../bindings";
+  import { api, type Entry, type SessionView } from "../bindings";
   import { transcripts, pendingPermission } from "../lib/transcripts.svelte";
   import { sessionTabs, closeTab, selectTab, type PaneTools } from "../lib/tabs.svelte";
   import { showError } from "../lib/system";
@@ -20,6 +21,7 @@
   const t = $derived(transcripts[session.id]);
   const tabs = $derived(sessionTabs(session.id));
   const pending = $derived(t ? pendingPermission(t.entries) : undefined);
+  const questions = $derived(t?.entries.filter((entry): entry is Extract<Entry, { kind: "question" }> => entry.kind === "question" && !entry.resolution) ?? []);
   let history = $state<HistoryMessages>({ busy: "", error: "", notice: "" });
 
   // The open pane's own controls (a diff's layout, a file's size) sit at the
@@ -88,6 +90,12 @@
       {/snippet}
     </Tabs>
   </div>
+
+  {#if questions[0]}
+    {#key questions[0].request_id}
+      <QuestionForm entry={questions[0]} session={session.id} count={questions.length} />
+    {/key}
+  {/if}
 
   <div class="body">
     {#each tabs.list as tab, i (tab.kind === "chat" ? "chat" : `${tab.kind}:${"path" in tab ? tab.path : ""}`)}

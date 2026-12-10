@@ -11,7 +11,7 @@
   let error = $state("");
   let checked = $state("");
   const groups = [
-    { kind: "permission", title: "Waiting for permission" },
+    { kind: "permission", title: "Waiting for you" },
     { kind: "failed", title: "Needs recovery" },
     { kind: "review", title: "Ready to review" },
   ] as const;

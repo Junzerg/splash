@@ -42,6 +42,12 @@ pub enum Entry {
         /// The chosen option id, `"cancelled"`, or `None` while waiting.
         resolution: Option<String>,
     },
+    Question {
+        request_id: String,
+        message: String,
+        schema_json: String,
+        resolution: Option<String>,
+    },
     Divider {
         text: String,
     },
@@ -71,6 +77,7 @@ impl Entry {
             Entry::Tool { .. } => "tool",
             Entry::Plan { .. } => "plan",
             Entry::Permission { .. } => "permission",
+            Entry::Question { .. } => "question",
             Entry::Divider { .. } => "divider",
             Entry::Error { .. } => "error",
             Entry::Notice { .. } => "notice",
@@ -84,7 +91,9 @@ impl Entry {
         match self {
             Entry::Agent { streaming, .. } | Entry::Thought { streaming, .. } => *streaming,
             Entry::Tool { status, .. } => status == "pending" || status == "in_progress",
-            Entry::Permission { resolution, .. } => resolution.is_none(),
+            Entry::Permission { resolution, .. } | Entry::Question { resolution, .. } => {
+                resolution.is_none()
+            }
             _ => false,
         }
     }

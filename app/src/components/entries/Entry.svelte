@@ -50,6 +50,10 @@
   <PlanView items={entry.items} />
 {:else if entry.kind === "permission"}
   <PermissionCard entry={!entry.resolution && session.status !== "awaiting_permission" ? { ...entry, resolution: "cancelled" } : entry} session={session.id} cwd={session.cwd} />
+{:else if entry.kind === "question"}
+  {#if entry.resolution}
+    <div class="turn-end"><span>{entry.message}</span><span>· {entry.resolution}</span></div>
+  {/if}
 {:else if entry.kind === "turn_end"}
   <div class="turn-end" data-testid="turn-end" data-stop-reason={entry.stop_reason}>
     <span>{entry.stop_reason === "end_turn" ? "done" : entry.stop_reason.replace("_", " ")}</span>

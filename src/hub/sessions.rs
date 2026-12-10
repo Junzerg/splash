@@ -620,6 +620,27 @@ impl Sessions {
         )
     }
 
+    pub async fn resolve_question(
+        &self,
+        id: &str,
+        request_id: String,
+        answer_json: Option<String>,
+    ) -> Result<()> {
+        let (done, result) = tokio::sync::oneshot::channel();
+        self.send(
+            id,
+            SessionCmd::ResolveQuestion {
+                request_id,
+                answer_json,
+                done,
+            },
+        )?;
+        result
+            .await
+            .map_err(|_| Error::Other("the session has stopped".into()))?
+            .map_err(Error::Other)
+    }
+
     pub fn set_option(&self, id: &str, option: &str, value: &str) -> Result<()> {
         self.send(
             id,
@@ -851,7 +872,7 @@ impl Sink for Sessions {
             let attention = match status {
                 Status::AwaitingPermission => Some(Attention {
                     kind: AttentionKind::Permission,
-                    detail: "A tool needs your permission.".into(),
+                    detail: detail.unwrap_or("A tool needs your permission.").into(),
                     at: store::now(),
                 }),
                 Status::Error => Some(Attention {

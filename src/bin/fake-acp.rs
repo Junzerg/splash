@@ -410,10 +410,15 @@ async fn main() {
                         step["params"]["sessionId"] = sid.clone();
                     }
                     if step.get("id").is_some() {
-                        // A request to us (permission): fresh id, wait for the answer.
+                        // A request to us: assign a fresh id and wait unless it is a background question.
+                        let background_question = step["method"] == "elicitation/create"
+                            && step["params"]["_meta"]["codex"]["delivery"] == "async";
                         next_id += 1;
                         step["id"] = json!(next_id);
                         send(step);
+                        if background_question {
+                            continue;
+                        }
                         loop {
                             let Some(m) = rx.recv().await else { return };
                             if m["method"] == "session/cancel" {

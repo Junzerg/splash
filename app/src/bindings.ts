@@ -209,7 +209,7 @@ input: string | null;
 /**  Raw output as text, truncated. */
 output: string | null } | { kind: "plan"; items: PlanItem[] } | { kind: "permission"; request_id: string; title: string; tool_id: string | null; options: PermissionChoice[]; 
 /**  The chosen option id, `"cancelled"`, or `None` while waiting. */
-resolution: string | null } | { kind: "divider"; text: string } | { kind: "error"; text: string } | 
+resolution: string | null } | { kind: "question"; request_id: string; message: string; schema_json: string; resolution: string | null } | { kind: "divider"; text: string } | { kind: "error"; text: string } |
 /**  Agent output outside any turn (startup warnings, MCP failures…). */
 { kind: "notice"; text: string } | 
 /**  A `session/update` we don't understand, kept verbatim. */
@@ -755,6 +755,9 @@ export const api = {
   },
   resolve_permission(id: string, request_id: string, option_id: string | null): Promise<null> {
     return invoke("resolve_permission", id, request_id, option_id);
+  },
+  resolve_question(id: string, request_id: string, answer_json: string | null): Promise<null> {
+    return invoke("resolve_question", id, request_id, answer_json);
   },
   restart_session(id: string): Promise<null> {
     return invoke("restart_session", id);
