@@ -1,7 +1,7 @@
 (() => {
   const DEFAULT_HOSTS = [
     { id: 'nuc', label: 'peng-nuc', tag: 'Linux', path: '/hosts/nuc/' },
-    { id: 'mac', label: 'MacBook', tag: 'iOS', path: '/hosts/mac/' },
+    { id: 'mac', label: 'MacBook', tag: 'macOS', path: '/hosts/mac/' },
   ];
 
   const STORAGE_KEY = 'splash.shell.activeHost';
