@@ -12,6 +12,10 @@ use crate::error::{Error, Result};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(8);
 const UPGRADE_TIMEOUT: Duration = Duration::from_secs(180);
+#[cfg(unix)]
+// Allow slow native-package downloads while leaving room for verification
+// inside the hosted workbench's 60-minute proxy timeout.
+const NPM_STAGE_TIMEOUT: Duration = Duration::from_secs(50 * 60);
 
 #[derive(Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -350,7 +354,7 @@ async fn upgrade_npm(agent: &AgentStatus, npm: &Path, root: &Path, package: &str
             "--no-fund",
             &format!("{package}@{latest}"),
         ]);
-    run_updater(command, Duration::from_secs(600)).await?;
+    run_updater(command, NPM_STAGE_TIMEOUT).await?;
 
     let staged_root = prefix.join("lib/node_modules").canonicalize()?;
     let staged = staged_root.join(package);
