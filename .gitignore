@@ -11,3 +11,6 @@ __pycache__/
 
 # Local Xcode user settings
 /ios/**/xcuserdata/
+
+# Local screenshot drafts.
+/screenshots/local/
