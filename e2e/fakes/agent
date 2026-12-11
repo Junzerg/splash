@@ -83,6 +83,7 @@ npm)
 		cat "$dir/codex.latest.json" ;;
 	install:--global)
 		[ "$3" = --prefix ] || exit 2
+		has "--fetch-timeout=2700000" "$@" || exit 2
 		prefix=$4
 		for arg in "$@"; do
 			case "$arg" in

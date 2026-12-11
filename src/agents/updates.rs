@@ -16,6 +16,8 @@ const UPGRADE_TIMEOUT: Duration = Duration::from_secs(180);
 // Allow slow native-package downloads while leaving room for verification
 // inside the hosted workbench's 60-minute proxy timeout.
 const NPM_STAGE_TIMEOUT: Duration = Duration::from_secs(50 * 60);
+#[cfg(unix)]
+const NPM_FETCH_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 
 #[derive(Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -350,6 +352,7 @@ async fn upgrade_npm(agent: &AgentStatus, npm: &Path, root: &Path, package: &str
         .arg(&prefix)
         .args([
             "--registry=https://registry.npmjs.org",
+            &format!("--fetch-timeout={}", NPM_FETCH_TIMEOUT.as_millis()),
             "--no-audit",
             "--no-fund",
             &format!("{package}@{latest}"),
