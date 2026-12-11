@@ -2,13 +2,14 @@
 // session, agents and project channels (lib/live), and which view shows.
 import { configurePaths } from "./paths";
 import { dialog } from "@elyra/runtime";
-import { api, type GithubItem, type AgentStatus, type Isolation, type Project, type SessionView, type Status } from "../bindings";
+import { api, type GithubItem, type AgentStatus, type AgentUpdate, type InstallMethod, type Isolation, type Project, type SessionView, type Status } from "../bindings";
 import type { View } from "./route.svelte";
 import { applyPrefsSnapshot, prefs, prefsSnapshotMarker, setPref } from "./prefs.svelte";
 import { showSideTab } from "./layout.svelte";
 import { showError, notifyUser } from "./system";
+import { errorMessage } from "./format";
 import { attachmentDrafts } from "./attachments.svelte";
-import { serverMode } from "./server.svelte";
+import { serverMode, serverUnavailable } from "./server.svelte";
 import { pickServerFolder } from "./folder-picker.svelte";
 import { dropTranscript, newTranscript, openTranscript } from "./transcripts.svelte";
 import { dropTabs, ensureTabs, openTab, openPaths } from "./tabs.svelte";
@@ -16,11 +17,17 @@ import { dropWorkspace, ensureWorkspace, refreshWorkspace } from "./workspace.sv
 import { dropTerminal } from "../components/TerminalPane.svelte";
 import { groupByFrom, groupSessions, type GroupBy } from "./sidebar-groups";
 
+type AgentUpgradeTarget = { id: string; method: InstallMethod; version: string };
+type AgentUpgrade = { state: "queued" | "pending" | "finished" | "failed" | "skipped"; message: string };
+
 export const app = $state({
   projects: [] as Project[],
   sessions: [] as SessionView[],
   agents: [] as AgentStatus[],
   agentsLoading: false,
+  agentUpdates: [] as AgentUpdate[],
+  agentUpgrades: {} as Record<string, AgentUpgrade>,
+  agentUpgradeProgress: null as { current: number; total: number } | null,
   view: { kind: "welcome" } as View,
   unread: {} as Record<string, boolean>,
   focusEntry: null as number | null,
@@ -80,6 +87,7 @@ export async function loadAll() {
 }
 
 async function refreshAgents(refresh = true) {
+  app.agentUpdates = [];
   app.agentsLoading = true;
   try {
     app.agents = await api.list_agents(refresh);
@@ -88,14 +96,91 @@ async function refreshAgents(refresh = true) {
   }
 }
 
-/** Refresh every agent: detect, then probe each installed one. */
+export function agentUpdate(agent: AgentStatus) {
+  return app.agentUpdates.find((update) => update.id === agent.id && update.installed_version === agent.version);
+}
+
+async function checkAgentUpdates(id: string | null) {
+  const updates = await api.check_agent_updates(id);
+  app.agentUpdates = [...app.agentUpdates.filter((update) => id !== null && update.id !== id), ...updates];
+}
+
+/** Detect changes on PATH, then run ACP probes and version checks in parallel. */
 export async function refreshAllAgents() {
+  if (app.agentsLoading || app.agentUpgradeProgress) return;
   app.agentsLoading = true;
+  app.agentUpdates = [];
+  app.agentUpgrades = {};
   try {
     app.agents = await api.list_agents(true);
-    await Promise.all(app.agents.filter((a) => a.installed).map((a) => api.probe_agent(a.id).catch(showError)));
+    await Promise.all([
+      checkAgentUpdates(null).catch(showError),
+      ...app.agents.filter((a) => a.installed).map((a) => api.probe_agent(a.id).catch(showError)),
+    ]);
+  } catch (error) {
+    showError(error);
   } finally {
     app.agentsLoading = false;
+  }
+}
+
+export async function refreshAgent(id: string) {
+  if (app.agentsLoading || app.agentUpgradeProgress) return;
+  app.agentsLoading = true;
+  app.agentUpdates = app.agentUpdates.filter((update) => update.id !== id);
+  delete app.agentUpgrades[id];
+  try {
+    await api.probe_agent(id);
+    await checkAgentUpdates(id);
+  } catch (error) {
+    showError(error);
+  } finally {
+    app.agentsLoading = false;
+  }
+}
+
+export function agentHasConnectedSessions(id: string) {
+  return app.sessions.some((s) => s.agent_id === id && s.status !== "error" && s.status !== "exited");
+}
+
+export function agentUpgradeTarget(agent: AgentStatus): AgentUpgradeTarget | null {
+  const update = agentUpdate(agent);
+  if (!agent.installed || !agent.version || !update?.method) return null;
+  if (update.status !== "available" && update.method !== "claude_installer") return null;
+  return { id: agent.id, method: update.method, version: agent.version };
+}
+
+export async function upgradeAgents(targets: AgentUpgradeTarget[]) {
+  if (!targets.length || app.agentsLoading || app.agentUpgradeProgress || serverUnavailable()) return;
+  app.agentUpgradeProgress = { current: 0, total: targets.length };
+  for (const { id } of targets) {
+    app.agentUpgrades[id] = { state: "queued", message: "Waiting to update…" };
+  }
+  try {
+    // The host permits one installer at a time. Recheck the session and host
+    // before each install in case either changed while this agent was queued.
+    for (const { id, method, version } of targets) {
+      app.agentUpgradeProgress.current++;
+      if (serverUnavailable() || agentHasConnectedSessions(id)) {
+        app.agentUpgrades[id] = {
+          state: "skipped",
+          message: serverUnavailable() ? "Update skipped. The agent host is unavailable." : "Update skipped. Disconnect this agent's Splash sessions and retry.",
+        };
+        continue;
+      }
+      app.agentUpgrades[id] = { state: "pending", message: "Updating on the agent host…" };
+      try {
+        const { agent, update, message, failed } = await api.update_agent_cli(id, method, version);
+        app.agents = app.agents.map((item) => item.id === id ? agent : item);
+        app.agentUpdates = app.agentUpdates.filter((item) => item.id !== id);
+        if (update) app.agentUpdates.push(update);
+        app.agentUpgrades[id] = { state: failed ? "failed" : "finished", message: message ?? `Updated to v${agent.version}.` };
+      } catch (error) {
+        app.agentUpgrades[id] = { state: "failed", message: errorMessage(error) };
+      }
+    }
+  } finally {
+    app.agentUpgradeProgress = null;
   }
 }
 

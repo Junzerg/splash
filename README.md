@@ -373,12 +373,15 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Agent overview</strong><br>
-      <a href="screenshots/settings/settings-agents.png"><img src="screenshots/settings/settings-agents.png" alt="Splash: Agent overview" width="100%"></a>
+      <strong>Update agents from the overview</strong><br>
+      <a href="screenshots/settings/settings-agent-overview-updates.jpg"><img src="screenshots/settings/settings-agent-overview-updates.jpg" alt="Agents overview with an Update button for each eligible agent and an Update all button" width="100%"></a>
+      <br><a href="screenshots/settings/settings-agent-overview-updating.jpg">Batch progress</a> · <a href="screenshots/settings/settings-agent-overview-update-results.jpg">Batch results and retry</a> · <a href="screenshots/settings/settings-agent-overview-mobile.jpg">Web version in a narrow viewport</a> · <a href="screenshots/settings/settings-codex-registry-update.jpg">Codex update from registry tags</a>
+      <br>Desktop captures use the desktop UI harness. All captures use fixture agents, simulated installers, and synthetic version data.
     </td>
     <td width="50%" valign="top">
-      <strong>Agent configuration</strong><br>
-      <a href="screenshots/settings/settings-agent.png"><img src="screenshots/settings/settings-agent.png" alt="Splash: Agent configuration" width="100%"></a>
+      <strong>Update an agent from Splash</strong><br>
+      <a href="screenshots/settings/settings-agent-update-ready.jpg"><img src="screenshots/settings/settings-agent-update-ready.jpg" alt="Claude Code details showing the available npm update and an Update button above Skills, Commands, and MCP servers" width="100%"></a>
+      <br><a href="screenshots/settings/settings-agent-updating.jpg">Updating</a> · <a href="screenshots/settings/settings-agent-update-finished.jpg">Version refreshed after the update</a> · <a href="screenshots/settings/settings-agent-update-failed.jpg">Failed update and retry</a> · <a href="screenshots/settings/settings-agent-update-guide.jpg">Official guide for an unrecognized installation</a> · <a href="screenshots/settings/settings-agent-update-unavailable.jpg">Version check unavailable</a>
     </td>
   </tr>
   <tr>

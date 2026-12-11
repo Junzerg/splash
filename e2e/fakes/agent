@@ -64,6 +64,61 @@ has() {
 }
 
 case "$name" in
+curl)
+	for arg in "$@"; do
+		case "$arg" in
+		'https://registry.npmjs.org/-/package/@anthropic-ai%2Fclaude-code/dist-tags') agent=claude; break ;;
+		'https://registry.npmjs.org/-/package/@openai%2Fcodex/dist-tags') agent=codex; break ;;
+		esac
+	done
+	version=$(cat "$dir/${agent:?unrecognized registry URL}.latest.json")
+	printf '{"latest":%s}\n' "$version"
+	;;
+npm)
+	case "$1:$2" in
+	root:--global) printf '%s/npm-global\n' "$dir" ;;
+	view:@anthropic-ai/claude-code@latest) cat "$dir/claude.latest.json" ;;
+	view:@openai/codex@latest)
+		[ ! -f "$dir/codex-npm-view-fail" ] || exit 1
+		cat "$dir/codex.latest.json" ;;
+	install:--global)
+		for arg in "$@"; do
+			case "$arg" in
+			@anthropic-ai/claude-code@*)
+				printf '%s\n' "$arg" >> "$dir/npm-installs.log"
+				sleep 1
+				if [ -f "$dir/npm-install-fail" ]; then echo "Fixture updater failed" >&2; exit 1; fi
+				printf '%s\n' "${arg##*@}" > "$dir/claude.version"
+				exit 0 ;;
+			@openai/codex@*)
+				printf '%s\n' "$arg" >> "$dir/npm-installs.log"
+				printf '%s\n' "${arg##*@}" > "$dir/codex.version"
+				exit 0 ;;
+			esac
+		done
+		exit 2 ;;
+	*) exit 2 ;;
+	esac
+	;;
+brew)
+	case "$1:${2:-}" in
+	--prefix:) printf '%s/brew-prefix\n' "$dir" ;;
+	--cellar:) printf '%s/Cellar\n' "$dir" ;;
+	--caskroom:) printf '%s/Caskroom\n' "$dir" ;;
+	outdated:--json=v2)
+		[ "$3:$4" = --cask:codex ] || exit 2
+		if [ -f "$dir/codex.version" ]; then
+			echo '{"casks":[],"formulae":[]}'
+		else
+			echo '{"casks":[{"name":"codex","current_version":"0.99.0"}],"formulae":[]}'
+			exit 1
+		fi ;;
+	upgrade:--cask)
+		[ "$3" = codex ] || exit 2
+		printf '%s\n' "0.99.0" > "$dir/codex.version" ;;
+	*) exit 2 ;;
+	esac
+	;;
 npx)
 	case "$*" in
 	*claude-agent-acp*) launch claude "$@" ;;
@@ -78,7 +133,10 @@ npx)
 	;;
 claude)
 	case "$*" in
-	--version) echo "2.1.0 (Claude Code)" ;;
+	--version)
+		version=$(cat "$dir/claude.version" 2>/dev/null || echo "2.1.0")
+		echo "$version (Claude Code)" ;;
+	update) printf '%s\n' "2.10.0" > "$dir/claude.version" ;;
 	--print\ *) quota_rpc claude ;;
 	"auth status")
 		if logged_out claude; then
@@ -92,7 +150,9 @@ claude)
 	;;
 codex)
 	case "$*" in
-	--version) echo "codex-cli 0.90.0" ;;
+	--version)
+		version=$(cat "$dir/codex.version" 2>/dev/null || echo "0.90.0")
+		echo "codex-cli $version" ;;
 	app-server\ *) quota_rpc codex ;;
 	"login status")
 		if logged_out codex; then

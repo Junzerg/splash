@@ -94,7 +94,10 @@ async fn run(args: &[&str]) -> Option<(bool, String)> {
 }
 
 async fn version(spec: &AgentSpec) -> Option<String> {
-    let (_, text) = run(&[spec.cli, "--version"]).await?;
+    let (ok, text) = run(&[spec.cli, "--version"]).await?;
+    if !ok {
+        return None;
+    }
     let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
     // "glue v0.9.0 (f59a9ff…)", "codex-cli 0.156.1", "2.1.281 (Claude Code)" → the version-looking token.
     let token = line

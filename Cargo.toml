@@ -58,6 +58,7 @@ tiny_http = { path = "vendor/tiny_http" }
 http = "1"
 toml = "1.1.6"
 serde_yaml_ng = "0.10.0"
+semver = "1"
 
 [dev-dependencies]
 rmp-serde = "1"

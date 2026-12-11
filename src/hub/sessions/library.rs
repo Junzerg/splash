@@ -637,6 +637,7 @@ impl Sessions {
         // records cache.
         self.store().await?;
         let record = self.record(id)?;
+        self.check_cli_upgrade(&record.agent_id)?;
         if record.archived {
             return Err(Error::Other("Archived sessions are read-only.".into()));
         }

@@ -829,6 +829,15 @@ impl Store {
         Ok(())
     }
 
+    pub async fn clear_probe(&self, agent: &str) -> Result<()> {
+        sqlx::query("DELETE FROM agent_probes WHERE agent_id = ?")
+            .bind(agent)
+            .execute(self.db.pool())
+            .await
+            .map_err(err)?;
+        Ok(())
+    }
+
     pub async fn probes(&self) -> Result<Vec<(String, String)>> {
         let rows = sqlx::query("SELECT agent_id, data FROM agent_probes")
             .fetch_all(self.db.pool())

@@ -10,6 +10,7 @@ use elyra::{command, commands, AboutInfo, App, Ctx};
 use crate::acp::map::TranscriptSnapshot;
 use crate::agents::customize::{CommandFile, Doc, McpList, Skill};
 use crate::agents::detect::AgentStatus;
+use crate::agents::updates::{AgentUpgrade, InstallMethod};
 use crate::git_info::GitInfo;
 use crate::github::{
     Github, GithubCatalog, GithubComments, GithubItem, GithubKind, GithubPage, GithubSearch,
@@ -82,6 +83,30 @@ async fn browse_folders(
 #[command]
 async fn list_agents(ctx: Ctx, refresh: bool) -> elyra::Result<Vec<AgentStatus>> {
     Ok(ctx.get::<Agents>().list(refresh).await?)
+}
+
+#[command]
+async fn check_agent_updates(
+    ctx: Ctx,
+    id: Option<String>,
+) -> elyra::Result<Vec<crate::agents::updates::AgentUpdate>> {
+    let agents = ctx.get::<Agents>().list(false).await?;
+    Ok(crate::agents::updates::check(&agents, id.as_deref()).await)
+}
+
+#[command]
+async fn update_agent_cli(
+    ctx: Ctx,
+    id: String,
+    method: InstallMethod,
+    expected_version: String,
+) -> elyra::Result<AgentUpgrade> {
+    let sessions = ctx.get::<Sessions>();
+    let _upgrade = sessions.reserve_cli_upgrade(&id).await?;
+    Ok(ctx
+        .get::<Agents>()
+        .upgrade(&id, method, &expected_version)
+        .await?)
 }
 
 #[command]
@@ -696,6 +721,8 @@ pub fn build_with_sessions(
             github_create_issue,
             github_link_project,
             list_agents,
+            check_agent_updates,
+            update_agent_cli,
             probe_agent,
             set_agent_args,
             list_projects,

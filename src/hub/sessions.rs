@@ -103,10 +103,19 @@ impl Drop for LiveClaim {
 
 type OnStop = Box<dyn Fn(&str) + Send + Sync>;
 
+pub struct CliUpgrade<'a>(&'a Mutex<Option<String>>);
+
+impl Drop for CliUpgrade<'_> {
+    fn drop(&mut self) {
+        self.0.lock().take();
+    }
+}
+
 pub struct Sessions {
     core: Arc<Core>,
     previews: Mutex<HashMap<String, library::CachedPreview>>,
     startup_lock: tokio::sync::Mutex<()>,
+    cli_upgrade: Mutex<Option<String>>,
     callbacks: Mutex<()>,
     /// Set once `records` holds what the store has.
     loaded: OnceCell<()>,
@@ -132,6 +141,7 @@ impl Sessions {
             core,
             previews: Mutex::default(),
             startup_lock: tokio::sync::Mutex::new(()),
+            cli_upgrade: Mutex::default(),
             callbacks: Mutex::new(()),
             loaded: OnceCell::new(),
             records: Mutex::default(),
@@ -296,6 +306,41 @@ impl Sessions {
         }
     }
 
+    /// Reserve the installer while the same agent has no connected sessions.
+    /// Creation, prompting and restart share the lifecycle lock while starting actors.
+    pub async fn reserve_cli_upgrade(&self, id: &str) -> Result<CliUpgrade<'_>> {
+        let _startup = self.startup_lock.lock().await;
+        self.store().await?;
+        let mut upgrading = self.cli_upgrade.lock();
+        if upgrading.is_some() {
+            return Err("An agent update is already in progress.".into());
+        }
+        let ids: Vec<_> = self
+            .records
+            .lock()
+            .values()
+            .filter(|record| record.agent_id == id)
+            .map(|record| record.id.clone())
+            .collect();
+        let live = self.live.lock();
+        if ids
+            .iter()
+            .filter_map(|id| live.get(id))
+            .any(|session| !matches!(session.status, Status::Exited | Status::Error))
+        {
+            return Err("Disconnect this agent's Splash sessions before updating.".into());
+        }
+        *upgrading = Some(id.to_owned());
+        Ok(CliUpgrade(&self.cli_upgrade))
+    }
+
+    fn check_cli_upgrade(&self, agent: &str) -> Result<()> {
+        if self.cli_upgrade.lock().as_deref() == Some(agent) {
+            return Err("Wait for this agent to finish updating.".into());
+        }
+        Ok(())
+    }
+
     pub async fn create(
         self: &Arc<Self>,
         project_id: &str,
@@ -321,6 +366,7 @@ impl Sessions {
         // concurrent project removal cannot leave a newly-created worktree
         // without a session record.
         let _lifecycle = self.startup_lock.lock().await;
+        self.check_cli_upgrade(agent_id)?;
         let store = self.store().await?;
         for path in &additional_directories {
             library::validate_directory(path)?;
@@ -568,6 +614,7 @@ impl Sessions {
         attachments::check_message(&files)?;
         let _startup = self.startup_lock.lock().await;
         let store = self.store().await?;
+        self.check_cli_upgrade(&self.record(id)?.agent_id)?;
         if self.record(id)?.archived || self.record(id)?.source.deleted {
             return Err(Error::Other("Archived sessions are read-only.".into()));
         }

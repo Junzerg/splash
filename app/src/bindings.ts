@@ -131,6 +131,22 @@ export type AgentStatus = {
 	extra_args: string,
 };
 
+export type AgentUpdate = {
+	id: string,
+	installed_version: string | null,
+	latest_version: string | null,
+	status: UpdateStatus,
+	method: InstallMethod | null,
+	guide: string,
+};
+
+export type AgentUpgrade = {
+	agent: AgentStatus,
+	update: AgentUpdate | null,
+	message: string | null,
+	failed: boolean,
+};
+
 /**  Release metadata shared by the settings page and native About dialog. */
 export type AppInfo = {
 	version: string,
@@ -368,6 +384,8 @@ export type HistoryPage = {
 	sessions: ExternalSession[],
 	next_cursor: string | null,
 };
+
+export type InstallMethod = "npm" | "homebrew" | "claude_installer";
 
 export type Isolation = "in_place" | "worktree";
 
@@ -637,6 +655,8 @@ export type Transport =
 /**  An npm package bridges ACP to the vendor CLI. */
 "adapter";
 
+export type UpdateStatus = "available" | "current" | "unavailable";
+
 export type Usage = {
 	used: number,
 	size: number,
@@ -674,6 +694,9 @@ export const api = {
   },
   cancel(id: string): Promise<null> {
     return invoke("cancel", id);
+  },
+  check_agent_updates(id: string | null): Promise<AgentUpdate[]> {
+    return invoke("check_agent_updates", id);
   },
   create_session(project_id: string, agent_id: string, isolation: Isolation, title: string | null, additional_directories: string[]): Promise<SessionView> {
     return invoke("create_session", project_id, agent_id, isolation, title, additional_directories);
@@ -848,6 +871,9 @@ export const api = {
   },
   term_write(id: string, data: string): Promise<null> {
     return invoke("term_write", id, data);
+  },
+  update_agent_cli(id: string, method: InstallMethod, expected_version: string): Promise<AgentUpgrade> {
+    return invoke("update_agent_cli", id, method, expected_version);
   },
   update_prompt_queue(id: string, action: QueueAction): Promise<null> {
     return invoke("update_prompt_queue", id, action);

@@ -32,7 +32,7 @@ export class World {
       "[user]\n\tname = Splash E2E\n\temail = e2e@example.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n",
     );
     const fake = join(E2E, "fakes", "agent");
-    const names = new Set<string>(options.agents);
+    const names = new Set<string>([...options.agents, "npm", "curl"]);
     if (names.delete("antigravity")) names.add("agy");
     if (options.agents.some((a) => a === "claude" || a === "codex" || a === "pi" || a === "amp")) names.add("npx");
     for (const name of names) symlinkSync(fake, join(this.bin, name));

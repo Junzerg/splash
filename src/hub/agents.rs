@@ -9,11 +9,13 @@ use parking_lot::Mutex;
 use super::{split_args, warm_env, Core, Error, Result};
 use crate::agents::detect::{self, AgentStatus};
 use crate::agents::probe;
+use crate::agents::updates::{self, AgentUpgrade, InstallMethod};
 
 pub struct Agents {
     core: Arc<Core>,
     /// Detection is slow (it runs every CLI); keep the last result.
     cache: Mutex<Vec<AgentStatus>>,
+    operations: tokio::sync::RwLock<()>,
 }
 
 impl Agents {
@@ -21,6 +23,7 @@ impl Agents {
         Self {
             core,
             cache: Mutex::default(),
+            operations: tokio::sync::RwLock::default(),
         }
     }
 
@@ -28,6 +31,7 @@ impl Agents {
         if !refresh && !self.cache.lock().is_empty() {
             return Ok(self.cache.lock().clone());
         }
+        let _operation = self.operations.read().await;
         let store = self.core.store().await?;
         warm_env().await;
         let mut list = detect::detect_all().await;
@@ -41,6 +45,7 @@ impl Agents {
     }
 
     pub async fn probe(&self, agent_id: &str) -> Result<AgentStatus> {
+        let _operation = self.operations.read().await;
         let spec = self.core.agent(agent_id)?;
         let store = self.core.store().await?;
         warm_env().await;
@@ -63,19 +68,76 @@ impl Agents {
         Ok(status)
     }
 
+    pub async fn upgrade(
+        &self,
+        agent_id: &str,
+        method: InstallMethod,
+        expected_version: &str,
+    ) -> Result<AgentUpgrade> {
+        let _operation = self.operations.write().await;
+        let spec = self.core.agent(agent_id)?;
+        let store = self.core.store().await?;
+        warm_env().await;
+        let before = detect::detect(spec).await;
+        let result = if before.version.as_deref() == Some(expected_version) {
+            updates::upgrade(&before, method).await
+        } else {
+            Err(
+                "The installed version changed. Review the refreshed version before updating."
+                    .into(),
+            )
+        };
+        let mut agent = detect::detect(spec).await;
+        agent.extra_args = store.extra_args(agent_id).await?;
+        let changed = agent.installed && agent.version.is_some() && agent.version != before.version;
+        if agent.version.as_deref() == Some(expected_version) && agent.installed {
+            agent.probe = store
+                .probes()
+                .await?
+                .iter()
+                .find(|(id, _)| id == agent_id)
+                .and_then(|(_, data)| serde_json::from_str(data).ok());
+        } else {
+            // The old handshake described a different executable version.
+            store.clear_probe(agent_id).await?;
+        }
+        self.replace(agent.clone());
+        let update = updates::check(std::slice::from_ref(&agent), Some(agent_id))
+            .await
+            .pop();
+        let (failed, message) = match result {
+            Err(error) => (true, Some(error.to_string())),
+            Ok(()) if !agent.installed || agent.version.is_none() => (
+                true,
+                Some("Couldn't verify the CLI version after updating. Check the installation and refresh.".into()),
+            ),
+            Ok(()) if !changed => (false, Some("The updater kept the installed version.".into())),
+            Ok(()) => (false, None),
+        };
+        Ok(AgentUpgrade {
+            agent,
+            update,
+            failed,
+            message,
+        })
+    }
+
     pub async fn set_args(&self, agent_id: &str, args: &str) -> Result<AgentStatus> {
         let args = args.trim();
         split_args(args)?;
+        self.list(false).await?;
+        let _operation = self.operations.read().await;
         self.core
             .store()
             .await?
             .set_extra_args(agent_id, args)
             .await?;
         let mut status = self
-            .list(false)
-            .await?
-            .into_iter()
+            .cache
+            .lock()
+            .iter()
             .find(|a| a.id == agent_id)
+            .cloned()
             .ok_or(Error::NotFound("unknown agent"))?;
         status.extra_args = args.to_string();
         self.replace(status.clone());

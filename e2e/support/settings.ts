@@ -163,6 +163,36 @@ export class Settings {
   agentRow(agent: string) {
     return testId(this.current, "settings-agent", { agent });
   }
+  agentUpdate(agent: string) {
+    return testId(this.agentRow(agent), "settings-agent-update");
+  }
+  get updateChecking() {
+    return testId(this.current, "settings-agent-update-checking");
+  }
+  get updateDetail() {
+    return testId(this.current, "settings-agent-update-detail");
+  }
+  rowUpdate(agent: string) {
+    return testId(this.agentRow(agent), "settings-agent-row-update");
+  }
+  rowUpgradeFeedback(agent: string) {
+    return testId(this.agentRow(agent), "settings-agent-row-upgrade-feedback");
+  }
+  get updateAll() {
+    return testId(this.current, "settings-agents-update-all");
+  }
+  get updateProgress() {
+    return testId(this.current, "settings-agents-update-progress");
+  }
+  get runUpdate() {
+    return testId(this.current, "settings-agent-update-run");
+  }
+  get updateFeedback() {
+    return testId(this.current, "settings-agent-update-feedback");
+  }
+  get updateGuide() {
+    return testId(this.current, "settings-agent-update-guide");
+  }
   /** "Not installed · n" on the Agents overview: folds those agents' rows. `aria-expanded`, `data-count`. */
   get uninstalledAgents() {
     return testId(this.current, "settings-agents-uninstalled");
