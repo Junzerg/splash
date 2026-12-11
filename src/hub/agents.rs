@@ -28,8 +28,11 @@ impl Agents {
     }
 
     pub async fn list(&self, refresh: bool) -> Result<Vec<AgentStatus>> {
-        if !refresh && !self.cache.lock().is_empty() {
-            return Ok(self.cache.lock().clone());
+        if !refresh {
+            let cached = self.cache.lock();
+            if !cached.is_empty() {
+                return Ok(cached.clone());
+            }
         }
         let _operation = self.operations.read().await;
         let store = self.core.store().await?;

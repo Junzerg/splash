@@ -67,6 +67,8 @@ test("an npm update reports failure and retries with automatic version refresh",
   const { app, harness, page, world } = splash;
   const screenshots = harness === "desktop" && process.env.SPLASH_DOC_SCREENSHOTS === "1";
   installClaudeNpm(world);
+  const launchPath = join(world.bin, "claude");
+  const originalLauncher = readlinkSync(launchPath);
   const fail = join(world.control, "npm-install-fail");
   writeFileSync(fail, "");
 
@@ -85,11 +87,13 @@ test("an npm update reports failure and retries with automatic version refresh",
 
   await settings.runUpdate.click();
   await expect(settings.updateFeedback).toHaveAttribute("data-state", "pending");
+  expect(readlinkSync(launchPath)).toBe(originalLauncher);
   await expect(settings.runUpdate).toBeDisabled();
   if (screenshots) await capture(page, "settings/settings-agent-updating", "disabled");
   await expect(settings.updateFeedback).toHaveAttribute("data-state", "failed");
   await expect(settings.updateFeedback).toContainText("Fixture updater failed");
   await expect(settings.updateDetail).toContainText("Installed v2.1.0");
+  expect(readlinkSync(launchPath)).toBe(originalLauncher);
   if (screenshots) await capture(page, "settings/settings-agent-update-failed", "disabled");
 
   unlinkSync(fail);

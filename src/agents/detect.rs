@@ -53,7 +53,7 @@ pub async fn detect(spec: &AgentSpec) -> AgentStatus {
     let installed = cli_path.is_some();
     let runner_ok = env::which(spec.program).is_some();
     let (version, (auth, auth_detail)) = if installed {
-        tokio::join!(version(spec), auth(spec))
+        tokio::join!(version(spec.cli), auth(spec))
     } else {
         (None, (Auth::Unknown, None))
     };
@@ -93,8 +93,8 @@ async fn run(args: &[&str]) -> Option<(bool, String)> {
     Some((out.status.success(), strip_ansi(&text)))
 }
 
-async fn version(spec: &AgentSpec) -> Option<String> {
-    let (ok, text) = run(&[spec.cli, "--version"]).await?;
+pub(super) async fn version(program: &str) -> Option<String> {
+    let (ok, text) = run(&[program, "--version"]).await?;
     if !ok {
         return None;
     }

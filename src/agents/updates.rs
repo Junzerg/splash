@@ -81,7 +81,7 @@ fn package(id: &str) -> Option<Package> {
 }
 
 enum Installation {
-    Npm(PathBuf),
+    Npm { program: PathBuf, root: PathBuf },
     Brew(PathBuf, &'static str, &'static str),
     Claude(PathBuf),
 }
@@ -89,7 +89,7 @@ enum Installation {
 impl Installation {
     fn method(&self) -> InstallMethod {
         match self {
-            Self::Npm(_) => InstallMethod::Npm,
+            Self::Npm { .. } => InstallMethod::Npm,
             Self::Brew(..) => InstallMethod::Homebrew,
             Self::Claude(_) => InstallMethod::ClaudeInstaller,
         }
@@ -149,7 +149,10 @@ impl Installations {
             if installed_version(agent).is_some_and(|version| version.pre.is_empty())
                 && npm_owns(root, package.npm, cli, &executable)
             {
-                return Some(Installation::Npm(npm.clone()));
+                return Some(Installation::Npm {
+                    program: npm.clone(),
+                    root: root.clone(),
+                });
             }
         }
         if agent.id == "claude" {
@@ -280,26 +283,9 @@ pub async fn upgrade(agent: &AgentStatus, method: InstallMethod) -> Result<()> {
         .owner(agent, &package)
         .filter(|owner| owner.method() == method)
         .ok_or_else(|| Error::from("Installation method changed. Refresh to check again."))?;
-    let mut command = match owner {
-        Installation::Npm(npm) => {
-            let latest = npm_latest(package.npm, Some(&npm))
-                .await
-                .ok_or_else(|| Error::from("Couldn't check the npm release. Refresh to retry."))?;
-            if installed_version(agent)
-                .is_none_or(|installed| !latest.cmp_precedence(&installed).is_gt())
-            {
-                return Ok(());
-            }
-            let mut process = cli_command(npm);
-            process.args([
-                "install",
-                "--global",
-                "--registry=https://registry.npmjs.org",
-                "--no-audit",
-                "--no-fund",
-                &format!("{}@{latest}", package.npm),
-            ]);
-            process
+    let command = match owner {
+        Installation::Npm { program, root } => {
+            return upgrade_npm(agent, &program, &root, package.npm).await;
         }
         Installation::Brew(brew, flag, name) => {
             let mut process = cli_command(brew);
@@ -318,12 +304,148 @@ pub async fn upgrade(agent: &AgentStatus, method: InstallMethod) -> Result<()> {
             process
         }
     };
+    run_updater(command, UPGRADE_TIMEOUT).await
+}
+
+#[cfg(not(unix))]
+async fn upgrade_npm(_: &AgentStatus, _: &Path, _: &Path, _: &str) -> Result<()> {
+    Err("Use the official update guide for this npm installation.".into())
+}
+
+#[cfg(unix)]
+async fn upgrade_npm(agent: &AgentStatus, npm: &Path, root: &Path, package: &str) -> Result<()> {
+    let latest = npm_latest(package, Some(npm))
+        .await
+        .ok_or_else(|| Error::from("Couldn't check the npm release. Refresh to retry."))?;
+    if installed_version(agent).is_none_or(|installed| !latest.cmp_precedence(&installed).is_gt()) {
+        return Ok(());
+    }
+
+    let cli = super::registry::find(&agent.id)
+        .ok_or(Error::NotFound("Unknown agent updater"))?
+        .cli;
+    let launch = Path::new(
+        agent
+            .cli_path
+            .as_deref()
+            .ok_or(Error::NotFound("Agent launcher missing"))?,
+    );
+    let live = root.join(package);
+    let original = launch.canonicalize()?;
+    // Stage on the installation's filesystem so activation uses only renames.
+    let parent = live
+        .parent()
+        .ok_or(Error::NotFound("npm package directory missing"))?;
+    let staging = tempfile::Builder::new()
+        .prefix(".splash-npm-")
+        .tempdir_in(parent)?;
+    let prefix = staging.path().join("prefix");
+    let mut command = cli_command(npm);
+    command
+        .args(["install", "--global", "--prefix"])
+        .arg(&prefix)
+        .args([
+            "--registry=https://registry.npmjs.org",
+            "--no-audit",
+            "--no-fund",
+            &format!("{package}@{latest}"),
+        ]);
+    run_updater(command, Duration::from_secs(600)).await?;
+
+    let staged_root = prefix.join("lib/node_modules").canonicalize()?;
+    let staged = staged_root.join(package);
+    let staged_launch = prefix.join("bin").join(cli);
+    let staged_executable = staged_launch.canonicalize()?;
+    if !npm_owns(&staged_root, package, cli, &staged_executable)
+        || detected_version(&staged_launch).await.as_ref() != Some(&latest)
+    {
+        return Err("The staged npm CLI did not report the requested version. The installed version was kept.".into());
+    }
+    // An updater outside Splash may have changed PATH or installed a newer version
+    // while our download was in flight.
+    if env::which(cli).as_deref() != Some(launch)
+        || launch.canonicalize()? != original
+        || detected_version(launch).await != installed_version(agent)
+    {
+        return Err(
+            "The installed CLI changed during the download. Refresh to check again.".into(),
+        );
+    }
+
+    let relative = staged_executable
+        .strip_prefix(&staged)
+        .map_err(|_| Error::from("The staged npm launcher is outside its package."))?;
+    let destination = live.join(relative);
+    let primary = root
+        .parent()
+        .and_then(Path::parent)
+        .map(|prefix| prefix.join("bin").join(cli));
+    let launcher = primary
+        .as_deref()
+        .filter(|path| follows_launcher(launch, path))
+        .unwrap_or(launch);
+    let link = if destination != original {
+        // A release can change its bin path. Prepare a replacement of the
+        // package-manager link without replacing an executable or custom shim.
+        std::fs::read_link(launcher)?;
+        let folder = tempfile::tempdir_in(
+            launcher
+                .parent()
+                .ok_or(Error::NotFound("Launcher directory missing"))?,
+        )?;
+        std::os::unix::fs::symlink(&destination, folder.path().join("launcher"))?;
+        Some(folder)
+    } else {
+        None
+    };
+
+    let previous = staging.path().join("previous");
+    std::fs::rename(&live, &previous)?;
+    if let Err(error) = std::fs::rename(&staged, &live) {
+        return Err(restore_npm_package(staging, &live, &previous, error));
+    }
+    if let Some(link) = link {
+        if let Err(error) = std::fs::rename(link.path().join("launcher"), launcher) {
+            return Err(restore_npm_package(staging, &live, &previous, error));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn detected_version(launch: &Path) -> Option<Version> {
+    Version::parse(&super::detect::version(launch.to_str()?).await?).ok()
+}
+
+#[cfg(unix)]
+fn restore_npm_package(
+    staging: tempfile::TempDir,
+    live: &Path,
+    previous: &Path,
+    error: std::io::Error,
+) -> Error {
+    let restored = (|| -> std::io::Result<()> {
+        if live.exists() {
+            std::fs::rename(live, staging.path().join("rejected"))?;
+        }
+        std::fs::rename(previous, live)
+    })();
+    match restored {
+        Ok(()) => error.into(),
+        Err(restore_error) => {
+            let previous = staging.keep().join("previous");
+            format!("Couldn't apply the update ({error}) or restore it ({restore_error}). The previous package is at {}.", previous.display()).into()
+        }
+    }
+}
+
+async fn run_updater(mut command: Command, timeout: Duration) -> Result<()> {
     // Never let an updater inherit a workspace with project-local settings.
     command.current_dir(
         dirs::home_dir()
             .ok_or_else(|| Error::from("Couldn't find the agent host's home directory"))?,
     );
-    let output = crate::procs::output_with_timeout(command, UPGRADE_TIMEOUT).await?;
+    let output = crate::procs::output_with_timeout(command, timeout).await?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
         let last = detail

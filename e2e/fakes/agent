@@ -16,7 +16,7 @@
 # one it sends to <agent>.sent.jsonl.
 set -eu
 dir=${SPLASH_E2E_DIR:?SPLASH_E2E_DIR is not set}
-name=$(basename "$0")
+name=${SPLASH_E2E_STAGED_AGENT:-$(basename "$0")}
 
 json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
@@ -82,21 +82,31 @@ npm)
 		[ ! -f "$dir/codex-npm-view-fail" ] || exit 1
 		cat "$dir/codex.latest.json" ;;
 	install:--global)
+		[ "$3" = --prefix ] || exit 2
+		prefix=$4
 		for arg in "$@"; do
 			case "$arg" in
-			@anthropic-ai/claude-code@*)
-				printf '%s\n' "$arg" >> "$dir/npm-installs.log"
-				sleep 1
-				if [ -f "$dir/npm-install-fail" ]; then echo "Fixture updater failed" >&2; exit 1; fi
-				printf '%s\n' "${arg##*@}" > "$dir/claude.version"
-				exit 0 ;;
-			@openai/codex@*)
-				printf '%s\n' "$arg" >> "$dir/npm-installs.log"
-				printf '%s\n' "${arg##*@}" > "$dir/codex.version"
-				exit 0 ;;
+			@anthropic-ai/claude-code@*) agent=claude; package=@anthropic-ai/claude-code; break ;;
+			@openai/codex@*) agent=codex; package=@openai/codex; break ;;
 			esac
 		done
-		exit 2 ;;
+		version=${arg##*@}
+		printf '%s\n' "$arg" >> "$dir/npm-installs.log"
+		path="$prefix/lib/node_modules/${package:?unrecognized npm install target}"
+		mkdir -p "$path/bin" "$prefix/bin"
+		printf '{"name":"%s","bin":{"%s":"bin/agent"}}\n' "$package" "$agent" > "$path/package.json"
+		if [ "$agent" = claude ]; then
+			sleep 1
+			if [ -f "$dir/npm-install-fail" ]; then echo "Fixture updater failed" >&2; exit 1; fi
+		fi
+		cat > "$path/bin/agent" <<EOF
+#!/bin/sh
+export SPLASH_E2E_STAGED_AGENT='$agent' SPLASH_E2E_STAGED_VERSION='$version'
+exec '$(readlink "$0")' "\$@"
+EOF
+		chmod 755 "$path/bin/agent"
+		ln -s "../lib/node_modules/$package/bin/agent" "$prefix/bin/$agent"
+		;;
 	*) exit 2 ;;
 	esac
 	;;
@@ -135,7 +145,7 @@ claude)
 	case "$*" in
 	--version)
 		version=$(cat "$dir/claude.version" 2>/dev/null || echo "2.1.0")
-		echo "$version (Claude Code)" ;;
+		echo "${SPLASH_E2E_STAGED_VERSION:-$version} (Claude Code)" ;;
 	update) printf '%s\n' "2.10.0" > "$dir/claude.version" ;;
 	--print\ *) quota_rpc claude ;;
 	"auth status")
@@ -152,7 +162,7 @@ codex)
 	case "$*" in
 	--version)
 		version=$(cat "$dir/codex.version" 2>/dev/null || echo "0.90.0")
-		echo "codex-cli $version" ;;
+		echo "codex-cli ${SPLASH_E2E_STAGED_VERSION:-$version}" ;;
 	app-server\ *) quota_rpc codex ;;
 	"login status")
 		if logged_out codex; then
