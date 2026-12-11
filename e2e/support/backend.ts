@@ -9,7 +9,7 @@ import type { World } from "./world.ts";
 
 export type Harness = "desktop" | "web";
 
-const freePort = () =>
+export const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const server = createServer();
     server.once("error", reject);
@@ -28,11 +28,13 @@ export class Backend {
   readonly harness: Harness;
   readonly world: World;
   readonly folders: string[];
+  readonly basePath: string;
 
-  constructor(harness: Harness, world: World, folders: string[]) {
+  constructor(harness: Harness, world: World, folders: string[], basePath = "") {
     this.harness = harness;
     this.world = world;
     this.folders = folders;
+    this.basePath = basePath;
     this.logFile = join(world.root, "backend.log");
     this.log = createWriteStream(this.logFile, { flags: "a" });
   }
@@ -64,6 +66,7 @@ export class Backend {
       this.harness === "desktop"
         ? ["--port", String(port), ...this.folders]
         : ["--port", String(port), "--data-dir", this.world.data, "--name", "E2E box", ...this.folders];
+    if (this.basePath) args.push("--base-path", this.basePath);
     const bin = this.harness === "desktop" ? BINARIES.web : BINARIES.server;
     this.log.write(`\n$ ${bin} ${args.join(" ")}\n`);
     const proc = spawn(bin, args, { cwd: this.world.root, env: this.world.env(), stdio: ["ignore", "pipe", "pipe"] });
@@ -108,7 +111,7 @@ export class Backend {
     const deadline = Date.now() + 10_000;
     for (;;) {
       try {
-        const res = await fetch(this.url + "/", { signal: AbortSignal.timeout(2_000) });
+        const res = await fetch(this.url + this.basePath + "/", { signal: AbortSignal.timeout(2_000) });
         if (res.ok) return;
       } catch {}
       if (Date.now() > deadline) throw new Error(`${this.url} never answered`);

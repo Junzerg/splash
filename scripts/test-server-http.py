@@ -21,13 +21,15 @@ binary = str(Path(sys.argv[1]).resolve())
 assert 'splash-server' in subprocess.check_output([binary, '--version'], text=True)
 assert 'ssh -N' in subprocess.check_output([binary, '--help'], text=True)
 with tempfile.TemporaryDirectory(prefix='splash-http-') as directory:
+    project = Path(directory, 'Mobile Calculator')
+    project.mkdir()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
     url = f'http://127.0.0.1:{port}'
     env = dict(os.environ)
     env.pop('DISPLAY', None)
-    process = subprocess.Popen([binary, '--port', str(port), '--data-dir', directory, '--name', 'HTTP test'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    process = subprocess.Popen([binary, '--port', str(port), '--data-dir', directory, '--name', 'HTTP test', str(project)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         for _ in range(200):
             try:
@@ -42,10 +44,34 @@ with tempfile.TemporaryDirectory(prefix='splash-http-') as directory:
             raise RuntimeError('Server failed to start')
         duplicate = subprocess.run([binary, '--port', '1', '--data-dir', directory], env=env, capture_output=True, timeout=10)
         assert duplicate.returncode != 0 and b'Another Splash server' in duplicate.stderr
+        mobile_projects = url + '/__mobile/v1/projects'
+        try:
+            urllib.request.urlopen(mobile_projects, timeout=5)
+            raise AssertionError('Project names were readable without signing in')
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
         token = Path(directory, 'server.token').read_text()
         browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         login = urllib.request.Request(url + '/login', token.encode(), {'Origin': url, 'Content-Type': 'text/plain'})
         assert browser.open(login, timeout=5).status == 204
+        # The server registers CLI projects asynchronously on startup.
+        deadline = time.monotonic() + 5
+        while True:
+            with browser.open(mobile_projects, timeout=5) as response:
+                assert response.headers['Cache-Control'] == 'no-store'
+                mobile = json.load(response)
+            assert set(mobile) == {'host', 'projects'} and mobile['host'] == 'HTTP test'
+            if mobile['projects'] or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        [listed] = mobile['projects']
+        assert set(listed) == {'id', 'name'} and listed['name'] == project.name
+        bad_projects = urllib.request.Request(mobile_projects, headers={'Origin': 'https://other.example'})
+        try:
+            browser.open(bad_projects, timeout=5)
+            raise AssertionError('A foreign origin could read projects')
+        except urllib.error.HTTPError as error:
+            assert error.code == 403
         with browser.open(url + '/__server/state', timeout=5) as response:
             assert json.load(response)['name'] == 'HTTP test'
             assert 'Set-Cookie' not in response.headers
@@ -145,6 +171,12 @@ with tempfile.TemporaryDirectory(prefix='splash-http-sub-') as directory:
             assert info['base_path'] == '/hosts/mac'
             assert info['busy_count'] == 0
             assert info['attention_count'] == 0
+        mobile = urllib.request.Request(
+            url + '/hosts/mac/__mobile/v1/projects',
+            headers={'Host': 'splash.junzerg.cn', 'Authorization': f'Bearer {token}'},
+        )
+        with urllib.request.urlopen(mobile, timeout=5) as resp:
+            assert json.load(resp) == {'host': 'MacBook Test', 'projects': []}
 
         # 5 failed logins -> 429 on 6th
         for _ in range(5):

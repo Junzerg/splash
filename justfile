@@ -155,7 +155,8 @@ ios-build:
 # Run native UI tests on a temporary headless iPhone simulator.
 [group('qa')]
 [macos]
-ios-test:
+ios-test: frontend
+    cargo build --no-default-features --bin splash-server
     node --experimental-strip-types e2e/scripts/test-ios.ts
 
 # Drive one agent headless over ACP; --record NAME writes fixtures/<agent>/NAME.jsonl

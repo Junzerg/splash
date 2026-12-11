@@ -443,6 +443,18 @@ struct ServerInfo<'a> {
     attention_count: usize,
 }
 
+#[derive(Serialize)]
+struct MobileProject {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct MobileProjects<'a> {
+    host: &'a str,
+    projects: Vec<MobileProject>,
+}
+
 pub struct WebServer {
     shell: TestShell,
     sessions: Arc<Sessions>,
@@ -793,6 +805,34 @@ impl WebServer {
                     r.headers_mut().insert("set-cookie", cookie);
                 }
                 r
+            } else if path == "/__mobile/v1/projects" && request.method() == "GET" {
+                match self.sessions.projects().await {
+                    Ok(projects) => {
+                        let body = MobileProjects {
+                            host: &self.name,
+                            projects: projects
+                                .into_iter()
+                                .map(|project| MobileProject {
+                                    id: project.id,
+                                    name: project.name,
+                                })
+                                .collect(),
+                        };
+                        match serde_json::to_string(&body) {
+                            Ok(body) => response(StatusCode::OK, "application/json", body),
+                            Err(_) => response(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "text/plain",
+                                "Could not encode projects",
+                            ),
+                        }
+                    }
+                    Err(_) => response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "text/plain",
+                        "Could not read projects",
+                    ),
+                }
             } else if path == "/__server/state" && request.method() == "GET" {
                 let (busy_count, attention_count) = self.state_counts().await;
                 match serde_json::to_string(&ServerInfo {

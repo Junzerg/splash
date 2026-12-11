@@ -5,7 +5,7 @@
   "description": "End-to-end tests for the Splash desktop UI (splash-web harness) and web version (splash-server).",
   "scripts": {
     "test": "playwright test",
-    "check": "tsc --noEmit && node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/check-testids.ts && node --experimental-strip-types --disable-warning=ExperimentalWarning --test support/agents.test.ts"
+    "check": "tsc --noEmit && node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/check-testids.ts && node --experimental-strip-types --disable-warning=ExperimentalWarning --test support/agents.test.ts tests/gateway/mobile-auth.test.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.64.1",

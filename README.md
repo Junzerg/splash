@@ -33,10 +33,31 @@ running in Ubuntu 24.04 Docker/Xvfb and a temporary Windows Server 2025 EC2 desk
 they predate the compact workbench, so their sidebar differs slightly from the current one.
 The first-run and native quality audit captures use fresh environments with no configured
 providers. Populated audit captures use synthetic fixture agents in isolated projects.
+The iPhone captures show the native app on a background iPhone 17 Pro simulator running iOS 26.2, with
+isolated Splash Servers and synthetic calculator projects. The gateway captures
+use a local HTTPS gateway and a real Tinyauth v5.2.0 instance with a fixture account.
 See the [quality audit report](docs/quality-audit-2026-10-10.md) for fixes, validation,
 and platform limits, and the [earlier artifact smoke-test report](docs/artifact-smoke-2026-10-07.md).
 
 <table>
+  <tr>
+    <td width="50%" valign="top"><strong>Connect from iPhone</strong><br><a href="screenshots/ios-direct-connect.png"><img src="screenshots/ios-direct-connect.png" alt="Native iPhone form for a direct Splash Server address and token" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Projects on iPhone</strong><br><a href="screenshots/ios-direct-projects.png"><img src="screenshots/ios-direct-projects.png" alt="Native iPhone project list showing the isolated server and its Calculator Demo project" width="240"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>Retry sign-in on iPhone</strong><br><a href="screenshots/ios-direct-connect-error.png"><img src="screenshots/ios-direct-connect-error.png" alt="Native iPhone connection form displaying the error from a rejected fixture token" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Choose a host on iPhone</strong><br><a href="screenshots/ios-gateway-connect.png"><img src="screenshots/ios-gateway-connect.png" alt="Native host picker with MacBook selected and NUC and Go Rich unavailable" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Projects through Tinyauth</strong><br><a href="screenshots/ios-gateway-projects.png"><img src="screenshots/ios-gateway-projects.png" alt="Native project list showing Gateway Calculator from the isolated Splash Server" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Tinyauth in the system browser</strong><br><a href="screenshots/ios-gateway-browser-login.png"><img src="screenshots/ios-gateway-browser-login.png" alt="Tinyauth login for the isolated gateway in the iOS system authentication sheet" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Tinyauth second factor</strong><br><a href="screenshots/ios-gateway-browser-totp.png"><img src="screenshots/ios-gateway-browser-totp.png" alt="Tinyauth asking for a one-time code before handing the session back to Splash" width="240"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>Sign in after expiry</strong><br><a href="screenshots/ios-gateway-expired.png"><img src="screenshots/ios-gateway-expired.png" alt="Native connection form showing an expired gateway session, a saved server token and Sign in again" width="240"></a></td>
+  </tr>
   <tr>
     <td colspan="2" valign="top"><strong>One header over the conversation</strong><br><a href="screenshots/compact-session.jpg"><img src="screenshots/compact-session.jpg" alt="Fixture session with a single header bar, the plan and two edits, and the Review panel listing changed files above a pinned feedback box" width="100%"></a></td>
   </tr>
@@ -421,14 +442,16 @@ Data lives in `~/Library/Application Support/Splash`. Set `SPLASH_DATA_DIR` to u
 
 ## Splash for iPhone
 
-The [iPhone design](docs/iphone-app-plan.md) describes the native SwiftUI
-workspace for remote sessions, conversations, and approvals. The Xcode target
-currently contains the launch scaffold. See the [current handoff](docs/iphone-app-handoff.md)
-for the next implementation step.
+The native SwiftUI app can read projects from a directly reachable Splash Server
+or a host behind Tinyauth. The [gateway configuration](deploy/cloud-junzerg/mobile-auth.md)
+covers setup and the [iPhone design](docs/iphone-app-plan.md) tracks sessions,
+conversations and approvals.
 
 From a Splash session on a Mac with Xcode, run `just ios-build` to compile or
-`just ios-test` to verify the scaffold. The native tests use a disposable
-background simulator and reclaim it when they finish.
+`just ios-test` to verify sign-in and projects. The tests use an isolated server
+and a disposable background simulator, both cleaned up when the tests finish.
+Set `SPLASH_IOS_TINYAUTH` to a local Tinyauth v5 executable to include gateway
+sign-in and expiry recovery in the native test run.
 
 ## Run as a web app over SSH
 
