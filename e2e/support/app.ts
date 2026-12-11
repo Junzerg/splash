@@ -149,11 +149,10 @@ export class App {
     return testId(this.page, "sidebar-session");
   }
   /** A session's row in the sidebar, by the title the test gave it. */
-  sessionRowById(id: string) { return testId(this.page, "sidebar-session", { "session-id": id }); }
-
   sessionRow(title: string) {
     return this.sessionRows.filter({ has: this.page.getByText(title, { exact: true }) });
   }
+  sessionRowById(id: string) { return testId(this.page, "sidebar-session", { "session-id": id }); }
   /** Shown on a session that waits for a permission answer. */
   needsYou(row: Locator) {
     return testId(row, "sidebar-session-needs");
@@ -420,6 +419,10 @@ export class App {
   diagrams(status?: "pending" | "rendering" | "ready" | "error") {
     return testId(this.transcript, "markdown-mermaid", status ? { status } : {});
   }
+  chatFileLink(index: number) {
+    return testId(this.transcript, "markdown-file-link").nth(index);
+  }
+
   /** A diagram block's parts: the drawn SVG, the fence's text, the error line, and the bar's buttons. */
   diagram(block: Locator) {
     return {

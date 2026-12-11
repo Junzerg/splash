@@ -63,7 +63,7 @@
   <div class="changes"><ChangesList {session} /></div>
   <section data-testid="review-latest">
     <h2>Latest response</h2>
-    {#if answer?.kind === "agent"}<Markdown text={answer.text} />{:else}<p class="meta">No agent response yet.</p>{/if}
+    {#if answer?.kind === "agent"}<Markdown text={answer.text} session={session.id} />{:else}<p class="meta">No agent response yet.</p>{/if}
   </section>
   {#if failures.length}
     <section data-testid="review-failures" data-count={failures.length}><h2>Errors and failed tools · {failures.length}</h2>{#each failures as e}<p class="failure" data-testid="review-failure">{e.kind === "error" ? e.text : e.kind === "tool" ? e.title : ""}</p>{/each}</section>

@@ -29,7 +29,7 @@
   </div>
 {:else if entry.kind === "agent"}
   <div class="agent">
-    <Markdown text={entry.text} streaming={entry.streaming} />
+    <Markdown text={entry.text} streaming={entry.streaming} session={session.id} />
   </div>
 {:else if entry.kind === "thought"}
   {@const shown = open || entry.streaming}

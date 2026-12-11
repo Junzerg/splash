@@ -1,5 +1,4 @@
-// Markdown for agent messages: GitHub-flavoured, sanitized, links go to the
-// system browser (see Markdown.svelte). A finished ```mermaid fence becomes a
+// Markdown for agent messages: GitHub-flavoured and sanitized. A finished ```mermaid fence becomes a
 // diagram block that lib/mermaid.ts draws once it is in the DOM.
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
@@ -11,6 +10,12 @@ const marked = new Marked({
   breaks: false,
   async: false,
   renderer: {
+    link({ href, tokens }) {
+      if (href.startsWith("#") || /^(?:https?:|mailto:|\/\/)/i.test(href)) return false;
+      if (/^[a-z][a-z\d+.-]*:/i.test(href) && !/^(?:file:|[a-z]:[\\/])/i.test(href)) return this.parser.parseInline(tokens);
+      const path = href.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+      return `<button type="button" class="plain markdown-file" data-testid="markdown-file-link" data-file-link="${path}">${this.parser.parseInline(tokens)}</button>`;
+    },
     code({ text, lang, raw }) {
       if (isMermaid(lang) && fenceClosed(raw) && text.trim()) return diagramBlock(text);
       const known = languageForTag(lang);

@@ -1,6 +1,10 @@
 // The transcript: streamed messages and tools, thinking, permissions, stopping
 // a turn, slash commands, usage, and an agent that dies mid-turn.
 import { expect, test } from "../../fixtures.ts";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { FIXTURES } from "../../support/paths.ts";
 import type { Page } from "@playwright/test";
 import { App } from "../../support/app.ts";
 import { Attention } from "../../support/views.ts";
@@ -362,4 +366,36 @@ test.describe("Amp", () => {
       expect.objectContaining({ configId: "amp-mode", value: "low" }),
     ]);
   });
+});
+
+
+test("chat file links use the session workspace and never open a browser tab", async ({ splash }) => {
+  const { app, page, world } = splash;
+  const outside = join(world.control, "private deployment.log");
+  writeFileSync(outside, "Not in the session workspace");
+  const fixture = join(world.control, "file-links.jsonl");
+  const messages = readFileSync(join(FIXTURES, "claude", "read.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  let written = false;
+  writeFileSync(fixture, messages.flatMap((message) => {
+    const update = message.line.params?.update;
+    if (update?.sessionUpdate !== "agent_message_chunk") return [message];
+    if (written) return [];
+    written = true;
+    update.content.text = `[Deployment log](${pathToFileURL(outside).href}) and [Source file](${join(world.repo, "calc.py")}:1)`;
+    return [message];
+  }).map((message) => JSON.stringify(message)).join("\n") + "\n");
+  world.agents.fixture("claude", fixture);
+
+  await app.newSession({ where: "in_place" });
+  await app.prompt("Link to the log and the source");
+  const originalUrl = page.url();
+  const originalPages = page.context().pages().length;
+  await expect(app.chatFileLink(0)).toHaveText("Deployment log");
+  await expect(app.chatFileLink(0)).not.toHaveAttribute("href");
+  await app.chatFileLink(0).click();
+  await expect(app.ui.errorToasts.last()).toContainText("outside the session folder");
+  await app.chatFileLink(1).click();
+  await expect(app.sessionTab("file", join(world.repo, "calc.py"))).toHaveAttribute("aria-selected", "true");
+  expect(page.url()).toBe(originalUrl);
+  expect(page.context().pages()).toHaveLength(originalPages);
 });

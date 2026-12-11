@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { openExternal } from "../../lib/system";
+  import { openExternal, showError } from "../../lib/system";
+  import { downloadAttachment } from "../../lib/attachments.svelte";
+  import { currentId } from "../../lib/sessions.svelte";
+  import { openTab } from "../../lib/tabs.svelte";
+  import { transcripts } from "../../lib/transcripts.svelte";
+  import { readWorkspaceFile } from "../../lib/workspace-reads";
   import { renderMarkdown, renderStreamingBlocks } from "../../lib/markdown";
   import { mountDiagrams } from "../../lib/mermaid";
 
   // While a reply is still arriving, render it block by block (finished
   // blocks are cached; only the growing last one re-renders, healed).
-  let { text, streaming = false }: { text: string; streaming?: boolean } = $props();
+  let { text, streaming = false, session }: { text: string; streaming?: boolean; session?: string } = $props();
   const blocks = $derived(streaming ? renderStreamingBlocks(text) : [renderMarkdown(text)]);
   const html = $derived(blocks.join(""));
   let root: HTMLDivElement | undefined = $state();
@@ -27,6 +32,36 @@
     if (root) mountDiagrams(root);
   });
 
+  async function openFileLink(href: string) {
+    if (!session || session !== currentId()) {
+      throw new Error("Open the conversation to access this file.");
+    }
+    const id = session;
+    let path = href;
+    if (/^file:/i.test(href)) {
+      const url = new URL(href);
+      if (url.hostname && url.hostname !== "localhost") throw new Error("This file is on another host.");
+      path = url.pathname.replace(/^\/([a-z]:\/)/i, "$1");
+    }
+    path = decodeURIComponent(path);
+    const location = path.replaceAll("\\", "/").split("/");
+    const filename = location.at(-1) ?? "";
+    if (location.at(-3) === "agent-attachments" && location.at(-2) === id) {
+      const fileId = filename.split(".")[0];
+      for (const entry of transcripts[id]?.entries ?? []) {
+        if (entry.kind !== "user") continue;
+        const file = entry.attachments?.find((attachment) => attachment.id === fileId);
+        if (file) return downloadAttachment(id, file);
+      }
+    }
+
+    const match = /^(.*?\S):(\d+)(?::\d+)?$/.exec(path);
+    const filePath = match?.[1] ?? path;
+    const line = match ? Number(match[2]) : undefined;
+    await readWorkspaceFile(id, filePath);
+    if (id === currentId()) openTab({ kind: "file", path: filePath, line });
+  }
+
   function onclick(e: MouseEvent) {
     const target = e.target as HTMLElement;
     // A diagram block's bar: Source shows the fence's text, Actual size stops
@@ -40,11 +75,17 @@
       else block.dataset.size = pressed ? "actual" : "fit";
       return;
     }
-    const a = target.closest("a");
-    if (a?.href) {
-      e.preventDefault();
-      openExternal(a.href);
+    const local = target.closest<HTMLButtonElement>("button.markdown-file")?.dataset.fileLink;
+    if (local) {
+      openFileLink(local).catch(showError);
+      return;
     }
+    const a = target.closest("a");
+    const href = a?.getAttribute("href");
+    if (!a || !href || href.startsWith("#")) return;
+    e.preventDefault();
+    if (/^(?:https?:|mailto:|\/\/)/i.test(href)) openExternal(a.href);
+    else openFileLink(href).catch(showError);
   }
 </script>
 
@@ -76,8 +117,8 @@
   }
   @keyframes md-blink { 50% { opacity: 0; } }
   .md :global(pre code) { background: none; border: 0; padding: 0; font-size: var(--fs-sm); line-height: var(--lh-code); }
-  .md :global(a) { color: var(--text); text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 2px; }
-  .md :global(a:is(:hover, :focus-visible)) { text-decoration-color: var(--text-2); }
+  .md :global(a), .md :global(.markdown-file) { color: var(--text); text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 2px; }
+  .md :global(a:is(:hover, :focus-visible)), .md :global(.markdown-file:is(:hover, :focus-visible)) { text-decoration-color: var(--text-2); }
   .md :global(blockquote) { margin: 0 0 0.7em; padding: 6px 12px; background: var(--soft); border-radius: var(--radius); color: var(--text-2); }
   .md :global(table) { border-collapse: collapse; margin: 0 0 0.7em; font-size: var(--fs-sm); }
   .md :global(th), .md :global(td) { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
