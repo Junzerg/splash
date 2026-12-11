@@ -1,25 +1,25 @@
 // Real captures from the repository's screenshots/ folder (documentation
 // assets; the site references them, nothing is copied). Each has the README's
 // alt text.
-import githubTriage from '$repo/screenshots/github-triage.png';
-import actionsDetail from '$repo/screenshots/actions-detail.png';
-import actionsOverview from '$repo/screenshots/actions-overview.png';
-import issueEditor from '$repo/screenshots/issue-editor.png';
-import sessionLibrary from '$repo/screenshots/session-library.jpg';
-import sessionSearch from '$repo/screenshots/session-search.jpg';
-import agentSessionBrowser from '$repo/screenshots/agent-session-browser.jpg';
-import agentSessionPreview from '$repo/screenshots/agent-session-preview.jpg';
-import sessionFork from '$repo/screenshots/session-fork.jpg';
-import serverLibrary from '$repo/screenshots/server-library.jpg';
-import serverLogin from '$repo/screenshots/server-login.jpg';
-import serverOffline from '$repo/screenshots/server-offline.jpg';
-import serverFolders from '$repo/screenshots/server-folders.jpg';
-import newSessionFolders from '$repo/screenshots/new-session-folders.jpg';
-import terminal from '$repo/screenshots/terminal.png';
-import settingsAgents from '$repo/screenshots/settings-agents.png';
-import settingsAgent from '$repo/screenshots/platform-agent-check.jpg';
-import linuxArtifact from '$repo/screenshots/linux-ci-artifact.png';
-import windowsArtifact from '$repo/screenshots/windows-ci-artifact.png';
+import githubTriage from '$repo/screenshots/github/github-triage.png';
+import actionsDetail from '$repo/screenshots/github/actions-detail.png';
+import actionsOverview from '$repo/screenshots/github/actions-overview.png';
+import issueEditor from '$repo/screenshots/github/issue-editor.png';
+import sessionLibrary from '$repo/screenshots/workbench/session-library.jpg';
+import sessionSearch from '$repo/screenshots/workbench/session-search.jpg';
+import agentSessionBrowser from '$repo/screenshots/agents/agent-session-browser.jpg';
+import agentSessionPreview from '$repo/screenshots/agents/agent-session-preview.jpg';
+import sessionFork from '$repo/screenshots/workbench/session-fork.jpg';
+import serverLibrary from '$repo/screenshots/server/server-library.jpg';
+import serverLogin from '$repo/screenshots/server/server-login.jpg';
+import serverOffline from '$repo/screenshots/server/server-offline.jpg';
+import serverFolders from '$repo/screenshots/server/server-folders.jpg';
+import newSessionFolders from '$repo/screenshots/workbench/new-session-folders.jpg';
+import terminal from '$repo/screenshots/workbench/terminal.png';
+import settingsAgents from '$repo/screenshots/settings/settings-agents.png';
+import settingsAgent from '$repo/screenshots/platforms/platform-agent-check.jpg';
+import linuxArtifact from '$repo/screenshots/platforms/linux-ci-artifact.png';
+import windowsArtifact from '$repo/screenshots/platforms/windows-ci-artifact.png';
 
 export type Shot = { src: string; alt: string; caption: string };
 

@@ -85,4 +85,4 @@ MacBook 的原生登录与只读项目页已通过公网真机验收。下一次
 
 ## 原型记录
 
-网页壳曾在实体 iPhone 上验证网关登录、进入 MacBook 工作台和加载 Agent 状态。手机上的工作台复用了桌面网页，实际试用显示主要操作过于拥挤，因此退出当前 iOS 设计。以下为旧原型的隔离模拟器截图。 [连接页](../screenshots/ios-connect.png) · [服务器登录](../screenshots/ios-server-login.png) · [工作台](../screenshots/ios-workbench.png) · [重试](../screenshots/ios-workspace-unavailable.png)
+网页壳曾在实体 iPhone 上验证网关登录、进入 MacBook 工作台和加载 Agent 状态。手机上的工作台复用了桌面网页，实际试用显示主要操作过于拥挤，因此退出当前 iOS 设计。以下为旧原型的隔离模拟器截图。 [连接页](../screenshots/archive/ios-prototype/ios-connect.png) · [服务器登录](../screenshots/archive/ios-prototype/ios-server-login.png) · [工作台](../screenshots/archive/ios-prototype/ios-workbench.png) · [重试](../screenshots/archive/ios-prototype/ios-workspace-unavailable.png)

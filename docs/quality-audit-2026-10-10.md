@@ -131,12 +131,12 @@ The populated views below use synthetic ACP responses in the real UI.
 
 | Capture | Client and host |
 | --- | --- |
-| [First run](../screenshots/quality-desktop-first-run.jpg) and [agent setup](../screenshots/quality-desktop-agent-setup.jpg) | macOS Chromium, desktop browser harness, no configured providers |
-| [Conversation](../screenshots/quality-desktop-conversation.jpg), [connected history actions](../screenshots/quality-desktop-history-actions-connected.jpg), [saved history actions](../screenshots/quality-desktop-history-actions-menu.jpg), and [library](../screenshots/quality-desktop-library.jpg) | macOS Chromium, desktop browser harness, fixture agent |
-| [Minimum window](../screenshots/quality-desktop-small-window.jpg), [terminal](../screenshots/quality-desktop-small-window-terminal.jpg), and [missing workspace](../screenshots/quality-desktop-missing-workspace.jpg) | macOS Chromium, desktop browser harness |
-| [Offline draft](../screenshots/quality-web-offline-draft.jpg) | macOS Chromium, authenticated local server with an injected connection failure |
-| [Linux first run](../screenshots/quality-linux-first-run.png) | Native Linux webview, installed CI DEB, Ubuntu 24.04 Docker/Xvfb |
-| [Windows first run](../screenshots/quality-windows-installed.png) | Native Windows WebView2, installed CI application, Windows Server 2025 EC2 |
+| [First run](../screenshots/quality-audit/quality-desktop-first-run.jpg) and [agent setup](../screenshots/quality-audit/quality-desktop-agent-setup.jpg) | macOS Chromium, desktop browser harness, no configured providers |
+| [Conversation](../screenshots/quality-audit/quality-desktop-conversation.jpg), [connected history actions](../screenshots/quality-audit/quality-desktop-history-actions-connected.jpg), [saved history actions](../screenshots/quality-audit/quality-desktop-history-actions-menu.jpg), and [library](../screenshots/quality-audit/quality-desktop-library.jpg) | macOS Chromium, desktop browser harness, fixture agent |
+| [Minimum window](../screenshots/quality-audit/quality-desktop-small-window.jpg), [terminal](../screenshots/quality-audit/quality-desktop-small-window-terminal.jpg), and [missing workspace](../screenshots/quality-audit/quality-desktop-missing-workspace.jpg) | macOS Chromium, desktop browser harness |
+| [Offline draft](../screenshots/quality-audit/quality-web-offline-draft.jpg) | macOS Chromium, authenticated local server with an injected connection failure |
+| [Linux first run](../screenshots/quality-audit/quality-linux-first-run.png) | Native Linux webview, installed CI DEB, Ubuntu 24.04 Docker/Xvfb |
+| [Windows first run](../screenshots/quality-audit/quality-windows-installed.png) | Native Windows WebView2, installed CI application, Windows Server 2025 EC2 |
 
 ## Product scope
 
