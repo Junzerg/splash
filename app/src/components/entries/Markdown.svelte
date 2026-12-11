@@ -94,15 +94,15 @@
 
 <style>
   .md { line-height: var(--lh-prose); overflow-wrap: anywhere; }
-  .md :global(p) { margin: 0 0 0.7em; }
+  .md :global(p) { max-inline-size: 72ch; margin: 0 0 0.85em; }
   .md :global(p:last-child), .md :global(ul:last-child), .md :global(ol:last-child), .md :global(pre:last-child) { margin-bottom: 0; }
   .md :global(:is(h1, h2, h3, h4, h5, h6)) { font-weight: var(--fw-semibold); line-height: var(--lh-tight); margin: 1.2em 0 0.5em; color: var(--text); }
   .md :global(:is(h1, h2, h3, h4, h5, h6):first-child) { margin-top: 0; }
   .md :global(h1) { font-size: var(--fs-lg); letter-spacing: var(--tracking-title); }
   .md :global(h2) { font-size: var(--fs-md); letter-spacing: var(--tracking-title); margin-top: 1.4em; }
-  .md :global(h3) { font-size: var(--fs-base); }
+  .md :global(h3) { font-size: var(--fs-md); }
   .md :global(:is(h4, h5, h6)) { font-size: var(--fs-sm); color: var(--text-2); }
-  .md :global(ul), .md :global(ol) { margin: 0 0 0.7em; padding-left: 1.4em; }
+  .md :global(ul), .md :global(ol) { max-inline-size: 72ch; margin: 0 0 0.85em; padding-inline-start: 1.4em; }
   .md :global(li) { margin: 0.15em 0; }
   /* The font shorthand resets font-feature-settings: keep the body's ligatures-off, so `-->` reads as typed. */
   .md :global(code) { font: var(--fs-sm) var(--font-mono); font-feature-settings: inherit; background: var(--soft); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 4px; }

@@ -244,12 +244,16 @@
     display: flex; align-items: center; gap: 8px;
     height: var(--h-header); padding: 0 8px 0 14px; flex: none; font: var(--fw-semibold) var(--fs-md) var(--font-mono); letter-spacing: var(--tracking-brand);
   }
-  .global-nav { padding: 4px 6px 8px; }
-  .section { display: flex; align-items: center; gap: 2px; min-height: var(--control-h-sm); padding: 6px 10px 0 14px; }
+  .global-nav { display: grid; gap: 2px; padding: 4px 8px 12px; }
+  .section {
+    display: flex; align-items: center; gap: 2px; min-height: var(--h-tabbar);
+    margin: 0 8px; padding: 4px 4px 0 8px; border-top: 1px solid var(--border);
+    font-size: var(--fs-sm);
+  }
   .section .spacer { flex: 1; }
   /* 4px on top: room for a focus ring on the first row's reveal button. */
-  nav { flex: 1; overflow: auto; padding: 4px 6px 8px; }
-  .project { margin-bottom: 4px; }
+  nav { flex: 1; overflow: auto; padding: 4px 8px 8px; }
+  .project { margin-bottom: 6px; }
   .project-row {
     display: flex; align-items: center; gap: 2px; width: 100%; padding-right: 4px;
     border-radius: var(--radius); color: var(--text); font-weight: var(--fw-semibold);
@@ -265,6 +269,7 @@
   .agent.error { color: var(--err-dim); }
   .agent.exited { color: var(--faint); }
   @media (prefers-reduced-motion: reduce) { .agent { animation: none; } }
+  aside :global(.nav-item[aria-current="page"] .label) { font-weight: var(--fw-medium); }
   nav :global([data-unread="true"] .label) { color: var(--text); font-weight: var(--fw-medium); }
   /* The keycap font, bare: a box on every row would be noise. Hidden until a
      modifier is held, so the title keeps the room. */
@@ -272,8 +277,10 @@
   .key.shown { display: inline; }
   /* The project a session belongs to, when the list is grouped by time. It
      gives way to the session's shortcut number while a modifier is held. */
-  .in { flex: 0 1 auto; max-width: 45%; color: var(--faint); font-size: var(--fs-xs); }
+  .in { flex: 0 1 auto; max-width: 45%; color: var(--muted); font-size: var(--fs-xs); }
   .in.hidden { display: none; }
   .empty-projects { margin: 8px 2px; }
-  .footer { border-top: 1px solid var(--border); padding: 6px; display: flex; flex-direction: column; gap: 1px; }
+  .footer { border-top: 1px solid var(--border); padding: 8px; }
+  .footer :global(.nav-item) { background: var(--soft); border: 1px solid var(--border); color: var(--text); }
+  .footer :global(.nav-item:is(:hover, :focus-visible)) { background: var(--row-hover); }
 </style>

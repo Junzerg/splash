@@ -18,7 +18,11 @@ function files(dir: string, ext: RegExp): string[] {
 }
 
 const defined = new Set<string>();
-for (const file of [...files(join(repo, "app/src"), /\.(svelte|ts)$/), join(repo, "src/server/login.html")])
+for (const file of [
+  ...files(join(repo, "app/src"), /\.(svelte|ts)$/),
+  join(repo, "src/server/login.html"),
+  join(repo, "deploy/host-shell/index.html"),
+])
   for (const [, id] of readFileSync(file, "utf8").matchAll(/data-testid="([a-z0-9-]+)"/g)) defined.add(id);
 
 const missing: string[] = [];

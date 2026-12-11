@@ -22,7 +22,7 @@
   /* Text */
   --text: #e6e6e6;
   --text-2: #a0a3a8;
-  --muted: #6b6f76;
+  --muted: #858a93;
   --faint: #45484e;
 
   /* Accent (Glue yellow) */
@@ -155,6 +155,8 @@
   --row-h-sm: 24px;   /* dense lists: changes, file tree, commands */
   --gutter: 16px;     /* horizontal padding of main-pane bars */
   --gutter-side: 12px; /* the same in side panels */
+  --chat-gutter: clamp(16px, 4vw, 28px);
+  --chat-width: 860px;
 
   /* Focus: one ring for keyboard focus, drawn outside the box by default and
      inside it (.focus-inset, tabs, rows, radios) where a scroller would clip it.
@@ -190,7 +192,7 @@
   /* Text */
   --text: #16181d;
   --text-2: #4b5260;
-  --muted: #6c7484;
+  --muted: #626b7a;
   --faint: #98a0b0;
 
   /* Accent (Glue gold adapted for light surfaces) */

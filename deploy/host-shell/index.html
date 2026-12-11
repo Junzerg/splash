@@ -11,19 +11,25 @@
   <body>
     <header class="hostbar" role="banner">
       <div class="brand" aria-label="Splash">
-        <span class="mark" aria-hidden="true">◆</span>
+        <span class="mark" aria-hidden="true"></span>
         <span class="brand-text">splash</span>
       </div>
       <nav class="hosts" id="host-tabs" aria-label="Hosts"></nav>
       <div class="spacer"></div>
       <div class="actions">
         <span class="active-title" id="active-title"></span>
-        <button class="icon-btn theme-btn" id="theme-toggle" type="button" title="Theme: Dark (click to switch)" aria-label="Theme: Dark">
-          <span class="theme-icon" aria-hidden="true">☾</span>
+        <button class="icon-btn theme-btn" id="theme-toggle" data-testid="host-shell-theme" type="button" title="Theme: Dark (click to switch)" aria-label="Theme: Dark">
+          <svg class="theme-icon" data-icon="dark" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35z"/></svg>
+          <svg class="theme-icon" data-icon="light" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+          <svg class="theme-icon" data-icon="system" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
           <span class="theme-label">Dark</span>
         </button>
-        <button class="icon-btn" id="reload-host" type="button" title="Reload active host">↻</button>
-        <a class="icon-btn" id="open-direct" href="/hosts/nuc/" target="_self" title="Open host directly">↗</a>
+        <button class="icon-btn" id="reload-host" data-testid="host-shell-reload" type="button" title="Reload active host" aria-label="Reload active host">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5m4.7-2.1a8 8 0 1 0-.7 6.1"/></svg>
+        </button>
+        <a class="icon-btn" id="open-direct" data-testid="host-shell-direct" href="/hosts/nuc/" target="_self" title="Open host directly" aria-label="Open host directly">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m7 0v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+        </a>
       </div>
     </header>
     <main class="stage" id="stage"></main>

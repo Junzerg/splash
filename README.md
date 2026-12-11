@@ -27,7 +27,9 @@ Click any screenshot to open it at full size. Session and workbench captures use
 
 Desktop UI captures come from the `splash-web` harness and server captures from
 `splash-server`, both in headless Chromium on macOS with isolated data, fixture agents
-and synthetic conversations. The platform settings captures show that browser connected
+and synthetic conversations. The hosted workbench captures use the gateway shell
+with a local fixture host in light and dark themes and at a phone-sized viewport.
+The platform settings captures show that browser connected
 to the local macOS server. The Linux and Windows captures show downloaded CI artifacts
 running in Ubuntu 24.04 Docker/Xvfb and a temporary Windows Server 2025 EC2 desktop;
 they predate the compact workbench, so their sidebar differs slightly from the current one.
@@ -59,7 +61,11 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
     <td colspan="2" valign="top"><strong>Sign in after expiry</strong><br><a href="screenshots/ios/ios-gateway-expired.png"><img src="screenshots/ios/ios-gateway-expired.png" alt="Native connection form showing an expired gateway session, a saved server token and Sign in again" width="240"></a></td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><strong>One header over the conversation</strong><br><a href="screenshots/archive/compact-session.jpg"><img src="screenshots/archive/compact-session.jpg" alt="Fixture session with a single header bar, the plan and two edits, and the Review panel listing changed files above a pinned feedback box" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Hosted workbench in Dark</strong><br><a href="screenshots/workbench/web-workbench-dark.jpg"><img src="screenshots/workbench/web-workbench-dark.jpg" alt="Dark Splash web workbench with the host toolbar, project sidebar, bilingual fixture conversation and two changed files in Review" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Hosted workbench in Light</strong><br><a href="screenshots/workbench/web-workbench-light.jpg"><img src="screenshots/workbench/web-workbench-light.jpg" alt="Light Splash web workbench showing the same fixture conversation, plan, code changes and Review panel" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>Hosted workbench in a narrow browser</strong><br><a href="screenshots/workbench/web-workbench-mobile.jpg"><img src="screenshots/workbench/web-workbench-mobile.jpg" alt="Splash web workbench in a 390-pixel viewport with the host controls, fixture transcript and composer" width="280"></a></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>New session with installed agents</strong><br><a href="screenshots/workbench/compact-new-session.jpg"><img src="screenshots/workbench/compact-new-session.jpg" alt="New session dialog offering three installed fixture agents, with uninstalled agents and extra folders folded away" width="100%"></a></td>

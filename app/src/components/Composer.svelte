@@ -255,7 +255,7 @@
 </div>
 
 <style>
-  .composer { position: relative; width: 100%; max-width: 860px; margin: 0 auto; padding: 0 28px 12px; container-type: inline-size; }
+  .composer { position: relative; width: 100%; max-width: var(--chat-width); margin: 0 auto; padding: 0 var(--chat-gutter) 12px; container-type: inline-size; }
   /* Where the session works, as quiet as the pickers beside it. */
   .chip {
     display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto;

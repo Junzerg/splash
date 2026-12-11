@@ -111,7 +111,7 @@
   .scroller :global(:focus-visible) { background-image: linear-gradient(var(--focus-soft-bg), var(--focus-soft-bg)); }
   .scroller { position: relative; height: 100%; overflow-y: auto; overflow-x: hidden; }
   .matched { background: var(--accent-soft); border-radius: var(--radius); }
-  .column { max-width: 860px; margin: 0 auto; padding: 24px 28px 32px; }
+  .column { max-width: var(--chat-width); margin: 0 auto; padding: 24px var(--chat-gutter) 32px; }
   /* Centred on the whole scroller, not the padded column. */
   .empty { position: absolute; inset: 0; display: flex; pointer-events: none; }
   .hint { display: flex; align-items: center; gap: 8px; margin: 12px 0; color: var(--muted); }

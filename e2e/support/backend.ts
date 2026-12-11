@@ -29,12 +29,14 @@ export class Backend {
   readonly world: World;
   readonly folders: string[];
   readonly basePath: string;
+  private readonly allowSameOriginFrame: boolean;
 
-  constructor(harness: Harness, world: World, folders: string[], basePath = "") {
+  constructor(harness: Harness, world: World, folders: string[], basePath = "", allowSameOriginFrame = false) {
     this.harness = harness;
     this.world = world;
     this.folders = folders;
     this.basePath = basePath;
+    this.allowSameOriginFrame = allowSameOriginFrame;
     this.logFile = join(world.root, "backend.log");
     this.log = createWriteStream(this.logFile, { flags: "a" });
   }
@@ -67,6 +69,7 @@ export class Backend {
         ? ["--port", String(port), ...this.folders]
         : ["--port", String(port), "--data-dir", this.world.data, "--name", "E2E box", ...this.folders];
     if (this.basePath) args.push("--base-path", this.basePath);
+    if (this.allowSameOriginFrame) args.push("--allow-same-origin-frame");
     const bin = this.harness === "desktop" ? BINARIES.web : BINARIES.server;
     this.log.write(`\n$ ${bin} ${args.join(" ")}\n`);
     const proc = spawn(bin, args, { cwd: this.world.root, env: this.world.env(), stdio: ["ignore", "pipe", "pipe"] });

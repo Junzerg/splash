@@ -1,6 +1,5 @@
 import { refreshDiagrams } from "./mermaid";
-import { inHostShell } from "./server.svelte";
-import { isThemePreference, normalizeTheme, resolveTheme, THEME_STORAGE_KEY, type ResolvedTheme, type ThemePreference } from "./theme-model";
+import { normalizeTheme, resolveTheme, THEME_STORAGE_KEY, type ResolvedTheme, type ThemePreference } from "./theme-model";
 import { refreshTerminalThemes } from "../components/TerminalPane.svelte";
 
 export type { ResolvedTheme, ThemePreference } from "./theme-model";
@@ -58,37 +57,20 @@ function applyResolved(next: ResolvedTheme, notifyDynamic: boolean) {
   }
 }
 
-function postThemeChanged(preference: ThemePreference, resolved: ResolvedTheme) {
-  if (!inHostShell || typeof window === "undefined") return;
-  try {
-    window.parent.postMessage({ type: "splash:theme-changed", theme: preference, resolved }, window.location.origin);
-  } catch {}
+function applyPreference(preference: ThemePreference, notifyDynamic: boolean) {
+  theme.preference = preference;
+  applyResolved(resolveTheme(preference, systemPrefersLight()), notifyDynamic);
 }
 
-export function setTheme(
-  next: ThemePreference,
-  options: { persist?: boolean; notifyParent?: boolean } = {},
-) {
-  const { persist = true, notifyParent = true } = options;
-  const normalized = normalizeTheme(next);
-  const changedPref = theme.preference !== normalized;
-  theme.preference = normalized;
-  if (persist) {
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, normalized);
-    } catch {}
-  }
-  const nextResolved = resolveTheme(normalized, systemPrefersLight());
-  applyResolved(nextResolved, true);
-  if (notifyParent && changedPref) {
-    postThemeChanged(normalized, nextResolved);
-  }
+export function setTheme(preference: ThemePreference) {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, preference);
+  } catch {}
+  applyPreference(preference, true);
 }
 
 export function installTheme() {
-  const current = readStoredPreference();
-  theme.preference = current;
-  applyResolved(resolveTheme(current, systemPrefersLight()), false);
+  applyPreference(readStoredPreference(), false);
   if (installed || typeof window === "undefined") return;
   installed = true;
 
@@ -96,23 +78,15 @@ export function installTheme() {
     const media = window.matchMedia(LIGHT_QUERY);
     const onMediaChange = (event: MediaQueryListEvent) => {
       if (theme.preference !== "system") return;
-      const nextResolved = resolveTheme("system", event.matches);
-      applyResolved(nextResolved, true);
-      postThemeChanged("system", nextResolved);
+      applyResolved(resolveTheme("system", event.matches), true);
     };
     media.addEventListener("change", onMediaChange);
   }
 
   window.addEventListener("storage", (event: StorageEvent) => {
     if (event.key !== THEME_STORAGE_KEY) return;
-    setTheme(normalizeTheme(event.newValue), { persist: false, notifyParent: false });
-  });
-
-  window.addEventListener("message", (event: MessageEvent) => {
-    if (event.origin !== window.location.origin || !event.data || typeof event.data !== "object") return;
-    if (event.data.type !== "splash:set-theme") return;
-    if (!isThemePreference(event.data.theme)) return;
-    setTheme(event.data.theme, { persist: true, notifyParent: false });
+    // A newer choice may already be stored by the time this event is delivered.
+    applyPreference(readStoredPreference(), true);
   });
 }
 

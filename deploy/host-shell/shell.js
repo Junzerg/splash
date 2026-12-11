@@ -7,11 +7,7 @@
   const STORAGE_KEY = 'splash.shell.activeHost';
   const THEME_STORAGE_KEY = 'splash.theme';
   const THEME_CYCLE = ['dark', 'light', 'system'];
-  const THEME_META = {
-    dark: { icon: '☾', label: 'Dark' },
-    light: { icon: '☀', label: 'Light' },
-    system: { icon: '◐', label: 'System' },
-  };
+  const THEME_LABELS = { dark: 'Dark', light: 'Light', system: 'System' };
   const tabsEl = document.getElementById('host-tabs');
   const stageEl = document.getElementById('stage');
   const titleEl = document.getElementById('active-title');
@@ -53,40 +49,21 @@
 
   function renderThemeButton(pref, resolved) {
     if (!themeBtn) return;
-    const meta = THEME_META[pref] || THEME_META.dark;
-    const iconEl = themeBtn.querySelector('.theme-icon');
+    const label = THEME_LABELS[pref];
     const labelEl = themeBtn.querySelector('.theme-label');
-    if (iconEl) iconEl.textContent = meta.icon;
-    if (labelEl) labelEl.textContent = meta.label;
-    const desc = pref === 'system' ? `Theme: System (${resolved})` : `Theme: ${meta.label}`;
+    if (labelEl) labelEl.textContent = label;
+    const desc = pref === 'system' ? `Theme: System (${resolved})` : `Theme: ${label}`;
     themeBtn.dataset.themePref = pref;
     themeBtn.setAttribute('aria-label', desc);
     themeBtn.title = `${desc} (click to switch)`;
   }
 
-  function postThemeToFrame(frame, pref) {
-    try {
-      frame.contentWindow?.postMessage({ type: 'splash:set-theme', theme: pref }, location.origin);
-    } catch {}
-  }
-
-  function broadcastTheme(pref, excludeWindow = null) {
-    for (const rec of hostState.values()) {
-      if (excludeWindow && rec.frame.contentWindow === excludeWindow) continue;
-      postThemeToFrame(rec.frame, pref);
-    }
-  }
-
-  function applyTheme(nextPref, { persist = true, broadcast = true, excludeWindow = null } = {}) {
-    themePreference = normalizeTheme(nextPref);
-    if (persist) {
-      try { localStorage.setItem(THEME_STORAGE_KEY, themePreference); } catch {}
-    }
+  function applyTheme(nextPref) {
+    themePreference = nextPref;
     const resolved = resolveTheme(themePreference);
     document.documentElement.dataset.theme = resolved;
     syncThemeColor();
     renderThemeButton(themePreference, resolved);
-    if (broadcast) broadcastTheme(themePreference, excludeWindow);
   }
 
   function parseInitialHash() {
@@ -121,8 +98,7 @@
     const record = hostState.get(host.id);
     if (!record) return;
     const { tab, dot, badge } = record;
-    tab.classList.toggle('active', host.id === activeId);
-    tab.setAttribute('aria-selected', String(host.id === activeId));
+    tab.setAttribute('aria-pressed', String(host.id === activeId));
     let visual = 'connecting';
     if (record.status === 'auth') visual = 'auth';
     else if (record.status === 'offline') visual = 'offline';
@@ -168,7 +144,28 @@
   }
 
   async function init() {
-    applyTheme(readStoredTheme(), { persist: false, broadcast: false });
+    applyTheme(readStoredTheme());
+
+    // The shell and its same-origin frames share storage. Read the current
+    // preference because a queued event may describe an older choice.
+    window.addEventListener('storage', (event) => {
+      if (event.key === THEME_STORAGE_KEY) applyTheme(readStoredTheme());
+    });
+
+    if (themeBtn) {
+      themeBtn.addEventListener('click', () => {
+        const idx = THEME_CYCLE.indexOf(themePreference);
+        const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+        try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch {}
+        applyTheme(next);
+      });
+    }
+
+    if (lightMedia) {
+      lightMedia.addEventListener('change', () => {
+        if (themePreference === 'system') applyTheme('system');
+      });
+    }
 
     hosts = await loadHostsConfig();
     const initial = parseInitialHash();
@@ -207,7 +204,6 @@
       frame.title = `${host.label} Splash`;
       const initialSub = initial && initial.id === host.id ? initial.subHash : '';
       frame.src = `${host.path}${initialSub}`;
-      frame.addEventListener('load', () => postThemeToFrame(frame, themePreference));
       stageEl.append(frame);
 
       hostState.set(host.id, {
@@ -230,12 +226,6 @@
       if (event.data.type === 'splash:switch-host') {
         const idx = Number(event.data.index);
         if (Number.isInteger(idx) && idx >= 0 && idx < hosts.length) activateHost(hosts[idx].id);
-        return;
-      }
-      if (event.data.type === 'splash:theme-changed') {
-        if (THEME_CYCLE.includes(event.data.theme)) {
-          applyTheme(event.data.theme, { persist: true, broadcast: true, excludeWindow: event.source });
-        }
         return;
       }
       if (event.data.type === 'splash:host-state') {
@@ -282,25 +272,6 @@
     reloadBtn.addEventListener('click', () => {
       const rec = hostState.get(activeId);
       if (rec) rec.frame.src = rec.frame.src;
-    });
-
-    if (themeBtn) {
-      themeBtn.addEventListener('click', () => {
-        const idx = THEME_CYCLE.indexOf(themePreference);
-        const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
-        applyTheme(next);
-      });
-    }
-
-    if (lightMedia) {
-      lightMedia.addEventListener('change', () => {
-        if (themePreference === 'system') applyTheme('system', { persist: false, broadcast: true });
-      });
-    }
-
-    window.addEventListener('storage', (event) => {
-      if (event.key !== THEME_STORAGE_KEY) return;
-      applyTheme(event.newValue, { persist: false, broadcast: true });
     });
   }
 

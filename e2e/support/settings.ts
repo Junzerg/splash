@@ -127,6 +127,10 @@ export class Settings {
 
   // ── General ────────────────────────────────────────────────────────────────
 
+  theme(value: "dark" | "light" | "system") {
+    return testId(testId(this.current, "settings-theme"), "segment", { value });
+  }
+
   get fontSize() {
     return testId(this.current, "settings-font-size-value");
   }

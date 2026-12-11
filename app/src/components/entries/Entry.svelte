@@ -79,13 +79,14 @@
 
 <style>
   .user {
-    margin: 22px 0 14px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
-    background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--text);
+    margin: 22px 0 16px; padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
+    background: var(--soft); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); color: var(--text);
+    font-size: var(--fs-md); line-height: var(--lh-prose);
   }
   .attachments { display: flex; flex-wrap: wrap; gap: 6px; }
   .user > div + .attachments { margin-top: 8px; }
   .user:first-child { margin-top: 0; }
-  .agent { margin: 10px 0; }
+  .agent { margin: 14px 0; font-size: var(--fs-md); }
   .thought {
     display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 8px 0; color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-prose);
   }
@@ -93,8 +94,8 @@
   .thought :global(.thought-head:is(:hover, :focus-visible)) { color: var(--text-2); }
   /* Takes the head's colour, so it lights up with it. */
   .thought-label { display: inline-flex; align-items: center; gap: 4px; font-weight: var(--fw-medium); }
-  .thought-text { white-space: pre-wrap; font-style: italic; }
-  .thought-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+  .thought-text { white-space: pre-wrap; }
+  .thought-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .notice { display: block; width: 100%; margin: 6px 0; }
   .notice :global(.notice-head) { align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); border-radius: var(--radius-sm); }
   .notice :global(.notice-head:is(:hover, :focus-visible)) { color: var(--text-2); }
