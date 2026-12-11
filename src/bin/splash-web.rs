@@ -148,6 +148,16 @@ fn native_stub(path: &str) -> Option<Vec<u8>> {
         .and_then(|file| std::fs::read(file).ok())
         .and_then(|json| serde_json::from_slice(&json).ok())
         .unwrap_or_default();
+    if path.ends_with("dialog.save") {
+        return Some(answer.first().map_or_else(
+            || vec![0xc0],
+            |path| {
+                let mut bytes = Vec::new();
+                msgpack_string(&mut bytes, path);
+                bytes
+            },
+        ));
+    }
     Some(msgpack_strings(&answer))
 }
 
@@ -156,9 +166,7 @@ fn msgpack_strings(items: &[String]) -> Vec<u8> {
     let mut out = vec![0xdc];
     out.extend((items.len() as u16).to_be_bytes());
     for item in items {
-        out.push(0xda);
-        out.extend((item.len() as u16).to_be_bytes());
-        out.extend(item.as_bytes());
+        msgpack_string(&mut out, item);
     }
     out
 }
@@ -168,4 +176,10 @@ fn msgpack(bytes: Vec<u8>) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
     r.add_header(tiny_http::Header::from_bytes("content-type", "application/msgpack").unwrap());
     r.add_header(tiny_http::Header::from_bytes("x-elyra-status", "ok").unwrap());
     r
+}
+
+fn msgpack_string(out: &mut Vec<u8>, value: &str) {
+    out.push(0xda);
+    out.extend((value.len() as u16).to_be_bytes());
+    out.extend(value.as_bytes());
 }

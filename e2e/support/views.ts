@@ -202,6 +202,12 @@ export class Workbench {
   node(path: string) {
     return testId(this.tree, "tree-node", { path });
   }
+  downloadFile(path: string) {
+    return testId(testId(this.tree, "file-tree-row", { path }), "workspace-download");
+  }
+  get downloadPreview() {
+    return testId(this.tools, "workspace-download");
+  }
   changeMark(node: Locator) {
     return testId(node, "change-mark");
   }

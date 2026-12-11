@@ -120,8 +120,15 @@
 </div>
 
 <style>
-  .session { height: 100%; display: flex; flex-direction: column; min-width: 0; }
+  .session { height: 100%; display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
+  .tabstrip { position: relative; }
   .tabstrip.single { display: none; }
+  @container (max-width: 460px) {
+    .tabstrip:has(:global(.diff-options)) { padding-bottom: var(--h-tabbar); }
+  }
+  @media (pointer: coarse) {
+    .tabstrip:has(:global(.preview-download)) { --h-tabbar: 44px; }
+  }
   .tools { display: flex; align-items: center; gap: 10px; padding-right: 4px; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
   .history-status { flex: none; padding: 6px var(--gutter); border-bottom: 1px solid var(--border); font-size: var(--fs-xs); }
   .history-status p { margin: 0; overflow-wrap: anywhere; }

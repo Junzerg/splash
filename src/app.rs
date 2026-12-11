@@ -581,6 +581,35 @@ async fn session_git(ctx: Ctx, id: String, refresh: bool) -> elyra::Result<GitIn
     Ok(ctx.get::<Workspace>().git_info(&id, refresh).await?)
 }
 
+/// Save to a destination chosen by the desktop file dialog.
+#[command]
+async fn save_workspace_file(
+    ctx: Ctx,
+    id: String,
+    path: String,
+    destination: String,
+) -> elyra::Result<()> {
+    let record = ctx.get::<Sessions>().record(&id)?;
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        let (mut file, _, _) =
+            crate::workspace::open_download(std::path::Path::new(&record.cwd), &path)
+                .map_err(std::io::Error::other)?;
+        let destination = PathBuf::from(destination);
+        let parent = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .ok_or_else(|| std::io::Error::other("Choose a destination for the download."))?;
+        let mut pending = tempfile::NamedTempFile::new_in(parent)?;
+        std::io::copy(&mut file, &mut pending)?;
+        pending.persist(destination)?;
+        Ok(())
+    })
+    .await
+    .map_err(crate::error::Error::from)?
+    .map_err(crate::error::Error::from)?;
+    Ok(())
+}
+
 /// Where Splash keeps its database and worktrees (`SPLASH_DATA_DIR` overrides).
 pub fn data_dir() -> PathBuf {
     std::env::var_os("SPLASH_DATA_DIR")
@@ -594,7 +623,9 @@ pub fn data_dir() -> PathBuf {
 
 /// The whole app, ready to `.run()` (or `.prepare()` for the harness).
 pub fn build(data_dir: PathBuf, folders: Vec<String>) -> App {
-    build_with_sessions(data_dir, folders).0
+    build_with_sessions(data_dir, folders)
+        .0
+        .commands(commands![save_workspace_file])
 }
 
 /// Build the app and return its `Sessions` handle so the HTTP server can report

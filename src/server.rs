@@ -19,6 +19,7 @@ pub mod folders;
 
 const MAX_BODY: u64 = 2 * 1024 * 1024;
 const ATTACHMENT_HEADER_LIMIT: usize = 64 * 1024;
+const WORKSPACE_DOWNLOAD: &str = "/__workspace/download";
 const ATTACHMENT_UPLOAD: &str = "/__attachments/send";
 
 fn request_limit(path: &str, method: &str) -> u64 {
@@ -109,7 +110,7 @@ impl RequestPermits {
         let path = url.split_once('?').map_or(url, |(path, _)| path);
         let held = if path == "/__events" {
             self.events.clone().try_acquire_owned().ok()
-        } else if path.starts_with("/__attachments/") {
+        } else if path.starts_with("/__attachments/") || path == WORKSPACE_DOWNLOAD {
             self.attachments.clone().try_acquire_owned().ok()
         } else {
             self.commands.clone().try_acquire_owned().ok().or_else(|| {
@@ -470,6 +471,14 @@ struct MobileProjects<'a> {
     projects: Vec<MobileProject>,
 }
 
+// Keep a file handle in the reply so the HTTP thread can stream it without
+// loading its bytes into the command or the async runtime.
+#[derive(Clone)]
+struct DownloadBody {
+    file: Arc<std::fs::File>,
+    length: usize,
+}
+
 pub struct WebServer {
     shell: TestShell,
     sessions: Arc<Sessions>,
@@ -743,6 +752,55 @@ impl WebServer {
         response(StatusCode::NOT_FOUND, "text/plain", "Attachment not found.")
     }
 
+    async fn download_workspace_file(&self, query: &str) -> Response<Vec<u8>> {
+        let parameters: HashMap<_, _> = url::form_urlencoded::parse(query.as_bytes()).collect();
+        let (Some(session), Some(path)) = (parameters.get("session"), parameters.get("path"))
+        else {
+            return response(
+                StatusCode::BAD_REQUEST,
+                "text/plain",
+                "Choose a file to download.",
+            );
+        };
+        let Ok(record) = self.sessions.record(session) else {
+            return response(StatusCode::NOT_FOUND, "text/plain", "Session not found.");
+        };
+        let path = path.to_string();
+        let result = tokio::task::spawn_blocking(move || {
+            crate::workspace::open_download(std::path::Path::new(&record.cwd), &path)
+        })
+        .await;
+        let Ok(Ok((file, metadata, name))) = result else {
+            return response(
+                StatusCode::NOT_FOUND,
+                "text/plain",
+                "File is missing or outside the session folder.",
+            );
+        };
+        let Ok(length) = usize::try_from(metadata.len()) else {
+            return response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "text/plain",
+                "File is too large to download on this host.",
+            );
+        };
+        let filename: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let filename = filename.replace('+', "%20").replace('*', "%2A");
+        let mut reply = Response::builder()
+            .header("content-type", "application/octet-stream")
+            .header(
+                "content-disposition",
+                format!("attachment; filename*=UTF-8''{filename}"),
+            )
+            .body(Vec::new())
+            .expect("valid workspace download response headers");
+        reply.extensions_mut().insert(DownloadBody {
+            file: Arc::new(file),
+            length,
+        });
+        reply
+    }
+
     pub async fn handle(&self, mut request: Request<Vec<u8>>) -> Response<Vec<u8>> {
         let csp = self.csp_header();
         // Set by the last branch when it routed a content-hashed asset.
@@ -921,6 +979,11 @@ impl WebServer {
                     "text/javascript",
                     include_str!("server/bridge.js"),
                 )
+            } else if path == WORKSPACE_DOWNLOAD
+                && matches!(request.method().as_str(), "GET" | "HEAD")
+            {
+                self.download_workspace_file(request.uri().query().unwrap_or_default())
+                    .await
             } else if path == ATTACHMENT_UPLOAD && request.method() == "POST" {
                 self.send_attachments(request.into_body()).await
             } else if let Some(path) = path
@@ -1189,9 +1252,27 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
             let Ok(request) = builder.body(body) else {
                 return;
             };
-            let (parts, body) = handle.block_on(app.handle(request)).into_parts();
-            let mut response =
-                tiny_http::Response::from_data(body).with_status_code(parts.status.as_u16());
+            let (mut parts, body) = handle.block_on(app.handle(request)).into_parts();
+            let download = parts.extensions.remove::<DownloadBody>();
+            let downloading = download.is_some();
+            let (reader, length): (Box<dyn Read + Send>, usize) = if let Some(download) = download {
+                let file = Arc::try_unwrap(download.file).expect("download is owned by this reply");
+                (Box::new(file.take(download.length as u64)), download.length)
+            } else {
+                let length = body.len();
+                (Box::new(io::Cursor::new(body)), length)
+            };
+            let mut response = tiny_http::Response::new(
+                tiny_http::StatusCode(parts.status.as_u16()),
+                Vec::new(),
+                reader,
+                Some(length),
+                None,
+            );
+            if downloading {
+                // A known total lets the browser show download progress.
+                response = response.with_chunked_threshold(usize::MAX);
+            }
             for (name, value) in &parts.headers {
                 if let Ok(header) =
                     tiny_http::Header::from_bytes(name.as_str().as_bytes(), value.as_bytes())

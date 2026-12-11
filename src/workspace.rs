@@ -33,6 +33,8 @@ pub struct FileDiff {
     pub old: Option<String>,
     /// On disk; `None` when deleted.
     pub new: Option<String>,
+    /// The current file can be read even if its diff cannot be displayed.
+    pub exists_on_disk: bool,
     pub binary: bool,
     pub too_large: bool,
 }
@@ -173,6 +175,7 @@ pub fn file_diff(root: &Path, base: &str, path: &str) -> Result<FileDiff, String
     Ok(FileDiff {
         path: rel_s,
         old: text(old),
+        exists_on_disk: new.is_some(),
         new: text(new),
         binary,
         too_large,
@@ -239,6 +242,40 @@ fn image_mime(path: &Path) -> Option<&'static str> {
         "gif" => Some("image/gif"),
         _ => None,
     }
+}
+
+/// Open the original bytes independently of preview limits.
+pub fn open_download(
+    root: &Path,
+    path: &str,
+) -> Result<(std::fs::File, std::fs::Metadata, String), String> {
+    let relative = relative(root, path)?;
+    let name = relative
+        .file_name()
+        .ok_or("Choose a file to download.")?
+        .to_string_lossy()
+        .into_owned();
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let full = root
+        .join(relative)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !full.starts_with(&root) {
+        return Err("This file links outside the session folder.".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(full).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("Choose a regular file to download.".into());
+    }
+    Ok((file, metadata, name))
 }
 
 pub fn read_file(root: &Path, path: &str) -> Result<FileContent, String> {

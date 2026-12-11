@@ -304,12 +304,18 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>File browser</strong><br>
-      <a href="screenshots/workbench/files.png"><img src="screenshots/workbench/files.png" alt="Splash: File browser" width="100%"></a>
+      <strong>Download a workspace file</strong><br>
+      <a href="screenshots/workbench/workspace-file-download.jpg"><img src="screenshots/workbench/workspace-file-download.jpg" alt="Splash Web with a fixture file hovered in Files and a download button in the file preview toolbar" width="100%"></a>
     </td>
     <td width="50%" valign="top">
       <strong>Diff viewer</strong><br>
       <a href="screenshots/workbench/diff.png"><img src="screenshots/workbench/diff.png" alt="Splash: Diff viewer" width="100%"></a>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <strong>Download a binary file on a narrow screen</strong><br>
+      <a href="screenshots/workbench/workspace-file-download-mobile.jpg"><img src="screenshots/workbench/workspace-file-download-mobile.jpg" alt="A 320-pixel browser viewport with the download button in the toolbar of a fixture binary file" width="240"></a>
     </td>
   </tr>
   <tr>

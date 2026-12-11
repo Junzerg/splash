@@ -3958,6 +3958,7 @@ dependencies = [
  "serde_yaml_ng",
  "signal-hook",
  "specta",
+ "tempfile",
  "tiny_http",
  "tokio",
  "tokio-stream",

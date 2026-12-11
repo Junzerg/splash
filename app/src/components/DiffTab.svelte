@@ -3,6 +3,7 @@
   import SegmentedControl from "./ui/SegmentedControl.svelte";
   import EmptyState from "./ui/EmptyState.svelte";
   import FilePane from "./FilePane.svelte";
+  import WorkspaceDownload from "./WorkspaceDownload.svelte";
   import Tag from "./ui/Tag.svelte";
   import Checkbox from "./ui/Checkbox.svelte";
   import type { PaneTools } from "../lib/tabs.svelte";
@@ -44,12 +45,17 @@
 </script>
 
 {#snippet tools()}
-  {#if diff && diff.old === null && diff.new !== null}<Tag data-testid="diff-new-file" tone="ok">new file</Tag>{/if}
-  {#if diff && diff.new === null && !diff.binary && !diff.too_large}<Tag data-testid="diff-deleted" tone="err">deleted</Tag>{/if}
-  <SegmentedControl data-testid="diff-layout" label="Diff layout" value={mode} onchange={setMode}
-    options={[{ value: "unified", label: "Unified" }, { value: "split", label: "Split" }]} />
-  <Checkbox data-testid="diff-whole-file" bind:checked={full} label="Whole file" />
-  {#if diff && diff.new !== null}<button class="btn sm ghost" data-testid="diff-open-file" onclick={() => openTab({ kind: "file", path })}>Open file</button>{/if}
+  {#if !diff?.binary && !diff?.too_large}
+    <span class="diff-options">
+      {#if diff && diff.old === null && diff.new !== null}<Tag data-testid="diff-new-file" tone="ok">new file</Tag>{/if}
+      {#if diff && diff.new === null}<Tag data-testid="diff-deleted" tone="err">deleted</Tag>{/if}
+      <SegmentedControl data-testid="diff-layout" label="Diff layout" value={mode} onchange={setMode}
+        options={[{ value: "unified", label: "Unified" }, { value: "split", label: "Split" }]} />
+      <Checkbox data-testid="diff-whole-file" bind:checked={full} label="Whole file" />
+      {#if diff && diff.new !== null}<button class="btn sm ghost" data-testid="diff-open-file" onclick={() => openTab({ kind: "file", path })}>Open file</button>{/if}
+    </span>
+  {/if}
+  {#if diff?.exists_on_disk}<WorkspaceDownload session={id} {path} />{/if}
 {/snippet}
 
 <div class="tab">
@@ -71,6 +77,14 @@
   .tab { height: 100%; display: flex; flex-direction: column; }
   /* Only where there is no tab bar to carry the controls. */
   .bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: none; height: var(--h-toolbar); padding: 0 var(--gutter); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+  .diff-options { display: inline-flex; align-items: center; gap: 8px; }
+  @container (max-width: 460px) {
+    .diff-options {
+      position: absolute; inset-inline: 8px; bottom: 0; height: var(--h-tabbar);
+      gap: 6px; overflow-x: auto; scrollbar-width: none;
+    }
+    .diff-options > :global(*) { flex-shrink: 0; }
+  }
   .content { flex: 1; min-height: 0; overflow: auto; }
   .content :global(.diff) { height: 100%; background: var(--bg); }
 </style>

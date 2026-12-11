@@ -267,6 +267,8 @@ export type FileDiff = {
 	old: string | null,
 	/**  On disk; `None` when deleted. */
 	new: string | null,
+	/**  The current file can be read even if its diff cannot be displayed. */
+	exists_on_disk: boolean,
 	binary: boolean,
 	too_large: boolean,
 };
@@ -795,6 +797,9 @@ export const api = {
   },
   rpc_log(id: string): Promise<RpcLine[]> {
     return invoke("rpc_log", id);
+  },
+  save_workspace_file(id: string, path: string, destination: string): Promise<null> {
+    return invoke("save_workspace_file", id, path, destination);
   },
   search_sessions(query: string): Promise<SessionMatch[]> {
     return invoke("search_sessions", query);
