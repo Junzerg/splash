@@ -4,6 +4,7 @@
 pub mod acp;
 pub mod agents;
 pub mod app;
+pub mod attachments;
 pub mod error;
 pub mod git;
 pub mod git_info;

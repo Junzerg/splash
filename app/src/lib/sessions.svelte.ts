@@ -7,6 +7,7 @@ import type { View } from "./route.svelte";
 import { applyPrefsSnapshot, prefs, prefsSnapshotMarker, setPref } from "./prefs.svelte";
 import { showSideTab } from "./layout.svelte";
 import { showError, notifyUser } from "./system";
+import { attachmentDrafts } from "./attachments.svelte";
 import { serverMode } from "./server.svelte";
 import { pickServerFolder } from "./folder-picker.svelte";
 import { dropTranscript, newTranscript, openTranscript } from "./transcripts.svelte";
@@ -172,6 +173,7 @@ function forgetSession(id: string) {
   dropWorkspace(id);
   dropTerminal(id);
   delete drafts[id];
+  delete attachmentDrafts[id];
   delete previousStatus[id];
   delete app.unread[id];
 }

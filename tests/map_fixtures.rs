@@ -373,11 +373,11 @@ fn replay_preserves_user_chunks_turn_boundaries_and_message_ids() {
     }
     let entries = replay.finish();
     assert_eq!(entries.len(), 7);
-    assert!(matches!(&entries[0], Entry::User { text } if text == "First question"));
+    assert!(matches!(&entries[0], Entry::User { text, .. } if text == "First question"));
     assert!(matches!(&entries[1], Entry::Thought { text, streaming: false } if text == "Thinking"));
     assert!(matches!(&entries[2], Entry::Agent { text, streaming: false } if text == "One"));
     assert!(matches!(&entries[3], Entry::Agent { text, streaming: false } if text == "Two"));
-    assert!(matches!(&entries[4], Entry::User { text } if text == "Next question"));
+    assert!(matches!(&entries[4], Entry::User { text, .. } if text == "Next question"));
     assert!(matches!(&entries[5], Entry::Tool { id, .. } if id == "t1"));
     assert!(matches!(&entries[6], Entry::Agent { text, streaming: false } if text == "Answer"));
 }

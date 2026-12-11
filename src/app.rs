@@ -372,6 +372,37 @@ async fn send_prompt(ctx: Ctx, id: String, text: String) -> elyra::Result<()> {
 }
 
 #[command]
+async fn send_attachments(
+    ctx: Ctx,
+    id: String,
+    text: String,
+    queued: bool,
+    files: Vec<crate::attachments::AttachmentInput>,
+) -> elyra::Result<()> {
+    let files = crate::attachments::AttachmentFile::decode(files)?;
+    let sessions = ctx.get::<Sessions>();
+    if queued {
+        sessions.queue_with_files(&id, text, files).await?;
+    } else {
+        sessions.prompt_with_files(&id, &text, files).await?;
+    }
+    Ok(())
+}
+
+#[command]
+async fn read_attachment(
+    ctx: Ctx,
+    id: String,
+    file: String,
+    thumbnail: bool,
+) -> elyra::Result<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let file = ctx.get::<Sessions>().attachment(&id, &file).await?;
+    let (data, _) = file.download(thumbnail);
+    Ok(STANDARD.encode(data))
+}
+
+#[command]
 async fn update_prompt_queue(ctx: Ctx, id: String, action: QueueAction) -> elyra::Result<()> {
     Ok(ctx
         .get::<Sessions>()
@@ -578,6 +609,9 @@ pub fn build_with_sessions(
     });
 
     let app = App::new()
+        // Desktop IPC encodes file bytes as base64. The HTTP server keeps its
+        // own smaller RPC limit and accepts raw bytes on its attachment route.
+        .max_request_body(crate::attachments::MAX_MESSAGE.div_ceil(3) * 4 + 2 * 1024 * 1024)
         .title("Splash")
         .size(1440.0, 900.0)
         .min_size(900.0, 560.0)
@@ -653,6 +687,8 @@ pub fn build_with_sessions(
             session_transcript,
             session_account_quota,
             send_prompt,
+            send_attachments,
+            read_attachment,
             update_prompt_queue,
             steer_prompt,
             cancel,

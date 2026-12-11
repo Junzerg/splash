@@ -5,6 +5,8 @@
   import Icon from "./Icon.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import SlashMenu from "./SlashMenu.svelte";
+  import AttachmentCard from "./AttachmentCard.svelte";
+  import { addAttachments, attachmentDrafts, sendAttachments } from "../lib/attachments.svelte";
   import PromptQueue from "./PromptQueue.svelte";
   import { api, type SessionView } from "../bindings";
   import { withKey } from "../lib/keybindings.svelte";
@@ -17,6 +19,9 @@
   let { session }: { session: SessionView } = $props();
 
   let text = $state("");
+  let fileInput: HTMLInputElement | undefined = $state();
+  let over = $state(false);
+  let dragDepth = 0;
   let input: HTMLTextAreaElement | undefined = $state();
   let menu: SlashMenu | undefined = $state();
   let lastId = "";
@@ -36,13 +41,15 @@
     drafts[lastId] = text;
   });
 
+  const files = $derived(attachmentDrafts[session.id] ?? []);
   const busy = $derived(isBusy(session.status));
   const archived = $derived(session.archived || !!session.source?.deleted);
   const queue = $derived(session.prompt_queue);
   const slashWhileBusy = $derived(!!queue && busy && text.trimStart().startsWith("/"));
   const queueMode = $derived(!!queue && (busy || (session.status === "idle" &&
     queue.items.length > 0 && queue.phase === "waiting" && !text.trimStart().startsWith("/"))));
-  const submissionDisabled = $derived(serverUnavailable() || !text.trim() || archived ||
+  const attachmentSlash = $derived(files.length > 0 && text.trimStart().startsWith("/"));
+  const submissionDisabled = $derived(serverUnavailable() || (!text.trim() && !files.length) || archived || attachmentSlash ||
     sending[session.id] || session.status === "starting" || slashWhileBusy || (busy && !queue));
   const project = $derived(projectById(session.project_id));
   const agent = $derived(agentById(session.agent_id));
@@ -64,13 +71,63 @@
     void tick().then(autosize);
   });
 
+  function add(files: FileList | File[]) {
+    if (archived || !files.length) return;
+    try {
+      addAttachments(session.id, Array.from(files));
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  function paste(event: ClipboardEvent) {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const pasted = clipboard.files.length ? Array.from(clipboard.files) :
+      Array.from(clipboard.items).flatMap((item) => {
+        const file = item.getAsFile();
+        return file ? [file] : [];
+      });
+    if (!pasted.length) return;
+    if (!clipboard.getData("text/plain")) event.preventDefault();
+    add(pasted);
+  }
+
+  function dragEnter(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepth += 1;
+    over = !archived;
+  }
+
+  function dragOver(event: DragEvent) {
+    if (event.dataTransfer?.types.includes("Files")) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = archived ? "none" : "copy";
+    }
+  }
+
+  function drop(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    over = false;
+    dragDepth = 0;
+    add(event.dataTransfer.files);
+  }
+
   async function send() {
     const prompt = text.trim();
     const id = session.id;
     if (submissionDisabled) return;
     sending[id] = true;
+    const sentFiles = [...files];
     try {
-      if (queueMode) {
+      if (sentFiles.length) {
+        await sendAttachments(id, prompt, queueMode, sentFiles);
+        if (attachmentDrafts[id]) {
+          attachmentDrafts[id] = attachmentDrafts[id].filter((file) => !sentFiles.includes(file));
+        }
+      } else if (queueMode) {
         await api.update_prompt_queue(id, { kind: "add", text: prompt });
       } else {
         await api.send_prompt(id, prompt);
@@ -123,7 +180,17 @@
   {#if queue}<PromptQueue {session} {queue} readonly={archived} />{/if}
   <SlashMenu bind:this={menu} {text} commands={session.meta.commands} oncomplete={complete} />
 
-  <div class="box field-box" class:disabled={archived}>
+  <div class="input-area" class:over role="group" aria-label="Message attachments"
+    ondragenter={dragEnter} ondragover={dragOver} ondragleave={() => { if (dragDepth > 0) dragDepth -= 1; if (dragDepth === 0) over = false; }} ondrop={drop}>
+    {#if files.length}
+      <div class="attachments">
+        {#each files as file, index}
+          <AttachmentCard session={session.id} draft={file}
+            onremove={() => attachmentDrafts[session.id] = files.filter((_, position) => position !== index)} />
+        {/each}
+      </div>
+    {/if}
+    <div class="box field-box" class:disabled={archived}>
     <textarea
       class="bare-input"
       aria-label="Message"
@@ -131,6 +198,7 @@
       bind:this={input}
       bind:value={text}
       {onkeydown}
+      onpaste={paste}
       rows="1"
       disabled={archived}
       data-disconnected={disconnected}
@@ -145,8 +213,11 @@
       <IconButton data-testid="composer-stop" class="stop" size="sm" icon="stop" title={withKey("Stop", "session.stop")} label="Stop" disabled={serverUnavailable()} onclick={stop} />
     {/if}
   </div>
+  </div>
   {#if slashWhileBusy}
     <p class="submission-note" data-testid="composer-slash-busy" role="status">Slash commands can be sent once the current turn finishes.</p>
+  {:else if attachmentSlash}
+    <p class="submission-note" role="status">Send attachments separately from slash commands.</p>
   {/if}
 
   <!-- One row under the box: reconnect (when stopped), how the agent may act,
@@ -155,6 +226,10 @@
     {#if disconnected}
       <button class="btn sm" data-testid="composer-continue" title="Reconnect the agent without sending a message" disabled={serverUnavailable() || reconnecting} onclick={() => api.restart_session(session.id).catch(showError)}>{reconnecting ? "Reconnecting…" : "Reconnect"}</button>
     {/if}
+    <input hidden type="file" multiple tabindex="-1" aria-label="Choose attachments" data-testid="composer-file-input"
+      bind:this={fileInput} onchange={(event) => { if (event.currentTarget.files) add(event.currentTarget.files); event.currentTarget.value = ""; }} />
+    <IconButton data-testid="composer-attach" icon="paperclip" size="sm" label="Attach files" title="Attach files"
+      disabled={archived} onclick={() => fileInput?.click()} />
     {#each left as o (o.id)}
       <Picker option={o} disabled={archived} onchange={(v) => setOption(o.id, v)} />
     {/each}
@@ -193,6 +268,9 @@
     display: flex; align-items: flex-end; gap: 8px;
     background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); padding: 8px 8px 8px 12px;
   }
+  .input-area { border-radius: var(--radius-lg); }
+  .input-area.over { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
   .box.disabled { opacity: 0.6; }
   textarea { resize: none; line-height: var(--lh-base); padding: 1px 0; max-height: 40vh; }
   .submission-note { margin: 4px 0 0; padding: 0 2px; font-size: var(--fs-sm); color: var(--muted); }

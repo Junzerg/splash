@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, OnceCell};
 
 use super::{blocking, split_args, warm_env, workspace, Core, Error, Result};
-use crate::acp::actor::{self, SessionCmd, SessionSpec, Sink, Status};
+use crate::acp::actor::{self, PromptFiles, SessionCmd, SessionSpec, Sink, Status};
 use crate::acp::map::{settle_interrupted_entry, Change, TranscriptSnapshot};
 use crate::acp::model::{Entry, SessionMeta};
 use crate::acp::transport::Dir;
+use crate::attachments::{self, AttachmentFile};
 use crate::git;
 use crate::store::{self, Isolation, Project, SessionRecord, Store};
 use crate::worktree;
@@ -227,12 +228,16 @@ impl Sessions {
             .filter(|r| r.project_id == id)
             .map(|r| r.id.clone())
             .collect();
+        for sid in &ids {
+            self.stop(sid);
+        }
+        store.remove_project(id).await?;
         for sid in ids {
-            self.stop(&sid);
             self.records.lock().remove(&sid);
             self.prompt_queues.lock().remove(&sid);
+            self.remove_attachment_copies(&sid);
         }
-        store.remove_project(id).await
+        Ok(())
     }
 
     // ── sessions ───────────────────────────────────────────────────────────
@@ -520,14 +525,60 @@ impl Sessions {
     }
 
     pub async fn prompt(self: &Arc<Self>, id: &str, text: &str) -> Result<()> {
+        self.prompt_with_files(id, text, Vec::new()).await
+    }
+
+    pub async fn attachment(&self, id: &str, file: &str) -> Result<AttachmentFile> {
+        self.store().await?.attachment(id, file).await
+    }
+
+    fn attachment_directory(&self, id: &str) -> PathBuf {
+        let dir = self.core.data_dir.join("agent-attachments").join(id);
+        std::path::absolute(&dir).unwrap_or(dir)
+    }
+
+    fn remove_attachment_copies(&self, id: &str) {
+        match std::fs::remove_dir_all(self.attachment_directory(id)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                eprintln!("Couldn't remove attachment copies: {error}")
+            }
+            _ => {}
+        }
+    }
+
+    fn prompt_files(
+        &self,
+        id: &str,
+        store: &Store,
+        files: Vec<AttachmentFile>,
+    ) -> Option<PromptFiles> {
+        (!files.is_empty()).then(|| PromptFiles {
+            directory: self.attachment_directory(id),
+            store: store.clone(),
+            files,
+        })
+    }
+
+    pub async fn prompt_with_files(
+        self: &Arc<Self>,
+        id: &str,
+        text: &str,
+        files: Vec<AttachmentFile>,
+    ) -> Result<()> {
+        attachments::check_message(&files)?;
         let _startup = self.startup_lock.lock().await;
-        self.store().await?;
+        let store = self.store().await?;
         if self.record(id)?.archived || self.record(id)?.source.deleted {
             return Err(Error::Other("Archived sessions are read-only.".into()));
         }
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && files.is_empty() {
             return Ok(());
+        }
+        if !files.is_empty() && text.starts_with('/') {
+            return Err(Error::Other(
+                "Send attachments separately from slash commands.".into(),
+            ));
         }
         let exited = self
             .live
@@ -584,6 +635,7 @@ impl Sessions {
             l.tx.send(SessionCmd::Prompt {
                 text: text.to_string(),
                 admitted,
+                files: self.prompt_files(id, store, files),
             })
             .map_err(|_| Error::Other("The session stopped before sending.".into()))?;
         }
@@ -762,6 +814,7 @@ impl Sessions {
         let _queue_guard = self.queue_lock.lock().await;
         self.stop(id);
         self.store().await?.delete_session(id).await?;
+        self.remove_attachment_copies(id);
         self.records.lock().remove(id);
         self.prompt_queues.lock().remove(id);
         self.mirrors.lock().remove(id);
@@ -960,7 +1013,7 @@ impl Sink for Sessions {
                 .get(key)
                 .and_then(|snap| {
                     snap.entries.iter().find_map(|e| match e {
-                        Entry::User { text } => Some(short_title(text)),
+                        Entry::User { text, .. } => Some(short_title(text)),
                         _ => None,
                     })
                 })
@@ -996,11 +1049,16 @@ impl Sink for Sessions {
     }
 
     fn rpc(&self, key: &str, dir: Dir, line: &str) {
+        let line = if line.len() > 128 * 1024 && line.contains("\"type\":\"image\"") {
+            "[Image payload omitted from protocol log]".into()
+        } else {
+            line.to_string()
+        };
         let entry = RpcLine {
             session: key.to_string(),
             dir,
             at: store::now(),
-            line: line.to_string(),
+            line,
         };
         {
             let mut rpc = self.rpc.lock();

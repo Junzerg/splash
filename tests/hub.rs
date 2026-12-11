@@ -506,10 +506,9 @@ async fn a_cold_hub_can_send_a_prompt_without_listing_sessions_first() {
         .unwrap();
     eventually("cold prompt", || async {
         cold.sessions.transcript(&id).await.is_ok_and(|snapshot| {
-            snapshot
-                .entries
-                .iter()
-                .any(|entry| matches!(entry, Entry::User { text } if text == "Continue the review"))
+            snapshot.entries.iter().any(
+                |entry| matches!(entry, Entry::User { text, .. } if text == "Continue the review"),
+            )
         })
     })
     .await;
@@ -634,7 +633,7 @@ async fn discovery_preview_import_deduplicate_and_preserve_external_directory() 
         .await
         .unwrap();
     assert_eq!(preview.entries.len(), 2);
-    assert!(matches!(&preview.entries[0], Entry::User { text } if text.contains("import")));
+    assert!(matches!(&preview.entries[0], Entry::User { text, .. } if text.contains("import")));
     assert!(matches!(
         &preview.entries[1],
         Entry::Agent {

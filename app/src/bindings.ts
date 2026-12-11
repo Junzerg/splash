@@ -144,6 +144,19 @@ export type AppInfo = {
 	shell: string,
 };
 
+export type Attachment = {
+	id: string,
+	name: string,
+	mime: string,
+	size: number,
+	image: boolean,
+};
+
+export type AttachmentInput = {
+	name: string,
+	data: string,
+};
+
 export type Attention = {
 	kind: AttentionKind,
 	detail: string,
@@ -204,7 +217,7 @@ export type DocField = {
 	value: JsonValue,
 };
 
-export type Entry = { kind: "user"; text: string } | { kind: "agent"; text: string; streaming: boolean } | { kind: "thought"; text: string; streaming: boolean } | { kind: "tool"; id: string; title: string; 
+export type Entry = { kind: "user"; text: string; attachments?: Attachment[] } | { kind: "agent"; text: string; streaming: boolean } | { kind: "thought"; text: string; streaming: boolean } | { kind: "tool"; id: string; title: string;
 /**  ACP tool kind: read, edit, delete, move, search, execute, think, fetch, other. */
 tool_kind: string; 
 /**  pending, in_progress, completed, failed. */
@@ -441,13 +454,14 @@ export type PullRequest = {
 	title: string,
 };
 
-export type QueueAction = { kind: "add"; text: string } | { kind: "edit"; item: string } | { kind: "save"; token: string; text: string } | { kind: "cancel_edit"; token: string } | { kind: "withdraw"; item: string } | { kind: "steer"; item: string } | { kind: "resume" };
+export type QueueAction = { kind: "add"; text: string } | { kind: "edit"; item: string } | { kind: "save"; token: string; text: string; remove_attachments?: string[] } | { kind: "cancel_edit"; token: string } | { kind: "withdraw"; item: string } | { kind: "steer"; item: string } | { kind: "resume" };
 
 export type QueuePhase = "waiting" | "paused" | "sending" | "unconfirmed";
 
 export type QueuedPrompt = {
 	id: string,
 	text: string,
+	attachments?: Attachment[],
 };
 
 export type QuotaWindow = {
@@ -473,6 +487,7 @@ export type SessionMatch = {
 
 /**  Everything about a live session that isn't transcript. */
 export type SessionMeta = {
+	image_input?: boolean,
 	/**  Config options, falling back to legacy `modes` as a synthetic "mode" option. */
 	options: ConfigOption[],
 	/**  True when `options` holds legacy modes (changed via `session/set_mode`). */
@@ -751,6 +766,9 @@ export const api = {
   probe_agent(id: string): Promise<AgentStatus> {
     return invoke("probe_agent", id);
   },
+  read_attachment(id: string, file: string, thumbnail: boolean): Promise<string> {
+    return invoke("read_attachment", id, file, thumbnail);
+  },
   read_doc(path: string): Promise<Doc> {
     return invoke("read_doc", path);
   },
@@ -780,6 +798,9 @@ export const api = {
   },
   search_sessions(query: string): Promise<SessionMatch[]> {
     return invoke("search_sessions", query);
+  },
+  send_attachments(id: string, text: string, queued: boolean, files: AttachmentInput[]): Promise<null> {
+    return invoke("send_attachments", id, text, queued, files);
   },
   send_prompt(id: string, text: string): Promise<null> {
     return invoke("send_prompt", id, text);

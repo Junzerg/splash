@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ImageStage from "./ui/ImageStage.svelte";
   import CodeView from "./ui/CodeView.svelte";
   import FilePane from "./FilePane.svelte";
   import type { PaneTools } from "../lib/tabs.svelte";
@@ -50,9 +51,7 @@
     <FilePane {res} binary={file?.binary && !file?.image_data_url} tooLarge={file?.too_large && { title: "Too large to show", detail: bytes(file.size), mono: true }}>
       {#snippet children(file)}
         {#if file.image_data_url}
-          <div class="image-stage scroll-region" data-testid="file-image-view">
-            <img data-testid="file-image" src={file.image_data_url} alt={relPath} class:actual={actualSize} />
-          </div>
+          <ImageStage data-testid="file-image-view" imageTestId="file-image" src={file.image_data_url} alt={relPath} actual={actualSize} />
         {:else}
           <CodeView text={file.text ?? ""} path={file.path} {line} />
         {/if}
@@ -71,13 +70,4 @@
   }
   .zoom-btn:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); border-color: var(--border-strong); }
   .content { flex: 1; min-height: 0; }
-  .image-stage {
-    height: 100%; overflow: auto; display: flex; align-items: center; justify-content: center;
-    padding: 16px; background: var(--surface);
-  }
-  .image-stage img {
-    max-width: 100%; max-height: 100%; object-fit: contain;
-    border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg);
-  }
-  .image-stage img.actual { max-width: none; max-height: none; margin: auto; }
 </style>

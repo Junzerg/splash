@@ -51,6 +51,8 @@ ignore = "0.4.33"
 notify-debouncer-full = "0.7.0"
 portable-pty = { path = "vendor/portable-pty" }
 base64 = "0.23.1"
+url = "2"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 tiny_http = { path = "vendor/tiny_http" }
 http = "1"
 toml = "1.1.6"

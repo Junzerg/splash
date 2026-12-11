@@ -6,6 +6,7 @@ use tokio::sync::oneshot;
 
 use super::{Error, Result, Sessions};
 use crate::acp::actor::{SessionCmd, Status, SteerOutcome};
+use crate::attachments::{self, Attachment, AttachmentFile};
 use crate::store;
 
 const QUEUE_LIMIT: usize = 10;
@@ -16,6 +17,8 @@ pub(super) const SLASH_WHILE_BUSY: &str =
 pub struct QueuedPrompt {
     pub id: String,
     pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -57,11 +60,16 @@ impl PromptQueue {
         Ok(queue)
     }
 
+    #[cfg(test)]
     fn batch(&self) -> String {
-        if let [item] = self.items.as_slice() {
+        Self::batch_text(&self.items)
+    }
+
+    fn batch_text(items: &[QueuedPrompt]) -> String {
+        if let [item] = items {
             return item.text.clone();
         }
-        self.items
+        items
             .iter()
             .enumerate()
             .map(|(index, item)| format!("{}. {}", index + 1, item.text))
@@ -69,7 +77,7 @@ impl PromptQueue {
             .join("\n\n")
     }
 
-    fn add(&mut self, text: String) -> Result<()> {
+    fn add(&mut self, text: String, attachments: Vec<Attachment>) -> Result<()> {
         if self.items.len() >= QUEUE_LIMIT {
             return Err(Error::Other(
                 "This session already has 10 queued messages.".into(),
@@ -78,6 +86,7 @@ impl PromptQueue {
         self.items.push(QueuedPrompt {
             id: store::new_id("prompt"),
             text,
+            attachments,
         });
         Ok(())
     }
@@ -94,12 +103,27 @@ impl PromptQueue {
 #[derive(Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QueueAction {
-    Add { text: String },
-    Edit { item: String },
-    Save { token: String, text: String },
-    CancelEdit { token: String },
-    Withdraw { item: String },
-    Steer { item: String },
+    Add {
+        text: String,
+    },
+    Edit {
+        item: String,
+    },
+    Save {
+        token: String,
+        text: String,
+        #[serde(default)]
+        remove_attachments: Vec<String>,
+    },
+    CancelEdit {
+        token: String,
+    },
+    Withdraw {
+        item: String,
+    },
+    Steer {
+        item: String,
+    },
     Resume,
 }
 
@@ -111,11 +135,15 @@ pub enum SteerDelivery {
 }
 
 fn checked_text(text: &str) -> Result<String> {
+    checked_message(text, false)
+}
+
+fn checked_message(text: &str, has_files: bool) -> Result<String> {
     let text = text.trim();
     if text.starts_with('/') {
         return Err(Error::Other(SLASH_WHILE_BUSY.into()));
     }
-    if text.is_empty() {
+    if text.is_empty() && !has_files {
         return Err(Error::Other("Enter a message first.".into()));
     }
     Ok(text.to_string())
@@ -139,13 +167,23 @@ impl Sessions {
     }
 
     async fn save_prompt_queue(&self, id: &str, queue: PromptQueue) -> Result<()> {
+        self.write_prompt_queue(id, queue, &[], &[]).await
+    }
+
+    async fn write_prompt_queue(
+        &self,
+        id: &str,
+        queue: PromptQueue,
+        files: &[AttachmentFile],
+        removed: &[String],
+    ) -> Result<()> {
         let json = (!queue.items.is_empty())
             .then(|| serde_json::to_string(&queue))
             .transpose()
             .map_err(|error| Error::Store(error.to_string()))?;
         self.store()
             .await?
-            .set_pending_prompts(id, json.as_deref())
+            .write_pending(id, json.as_deref(), files, removed)
             .await?;
         self.publish_prompt_queue(id, queue);
         Ok(())
@@ -168,6 +206,26 @@ impl Sessions {
         id: &str,
         action: QueueAction,
     ) -> Result<()> {
+        self.update_queue(id, action, Vec::new()).await
+    }
+
+    pub async fn queue_with_files(
+        self: &Arc<Self>,
+        id: &str,
+        text: String,
+        files: Vec<AttachmentFile>,
+    ) -> Result<()> {
+        attachments::check_message(&files)?;
+        self.update_queue(id, QueueAction::Add { text }, files)
+            .await
+    }
+
+    async fn update_queue(
+        self: &Arc<Self>,
+        id: &str,
+        action: QueueAction,
+        files: Vec<AttachmentFile>,
+    ) -> Result<()> {
         if let QueueAction::Steer { item } = action {
             let sessions = self.clone();
             let id = id.to_string();
@@ -185,9 +243,13 @@ impl Sessions {
         {
             return Err(Error::Other("These queued messages are being sent.".into()));
         }
+        let mut removed = Vec::new();
         match action {
             QueueAction::Add { text } => {
-                queue.add(checked_text(&text)?)?;
+                queue.add(
+                    checked_message(&text, !files.is_empty())?,
+                    files.iter().map(|file| file.info.clone()).collect(),
+                )?;
                 let can_wait = self.live.lock().get(id).is_some_and(|live| {
                     live.queue_ready
                         || matches!(live.status, Status::Running | Status::AwaitingPermission)
@@ -208,9 +270,21 @@ impl Sessions {
                     token: store::new_id("edit"),
                 });
             }
-            QueueAction::Save { token, text } => {
+            QueueAction::Save {
+                token,
+                text,
+                remove_attachments,
+            } => {
                 let index = queue.edit_index(&token)?;
-                queue.items[index].text = checked_text(&text)?;
+                let item = &mut queue.items[index];
+                item.attachments.retain(|file| {
+                    let remove = remove_attachments.contains(&file.id);
+                    if remove {
+                        removed.push(file.id.clone());
+                    }
+                    !remove
+                });
+                item.text = checked_message(&text, !item.attachments.is_empty())?;
                 queue.editing = None;
             }
             QueueAction::CancelEdit { token } => {
@@ -218,7 +292,13 @@ impl Sessions {
                 queue.editing = None;
             }
             QueueAction::Withdraw { item } => {
-                queue.items.retain(|queued| queued.id != item);
+                queue.items.retain(|queued| {
+                    if queued.id != item {
+                        return true;
+                    }
+                    removed.extend(queued.attachments.iter().map(|file| file.id.clone()));
+                    false
+                });
                 if queue.editing.as_ref().is_some_and(|edit| edit.id == item) {
                     queue.editing = None;
                 }
@@ -249,7 +329,7 @@ impl Sessions {
                 return Ok(());
             }
         }
-        self.save_prompt_queue(id, queue).await?;
+        self.write_prompt_queue(id, queue, &files, &removed).await?;
         self.schedule_prompt_queue(id);
         Ok(())
     }
@@ -296,13 +376,17 @@ impl Sessions {
             {
                 return Err(Error::Other("The queue is not ready to steer.".into()));
             }
-            let text = queue
+            let queued = queue
                 .items
                 .iter()
                 .find(|queued| queued.id == item)
-                .ok_or(Error::NotFound("This queued message is no longer waiting."))?
-                .text
-                .clone();
+                .ok_or(Error::NotFound("This queued message is no longer waiting."))?;
+            if !queued.attachments.is_empty() {
+                return Err(Error::Other(
+                    "Messages with attachments are sent as their own turn.".into(),
+                ));
+            }
+            let text = queued.text.clone();
             queue.steering = Some(item.into());
             self.save_prompt_queue(id, queue).await?;
             self.request_steer(id, text)
@@ -420,17 +504,41 @@ impl Sessions {
         let Some((active, tx)) = ready() else {
             return Ok(());
         };
-        let text = queue.batch();
+        // Preserve text-only batching. An attachment message gets its own
+        // turn so the original message limits and file associations hold.
+        let count = queue
+            .items
+            .iter()
+            .take_while(|item| item.attachments.is_empty())
+            .count()
+            .max(1);
+        let batch = &queue.items[..count];
+        let text = PromptQueue::batch_text(batch);
+        let store = self.store().await?;
+        let mut files = Vec::new();
+        for file in batch.iter().flat_map(|item| &item.attachments) {
+            files.push(store.attachment(id, &file.id).await?);
+        }
+        let files = self.prompt_files(id, store, files);
         // Persist the claim before the send. After a crash an unconfirmed
         // batch stays visible and requires a decision before it can be resent.
         queue.phase = QueuePhase::Sending;
         self.save_prompt_queue(id, queue.clone()).await?;
         let (admitted, wait) = oneshot::channel();
         let sent = ready().is_some_and(|(current, _)| Arc::ptr_eq(&active, &current))
-            && tx.send(SessionCmd::Prompt { text, admitted }).is_ok();
+            && tx
+                .send(SessionCmd::Prompt {
+                    text,
+                    admitted,
+                    files,
+                })
+                .is_ok();
         let admission = if sent { Some(wait.await) } else { None };
         if matches!(admission, Some(Ok(Ok(())))) {
-            if let Err(error) = self.save_prompt_queue(id, PromptQueue::default()).await {
+            let mut remaining = queue.clone();
+            remaining.items.drain(..count);
+            remaining.phase = QueuePhase::Waiting;
+            if let Err(error) = self.save_prompt_queue(id, remaining).await {
                 queue.phase = QueuePhase::Unconfirmed;
                 self.publish_prompt_queue(id, queue);
                 return Err(error);
@@ -457,8 +565,10 @@ mod tests {
     #[test]
     fn interrupted_dispatch_recovers_without_replaying() {
         let mut queue = PromptQueue::default();
-        queue.add("Run tests".into()).unwrap();
-        queue.add("Summarize the result".into()).unwrap();
+        queue.add("Run tests".into(), Vec::new()).unwrap();
+        queue
+            .add("Summarize the result".into(), Vec::new())
+            .unwrap();
         queue.phase = QueuePhase::Sending;
         let restored = PromptQueue::recover(&serde_json::to_string(&queue).unwrap()).unwrap();
         assert_eq!(restored.phase, QueuePhase::Unconfirmed);
@@ -469,7 +579,7 @@ mod tests {
     #[test]
     fn interrupted_steer_recovers_without_replaying() {
         let mut queue = PromptQueue::default();
-        queue.add("Explain the error".into()).unwrap();
+        queue.add("Explain the error".into(), Vec::new()).unwrap();
         queue.steering = Some(queue.items[0].id.clone());
 
         let restored = PromptQueue::recover(&serde_json::to_string(&queue).unwrap()).unwrap();
@@ -482,9 +592,9 @@ mod tests {
     fn queue_limit_does_not_discard_any_messages() {
         let mut queue = PromptQueue::default();
         for index in 0..QUEUE_LIMIT {
-            queue.add(format!("Message {index}")).unwrap();
+            queue.add(format!("Message {index}"), Vec::new()).unwrap();
         }
-        assert!(queue.add("Overflow".into()).is_err());
+        assert!(queue.add("Overflow".into(), Vec::new()).is_err());
         assert_eq!(queue.items.len(), QUEUE_LIMIT);
         assert_eq!(queue.items[0].text, "Message 0");
     }

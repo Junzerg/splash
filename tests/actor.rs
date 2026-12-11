@@ -175,6 +175,7 @@ fn prompt(tx: &tokio::sync::mpsc::UnboundedSender<SessionCmd>, text: &str) {
     tx.send(SessionCmd::Prompt {
         text: text.into(),
         admitted,
+        files: None,
     })
     .unwrap();
 }
@@ -187,6 +188,7 @@ fn prompt_with_ack(
     tx.send(SessionCmd::Prompt {
         text: text.into(),
         admitted,
+        files: None,
     })
     .unwrap();
     accepted
@@ -236,7 +238,7 @@ async fn streams_a_claude_turn_into_the_mirror() {
     .await;
 
     let entries = rec.entries();
-    assert!(matches!(&entries[0], Entry::User { text } if text == "what's the bug?"));
+    assert!(matches!(&entries[0], Entry::User { text, .. } if text == "what's the bug?"));
     let text: String = entries
         .iter()
         .filter_map(|e| match e {
@@ -404,6 +406,7 @@ async fn resume_loads_without_duplicating_history() {
     let history = vec![
         Entry::User {
             text: "earlier".into(),
+            attachments: Vec::new(),
         },
         Entry::Agent {
             text: "earlier answer".into(),
@@ -425,7 +428,7 @@ async fn resume_loads_without_duplicating_history() {
     prompt(&tx, "and now?");
     wait_for(&rec, "turn end", has_turn_end).await;
     // The new turn starts after the restored three entries.
-    assert!(matches!(&rec.entries()[3], Entry::User { text } if text == "and now?"));
+    assert!(matches!(&rec.entries()[3], Entry::User { text, .. } if text == "and now?"));
     tx.send(SessionCmd::Shutdown).unwrap();
 }
 
@@ -532,6 +535,7 @@ async fn failed_resume_does_not_create_a_replacement_session_or_send_queued_prom
             fixture,
             vec![Entry::User {
                 text: "original".into(),
+                attachments: Vec::new(),
             }],
             Some("missing-session"),
         );
@@ -547,7 +551,7 @@ async fn failed_resume_does_not_create_a_replacement_session_or_send_queued_prom
         assert!(!rec
             .entries()
             .iter()
-            .any(|e| matches!(e, Entry::User { text } if text == "never send this")));
+            .any(|e| matches!(e, Entry::User { text, .. } if text == "never send this")));
         assert!(!rec
             .methods
             .lock()
@@ -562,6 +566,7 @@ async fn cached_history_uses_resume_when_advertised() {
         "codex/read",
         vec![Entry::User {
             text: "earlier".into(),
+            attachments: Vec::new(),
         }],
         Some("native-session"),
     );
@@ -581,6 +586,7 @@ async fn unsupported_resume_keeps_history_and_reports_error() {
         "glue/read",
         vec![Entry::User {
             text: "original".into(),
+            attachments: Vec::new(),
         }],
         Some("native"),
     );

@@ -149,6 +149,8 @@ export class App {
     return testId(this.page, "sidebar-session");
   }
   /** A session's row in the sidebar, by the title the test gave it. */
+  sessionRowById(id: string) { return testId(this.page, "sidebar-session", { "session-id": id }); }
+
   sessionRow(title: string) {
     return this.sessionRows.filter({ has: this.page.getByText(title, { exact: true }) });
   }

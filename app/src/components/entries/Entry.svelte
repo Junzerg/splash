@@ -1,6 +1,7 @@
 <script lang="ts">
   // One transcript entry, drawn by kind. Thoughts and agent notices fold; a
   // thought stays open while it streams.
+  import AttachmentCard from "../AttachmentCard.svelte";
   import Markdown from "./Markdown.svelte";
   import ToolCall from "./ToolCall.svelte";
   import PermissionCard from "./PermissionCard.svelte";
@@ -16,7 +17,16 @@
 </script>
 
 {#if entry.kind === "user"}
-  <div class="user selectable">{entry.text}</div>
+  <div class="user selectable">
+    {#if entry.text}<div>{entry.text}</div>{/if}
+    {#if entry.attachments?.length}
+      <div class="attachments">
+        {#each entry.attachments as file (file.id)}
+          <AttachmentCard session={session.id} {file} />
+        {/each}
+      </div>
+    {/if}
+  </div>
 {:else if entry.kind === "agent"}
   <div class="agent">
     <Markdown text={entry.text} streaming={entry.streaming} />
@@ -72,6 +82,8 @@
     margin: 22px 0 14px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
     background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--text);
   }
+  .attachments { display: flex; flex-wrap: wrap; gap: 6px; }
+  .user > div + .attachments { margin-top: 8px; }
   .user:first-child { margin-top: 0; }
   .agent { margin: 10px 0; }
   .thought {

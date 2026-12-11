@@ -51,7 +51,7 @@ pub struct FileContent {
     pub binary: bool,
     pub too_large: bool,
     pub size: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub image_data_url: Option<String>,
 }
 

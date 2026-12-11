@@ -41,7 +41,7 @@ fn fallback_title(entries: &[Entry], agent: &str) -> String {
     entries
         .iter()
         .find_map(|e| match e {
-            Entry::User { text } => Some(short_title(text)),
+            Entry::User { text, .. } => Some(short_title(text)),
             _ => None,
         })
         .unwrap_or_else(|| format!("{agent} conversation"))
@@ -310,15 +310,65 @@ impl Sessions {
         self.emit(&record.id);
         Ok(self.view(record))
     }
+    // ACP history can echo an image or resource link as a placeholder.
+    // Restore Splash's attachment metadata from the matching local messages.
+    fn carry_attachments(local: &[Entry], incoming: &mut [Entry]) -> bool {
+        let mut candidates = incoming
+            .iter_mut()
+            .filter_map(|entry| match entry {
+                Entry::User { text, attachments } => Some((text, attachments)),
+                _ => None,
+            })
+            .peekable();
+        for old in local {
+            let Entry::User { text, attachments } = old else {
+                continue;
+            };
+            if attachments.is_empty() {
+                if candidates
+                    .peek()
+                    .is_some_and(|(incoming, _)| incoming.trim() == text.trim())
+                {
+                    candidates.next();
+                }
+                continue;
+            }
+            let matched = candidates.find(|(incoming, _)| {
+                let incoming = incoming.trim();
+                let message = text.trim();
+                if message.is_empty() {
+                    incoming.starts_with("[image]")
+                        || incoming.starts_with("[resource_link]")
+                        || incoming.starts_with("Attached file ")
+                } else {
+                    incoming.strip_prefix(message).is_some_and(|suffix| {
+                        let suffix = suffix.trim_start();
+                        suffix.is_empty()
+                            || suffix.starts_with("[image]")
+                            || suffix.starts_with("[resource_link]")
+                            || suffix.starts_with("Attached file ")
+                    })
+                }
+            });
+            let Some((incoming, files)) = matched else {
+                return false;
+            };
+            *incoming = text.clone();
+            *files = attachments.clone();
+        }
+        true
+    }
+
     async fn replace_history(
         &self,
         record: SessionRecord,
-        entries: Vec<Entry>,
+        mut entries: Vec<Entry>,
     ) -> Result<SessionView> {
-        self.store()
-            .await?
-            .replace_history(&record, &entries)
-            .await?;
+        let store = self.store().await?;
+        if !Self::carry_attachments(&store.entries(&record.id).await?, &mut entries) {
+            return Err(Error::Other("The agent’s history omitted messages with attachments. Splash kept its local history.".into()));
+        }
+        store.replace_history(&record, &entries).await?;
         self.publish_history(record, entries)
     }
     async fn profile(
@@ -520,8 +570,11 @@ impl Sessions {
             parent_id: Some(id.into()),
             title_override: true,
         };
-        self.store().await?.save_import(&record, &result.entries).await.map_err(|e| Error::Other(format!("Agent fork {native_id} was created, but its local copy could not be saved: {e}. Import that ID to recover it.")))?;
-        self.publish_history(record, result.entries)
+        let store = self.store().await?;
+        let mut entries = result.entries;
+        Self::carry_attachments(&store.entries(id).await?, &mut entries);
+        store.save_import_from(&record, &entries, Some(id)).await.map_err(|e| Error::Other(format!("Agent fork {native_id} was created, but its local copy could not be saved: {e}. Import that ID to recover it.")))?;
+        self.publish_history(record, entries)
     }
 
     pub async fn disconnect(&self, id: &str) -> Result<()> {

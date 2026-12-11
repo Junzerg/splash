@@ -6,7 +6,7 @@ use crate::hub::Sessions;
 use elyra::testing::TestShell;
 use http::{Request, Response, StatusCode};
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::{self, Read, Write},
@@ -18,20 +18,31 @@ use std::{
 pub mod folders;
 
 const MAX_BODY: u64 = 2 * 1024 * 1024;
+const ATTACHMENT_HEADER_LIMIT: usize = 64 * 1024;
+const ATTACHMENT_UPLOAD: &str = "/__attachments/send";
+
+fn request_limit(path: &str, method: &str) -> u64 {
+    if method == "POST" && path.split('?').next() == Some(ATTACHMENT_UPLOAD) {
+        (crate::attachments::MAX_MESSAGE + ATTACHMENT_HEADER_LIMIT + 4) as u64
+    } else {
+        MAX_BODY
+    }
+}
 const BODY_READ_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_COMMAND_REQUESTS: usize = 32;
 const RESERVED_STARTUP_REQUESTS: usize = 4;
 // Event requests are deliberately long-lived. Keep their finite pool separate
 // so a set of open browser tabs never prevents a command from reaching Splash.
 const MAX_EVENT_REQUESTS: usize = 16;
+const MAX_ATTACHMENT_REQUESTS: usize = 4;
 /// A full server refuses many requests a second; say what holds the permits now and then.
 const CAPACITY_LOG_INTERVAL: Duration = Duration::from_secs(5);
 const COOKIE_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
 const LOGIN_WINDOW: Duration = Duration::from_secs(60);
 const LOGIN_MAX_FAILURES: usize = 5;
 
-const CSP_STRICT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
-const CSP_SAME_ORIGIN_FRAME: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
+const CSP_STRICT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const CSP_SAME_ORIGIN_FRAME: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
 
 /// No answer is stored, unless it is a content-hashed asset.
 const NO_STORE: &str = "no-store";
@@ -43,6 +54,7 @@ struct RequestPermits {
     commands: Arc<tokio::sync::Semaphore>,
     startup: Arc<tokio::sync::Semaphore>,
     events: Arc<tokio::sync::Semaphore>,
+    attachments: Arc<tokio::sync::Semaphore>,
     /// What the held permits are doing, for the log written when one is refused.
     in_flight: Arc<Mutex<InFlight>>,
 }
@@ -88,6 +100,7 @@ impl RequestPermits {
             )),
             startup: Arc::new(tokio::sync::Semaphore::new(RESERVED_STARTUP_REQUESTS)),
             events: Arc::new(tokio::sync::Semaphore::new(MAX_EVENT_REQUESTS)),
+            attachments: Arc::new(tokio::sync::Semaphore::new(MAX_ATTACHMENT_REQUESTS)),
             in_flight: Arc::default(),
         }
     }
@@ -96,6 +109,8 @@ impl RequestPermits {
         let path = url.split_once('?').map_or(url, |(path, _)| path);
         let held = if path == "/__events" {
             self.events.clone().try_acquire_owned().ok()
+        } else if path.starts_with("/__attachments/") {
+            self.attachments.clone().try_acquire_owned().ok()
         } else {
             self.commands.clone().try_acquire_owned().ok().or_else(|| {
                 // The page, its bootstrap files and health checks must be
@@ -684,13 +699,62 @@ impl WebServer {
         (busy, attention)
     }
 
+    async fn send_attachments(&self, body: Vec<u8>) -> Response<Vec<u8>> {
+        let result = async {
+            let (metadata, files) = parse_attachment_message(&body)?;
+            if metadata.queued {
+                self.sessions
+                    .queue_with_files(&metadata.session, metadata.text, files)
+                    .await
+            } else {
+                self.sessions
+                    .prompt_with_files(&metadata.session, &metadata.text, files)
+                    .await
+            }
+        }
+        .await;
+        match result {
+            Ok(()) => response(StatusCode::NO_CONTENT, "text/plain", ""),
+            Err(error) => response(StatusCode::BAD_REQUEST, "text/plain", error.to_string()),
+        }
+    }
+
+    async fn download_attachment(&self, path: &str, query: Option<&str>) -> Response<Vec<u8>> {
+        if let Some((session, id)) = path.split_once('/') {
+            if let Ok(file) = self.sessions.attachment(session, id).await {
+                let download = query == Some("download");
+                let (data, mime) = file.download(query == Some("thumbnail"));
+                let mut reply = Response::builder()
+                    .header(
+                        "content-type",
+                        if download {
+                            "application/octet-stream"
+                        } else {
+                            &mime
+                        },
+                    )
+                    .header("x-content-type-options", "nosniff");
+                if download || !mime.starts_with("image/") {
+                    reply = reply.header("content-disposition", "attachment");
+                }
+                return reply.body(data).expect("valid attachment response headers");
+            }
+        }
+        response(StatusCode::NOT_FOUND, "text/plain", "Attachment not found.")
+    }
+
     pub async fn handle(&self, mut request: Request<Vec<u8>>) -> Response<Vec<u8>> {
         let csp = self.csp_header();
         // Set by the last branch when it routed a content-hashed asset.
         let mut hashed_asset = false;
         let response = if let Err(message) = self.check_origin(&request) {
             response(StatusCode::FORBIDDEN, "text/plain", message)
-        } else if request.body().len() as u64 > MAX_BODY {
+        } else if request.body().len() as u64
+            > request_limit(
+                self.stripped_path(request.uri().path()),
+                request.method().as_str(),
+            )
+        {
             response(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "text/plain",
@@ -857,6 +921,13 @@ impl WebServer {
                     "text/javascript",
                     include_str!("server/bridge.js"),
                 )
+            } else if path == ATTACHMENT_UPLOAD && request.method() == "POST" {
+                self.send_attachments(request.into_body()).await
+            } else if let Some(path) = path
+                .strip_prefix("/__attachments/")
+                .filter(|_| request.method() == "GET")
+            {
+                self.download_attachment(path, request.uri().query()).await
             } else if path.starts_with("/__sys/") || path.starts_with("/__window/") {
                 // Never operate the server's clipboard, file dialogs, or desktop.
                 response(
@@ -934,6 +1005,58 @@ fn loopback_host(host: &str) -> bool {
         h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     })
 }
+#[derive(Deserialize)]
+struct AttachmentMessage {
+    session: String,
+    text: String,
+    queued: bool,
+    files: Vec<AttachmentPart>,
+}
+
+#[derive(Deserialize)]
+struct AttachmentPart {
+    name: String,
+    size: usize,
+}
+
+fn parse_attachment_message(
+    body: &[u8],
+) -> crate::error::Result<(AttachmentMessage, Vec<crate::attachments::AttachmentFile>)> {
+    use crate::attachments::{AttachmentFile, MAX_COUNT, MAX_FILE, MAX_MESSAGE};
+    let invalid = || crate::error::Error::Other("Invalid attachment request.".into());
+    let length = body.get(..4).ok_or_else(invalid)?;
+    let length = u32::from_le_bytes(length.try_into().expect("four bytes")) as usize;
+    if length > ATTACHMENT_HEADER_LIMIT {
+        return Err(invalid());
+    }
+    let metadata = body.get(4..4 + length).ok_or_else(invalid)?;
+    let metadata: AttachmentMessage = serde_json::from_slice(metadata).map_err(|_| invalid())?;
+    let mut remaining = &body[4 + length..];
+    if metadata.files.is_empty()
+        || metadata.files.len() > MAX_COUNT
+        || remaining.len() > MAX_MESSAGE
+    {
+        return Err(crate::error::Error::Other(
+            "Attach up to four files totaling 40 MiB.".into(),
+        ));
+    }
+    let mut files = Vec::with_capacity(metadata.files.len());
+    for part in &metadata.files {
+        if part.size > MAX_FILE {
+            return Err(crate::error::Error::Other(
+                "Each attachment must be 20 MiB or smaller.".into(),
+            ));
+        }
+        let data = remaining.get(..part.size).ok_or_else(invalid)?;
+        files.push(AttachmentFile::new(&part.name, data.to_vec())?);
+        remaining = &remaining[part.size..];
+    }
+    if !remaining.is_empty() {
+        return Err(invalid());
+    }
+    Ok((metadata, files))
+}
+
 fn response(
     status: StatusCode,
     content_type: &'static str,
@@ -1031,6 +1154,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
             );
             continue;
         };
+        let limit = request_limit(path, req.method().as_str());
         let app = app.clone();
         let handle = rt.handle().clone();
         std::thread::spawn(move || {
@@ -1038,7 +1162,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
             let mut body = Vec::new();
             if req
                 .as_reader()
-                .take(MAX_BODY + 1)
+                .take(limit + 1)
                 .read_to_end(&mut body)
                 .is_err()
             {
@@ -1051,7 +1175,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
             // Take returns Ok after reaching its limit even when EqualReader
             // still has declared bytes. Keep the timeout active and close the
             // read side so its keep-alive drain cannot block on that remainder.
-            if body.len() as u64 > MAX_BODY && body_can_block {
+            if body.len() as u64 > limit && body_can_block {
                 req.abort_body();
             } else if body_can_block {
                 let _ = req.set_body_read_timeout(None);

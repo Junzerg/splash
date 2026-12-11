@@ -2027,6 +2027,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3944,6 +3946,7 @@ dependencies = [
  "futures",
  "http",
  "ignore",
+ "image",
  "libc",
  "notify-debouncer-full",
  "parking_lot",
@@ -3959,6 +3962,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "toml 1.1.6+spec-1.1.0",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
 ]

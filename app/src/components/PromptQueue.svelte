@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AttachmentCard from "./AttachmentCard.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import { api, type PromptQueue, type QueueAction, type SessionView } from "../bindings";
   import { serverUnavailable } from "../lib/server.svelte";
@@ -10,11 +11,13 @@
   const canSteer = $derived(session.meta.can_steer && session.status === "running" && queue.phase !== "unconfirmed" && !queue.editing);
   let changing = $state(false);
   let draft = $state("");
+  let removed = $state<string[]>([]);
   let lastToken: string | undefined;
   $effect(() => {
     const token = queue.editing?.token;
     if (token === lastToken) return;
     lastToken = token;
+    removed = [];
     draft = queue.items.find((item) => item.id === queue.editing?.id)?.text ?? "";
   });
 
@@ -47,11 +50,13 @@
       {:else if queue.phase === "unconfirmed"}
         Delivery wasn’t confirmed. Check the conversation before resuming.
       {:else if queue.phase === "sending"}
-        Sending queued messages together…
+        Sending queued messages…
       {:else if queue.editing}
         {paused ? "Queue paused while you edit." : "Sending waits until you finish editing."}
       {:else if paused}
         {session.status === "exited" || session.status === "error" ? "Reconnect the agent to resume the queue." : "Queue paused."}
+      {:else if queue.items.some((item) => item.attachments?.length)}
+        Messages with attachments send in their own turns.
       {:else}
         Sends together after the current turn.
       {/if}
@@ -64,6 +69,11 @@
             <div class="edit">
               <textarea class="field" data-testid="composer-queue-edit-input" aria-label="Edit queued message"
                 rows="2" bind:value={draft} disabled={unavailable || changing}></textarea>
+              <div class="attachments">
+                {#each (item.attachments ?? []).filter((file) => !removed.includes(file.id)) as file (file.id)}
+                  <AttachmentCard session={session.id} {file} onremove={() => removed = [...removed, file.id]} />
+                {/each}
+              </div>
               {#if draft.trimStart().startsWith("/")}
                 <p class="status">Slash commands can be sent from the message box once the current turn finishes.</p>
               {/if}
@@ -71,8 +81,8 @@
                 <button class="btn sm ghost" type="button" data-testid="composer-queue-cancel-edit" disabled={unavailable || changing}
                   onclick={() => change({ kind: "cancel_edit", token })}>Cancel</button>
                 <button class="btn sm" type="button" data-testid="composer-queue-save"
-                  disabled={unavailable || changing || !draft.trim() || draft.trimStart().startsWith("/")}
-                  onclick={() => change({ kind: "save", token, text: draft })}>Save</button>
+                  disabled={unavailable || changing || (!draft.trim() && !(item.attachments ?? []).some((file) => !removed.includes(file.id))) || draft.trimStart().startsWith("/")}
+                  onclick={() => change({ kind: "save", token, text: draft, remove_attachments: removed })}>Save</button>
               </div>
             </div>
           {:else}
@@ -83,13 +93,20 @@
                   disabled={unavailable || changing || !!queue.editing} onclick={() => change({ kind: "edit", item: item.id })} />
                 <IconButton size="md" icon="close" title="Withdraw queued message" data-testid="composer-queue-withdraw"
                   disabled={unavailable || changing} onclick={() => change({ kind: "withdraw", item: item.id })} />
-                {#if session.meta.can_steer}
+                {#if session.meta.can_steer && !item.attachments?.length}
                   <IconButton size="md" icon="bolt" title="Steer current turn" data-testid="composer-queue-steer"
                     loading={queue.steering === item.id} disabled={unavailable || changing || !canSteer}
                     onclick={() => change({ kind: "steer", item: item.id })} />
                 {/if}
               </div>
             </div>
+            {#if item.attachments?.length}
+              <div class="attachments">
+                {#each item.attachments as file (file.id)}
+                  <AttachmentCard session={session.id} {file} />
+                {/each}
+              </div>
+            {/if}
           {/if}
         </li>
       {/each}
@@ -108,5 +125,6 @@
   .row { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
   .message { flex: 1 1 150px; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
   .edit textarea { width: 100%; min-height: 52px; resize: vertical; }
 </style>

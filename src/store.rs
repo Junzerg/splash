@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::acp::model::Entry;
+use crate::attachments::AttachmentFile;
 
 macro_rules! session_cols {
     () => {
@@ -181,6 +182,26 @@ impl RustMigration for SessionLibrary {
     }
 }
 
+struct Attachments;
+impl RustMigration for Attachments {
+    fn version(&self) -> &str {
+        "20261210000002"
+    }
+    fn name(&self) -> &str {
+        "attachments"
+    }
+    fn up(&self, _driver: Driver) -> Vec<String> {
+        vec!["CREATE TABLE attachments (
+            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            id TEXT NOT NULL,
+            metadata TEXT NOT NULL,
+            data BLOB NOT NULL,
+            PRIMARY KEY (session_id, id)
+        )"
+        .into()]
+    }
+}
+
 struct PendingPrompts;
 impl RustMigration for PendingPrompts {
     fn version(&self) -> &str {
@@ -327,20 +348,77 @@ impl Store {
     }
 
     pub async fn set_pending_prompts(&self, id: &str, queue: Option<&str>) -> Result<()> {
+        self.write_pending(id, queue, &[], &[]).await
+    }
+
+    pub async fn write_pending(
+        &self,
+        id: &str,
+        queue: Option<&str>,
+        files: &[AttachmentFile],
+        removed: &[String],
+    ) -> Result<()> {
+        let mut tx = self.db.pool().begin().await.map_err(err)?;
+        write_attachments_on(&mut tx, id, files).await?;
+        for file_id in removed {
+            // A recovered claim may already be in history even though the
+            // process exited before it could settle the pending queue.
+            sqlx::query(
+                "DELETE FROM attachments WHERE session_id = ? AND id = ?
+                AND NOT EXISTS (SELECT 1 FROM entries, json_each(entries.data, '$.attachments') f
+                    WHERE entries.session_id = attachments.session_id
+                    AND json_extract(f.value, '$.id') = attachments.id)",
+            )
+            .bind(id)
+            .bind(file_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+        }
         if let Some(queue) = queue {
             sqlx::query("INSERT INTO pending_prompts (session_id, queue) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET queue = excluded.queue")
-                .bind(id)
-                .bind(queue)
-                .execute(self.db.pool())
-                .await
-                .map_err(err)?;
+                .bind(id).bind(queue).execute(&mut *tx).await.map_err(err)?;
         } else {
             sqlx::query("DELETE FROM pending_prompts WHERE session_id = ?")
                 .bind(id)
-                .execute(self.db.pool())
+                .execute(&mut *tx)
                 .await
                 .map_err(err)?;
         }
+        tx.commit().await.map_err(err)?;
+        Ok(())
+    }
+
+    pub async fn attachment(&self, id: &str, file_id: &str) -> Result<AttachmentFile> {
+        let (metadata, data): (String, Vec<u8>) = sqlx::query_as(
+            "SELECT metadata, data FROM attachments WHERE session_id = ? AND id = ?",
+        )
+        .bind(id)
+        .bind(file_id)
+        .fetch_optional(self.db.pool())
+        .await
+        .map_err(err)?
+        .ok_or(Error::NotFound("Attachment not found."))?;
+        Ok(AttachmentFile {
+            info: serde_json::from_str(&metadata).map_err(err)?,
+            data,
+        })
+    }
+
+    pub async fn write_attached_message(
+        &self,
+        id: &str,
+        index: usize,
+        entry: Entry,
+        files: &[AttachmentFile],
+    ) -> Result<()> {
+        self.settle().await;
+        let mut tx = self.db.pool().begin().await.map_err(err)?;
+        write_attachments_on(&mut tx, id, files).await?;
+        write_entries_on(&mut tx, id, vec![(index, entry)])
+            .await
+            .map_err(err)?;
+        tx.commit().await.map_err(err)?;
         Ok(())
     }
 
@@ -369,6 +447,7 @@ impl Store {
             Box::new(SessionLibrary),
             Box::new(SessionLifecycle),
             Box::new(PendingPrompts),
+            Box::new(Attachments),
         ];
         db.migrator(std::path::PathBuf::from("migrations"))
             .run_rust(&migrations, Driver::Sqlite)
@@ -636,8 +715,30 @@ impl Store {
 
     /// Atomically save a newly imported transcript; failed inserts leave no partial history.
     pub async fn save_import(&self, s: &SessionRecord, entries: &[Entry]) -> Result<()> {
+        self.save_import_from(s, entries, None).await
+    }
+
+    pub async fn save_import_from(
+        &self,
+        s: &SessionRecord,
+        entries: &[Entry],
+        parent: Option<&str>,
+    ) -> Result<()> {
         let mut tx = self.db.pool().begin().await.map_err(err)?;
         insert_record(&mut tx, s).await?;
+        if let Some(parent) = parent {
+            for entry in entries {
+                let Entry::User { attachments, .. } = entry else {
+                    continue;
+                };
+                for file in attachments {
+                    sqlx::query("INSERT INTO attachments (session_id, id, metadata, data)
+                        SELECT ?, id, metadata, data FROM attachments WHERE session_id = ? AND id = ?
+                        ON CONFLICT (session_id, id) DO NOTHING")
+                        .bind(&s.id).bind(parent).bind(&file.id).execute(&mut *tx).await.map_err(err)?;
+                }
+            }
+        }
         write_entries_on(
             &mut tx,
             &s.id,
@@ -790,6 +891,27 @@ async fn write_entries(
     let mut tx = pool.begin().await?;
     write_entries_on(&mut tx, session, entries).await?;
     tx.commit().await
+}
+
+async fn write_attachments_on(
+    conn: &mut sqlx::AnyConnection,
+    session: &str,
+    files: &[AttachmentFile],
+) -> Result<()> {
+    for file in files {
+        sqlx::query(
+            "INSERT INTO attachments (session_id, id, metadata, data) VALUES (?, ?, ?, ?)
+            ON CONFLICT (session_id, id) DO NOTHING",
+        )
+        .bind(session)
+        .bind(&file.info.id)
+        .bind(serde_json::to_string(&file.info).map_err(err)?)
+        .bind(&file.data)
+        .execute(&mut *conn)
+        .await
+        .map_err(err)?;
+    }
+    Ok(())
 }
 
 async fn write_entries_on(

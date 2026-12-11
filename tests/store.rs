@@ -55,7 +55,13 @@ async fn projects_sessions_and_entries_round_trip() {
     store.queue_entries(
         &s.id,
         vec![
-            (0, Entry::User { text: "hi".into() }),
+            (
+                0,
+                Entry::User {
+                    text: "hi".into(),
+                    attachments: Vec::new(),
+                },
+            ),
             (
                 1,
                 Entry::Agent {
@@ -92,7 +98,10 @@ async fn projects_sessions_and_entries_round_trip() {
     assert_eq!(
         entries,
         vec![
-            Entry::User { text: "hi".into() },
+            Entry::User {
+                text: "hi".into(),
+                attachments: Vec::new()
+            },
             Entry::Agent {
                 text: "hello".into(),
                 streaming: false
@@ -158,6 +167,7 @@ async fn imported_history_is_searchable_and_attention_survives_reopen() {
             &[
                 Entry::User {
                     text: "Investigate Unicode café recovery".into(),
+                    attachments: Vec::new(),
                 },
                 Entry::Agent {
                     text: "Recovery works after restart".into(),
@@ -193,6 +203,7 @@ async fn imported_history_is_searchable_and_attention_survives_reopen() {
             0,
             Entry::User {
                 text: "Replacement".into(),
+                attachments: Vec::new(),
             },
         )],
     );
@@ -226,6 +237,7 @@ async fn duplicate_import_identity_does_not_overwrite_history() {
             &s,
             &[Entry::User {
                 text: "original".into(),
+                attachments: Vec::new(),
             }],
         )
         .await
@@ -236,14 +248,15 @@ async fn duplicate_import_identity_does_not_overwrite_history() {
         .save_import(
             &duplicate,
             &[Entry::User {
-                text: "replacement".into()
+                text: "replacement".into(),
+                attachments: Vec::new()
             }]
         )
         .await
         .is_err());
     assert_eq!(store.sessions().await.unwrap().len(), 1);
     assert!(
-        matches!(&store.entries(&s.id).await.unwrap()[0], Entry::User { text } if text == "original")
+        matches!(&store.entries(&s.id).await.unwrap()[0], Entry::User { text, .. } if text == "original")
     );
     let _ = std::fs::remove_dir_all(dir);
 }

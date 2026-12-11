@@ -118,6 +118,13 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
     <td width="50%" valign="top"><strong>Check quota on a narrow screen</strong><br><a href="screenshots/agents/agent-subscription-quota-mobile.jpg"><img src="screenshots/agents/agent-subscription-quota-mobile.jpg" alt="The subscription quota panel in Splash Web at a mobile-sized browser viewport, using synthetic quota" width="220"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Attach a screenshot and a file</strong><br><a href="screenshots/workbench/chat-attachment-draft.jpg"><img src="screenshots/workbench/chat-attachment-draft.jpg" alt="Splash Web composer with a screenshot and log ready to send, and the attachment button below the message field before Mode" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Download attachments from chat history</strong><br><a href="screenshots/workbench/chat-attachment-history.jpg"><img src="screenshots/workbench/chat-attachment-history.jpg" alt="A synthetic calculator conversation with a screenshot thumbnail and a downloadable log file" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>Open the original image</strong><br><a href="screenshots/workbench/chat-attachment-preview.jpg"><img src="screenshots/workbench/chat-attachment-preview.jpg" alt="The original attachment opened over the conversation with fit and download controls" width="100%"></a></td>
+  </tr>
+  <tr>
     <td colspan="2" valign="top"><strong>Queue or steer while the agent works</strong><br><a href="screenshots/workbench/prompt-queue-workbench.jpg"><img src="screenshots/workbench/prompt-queue-workbench.jpg" alt="A fixture agent is working while three numbered messages wait above the composer, each with edit, withdraw and steer icons" width="100%"></a></td>
   </tr>
   <tr>

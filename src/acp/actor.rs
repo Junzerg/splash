@@ -64,6 +64,7 @@ pub enum SessionCmd {
     Prompt {
         text: String,
         admitted: tokio::sync::oneshot::Sender<Result<(), String>>,
+        files: Option<PromptFiles>,
     },
     Steer {
         text: String,
@@ -85,6 +86,12 @@ pub enum SessionCmd {
     },
     Shutdown,
     Disconnect(tokio::sync::oneshot::Sender<()>),
+}
+
+pub struct PromptFiles {
+    pub store: crate::store::Store,
+    pub directory: PathBuf,
+    pub files: Vec<crate::attachments::AttachmentFile>,
 }
 
 pub enum SteerOutcome {
@@ -390,6 +397,7 @@ async fn run(
             let caps = super::history::HistoryCapabilities::from(&init.agent_capabilities);
             let steering = Steering::from_initialize(spec_agent.id, &init);
             transcript.meta.can_steer = steering.is_some();
+            transcript.meta.image_input = init.agent_capabilities.prompt_capabilities.image;
             if !spec.additional_directories.is_empty() && !caps.additional_directories {
                 return Err(agent_client_protocol::Error::invalid_params().data("This agent does not support the session's additional workspace folders."));
             }
@@ -534,14 +542,40 @@ async fn run(
                         let _ = pending.done.send(result);
                     }
                     Some(cmd) = cmds.recv() => match cmd {
-                        SessionCmd::Prompt { text, admitted } => {
+                        SessionCmd::Prompt { text, admitted, files } => {
                             if prompt.is_some() || status == Status::AwaitingPermission {
                                 let _ = admitted.send(Err("The agent is already working.".into()));
                                 continue;
                             }
-                            transcript.begin_turn(&text);
+                            let blocks = if let Some(files) = files {
+                                let entry = Entry::User {
+                                    text: text.clone(),
+                                    attachments: files.files.iter().map(|file| file.info.clone()).collect(),
+                                };
+                                let image_input = transcript.meta.image_input;
+                                let prompt = text.clone();
+                                let (files, prepared) = match tokio::task::spawn_blocking(move || {
+                                    crate::attachments::prompt_blocks(&prompt, &files.files, image_input, &files.directory)
+                                        .map(|prepared| (files, prepared))
+                                }).await.map_err(crate::error::Error::from).and_then(|result| result) {
+                                    Ok(bundle) => bundle,
+                                    Err(error) => {
+                                        let _ = admitted.send(Err(error.to_string()));
+                                        continue;
+                                    }
+                                };
+                                if let Err(error) = files.store.write_attached_message(&key, transcript.len(), entry.clone(), &files.files).await {
+                                    let _ = admitted.send(Err(error.to_string()));
+                                    continue;
+                                }
+                                transcript.begin_user_turn(entry);
+                                prepared.commit()
+                            } else {
+                                transcript.begin_turn(&text);
+                                vec![ContentBlock::Text(TextContent::new(text))]
+                            };
                             turn_started = Instant::now();
-                            let req = PromptRequest::new(session_id.clone(), vec![ContentBlock::Text(TextContent::new(text))]);
+                            let req = PromptRequest::new(session_id.clone(), blocks);
                             prompt = Some(Box::pin(cx.send_request(req).block_task()));
                             status = Status::Running;
                             detail = None;

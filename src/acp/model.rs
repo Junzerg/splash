@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub enum Entry {
     User {
         text: String,
+        #[serde(default)]
+        attachments: Vec<crate::attachments::Attachment>,
     },
     Agent {
         text: String,
@@ -178,6 +180,8 @@ pub struct UsageExtra {
 /// Everything about a live session that isn't transcript.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct SessionMeta {
+    #[serde(default)]
+    pub image_input: bool,
     /// Config options, falling back to legacy `modes` as a synthetic "mode" option.
     pub options: Vec<ConfigOption>,
     /// True when `options` holds legacy modes (changed via `session/set_mode`).

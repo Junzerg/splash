@@ -228,15 +228,24 @@ impl Transcript {
     }
 
     pub fn begin_turn(&mut self, prompt: &str) {
+        self.begin_user_turn(Entry::User {
+            text: prompt.into(),
+            attachments: Vec::new(),
+        });
+    }
+
+    pub fn begin_user_turn(&mut self, entry: Entry) {
+        self.close_open();
         self.turn_start = self.entries.len();
         self.turn_active = true;
-        self.user_message(prompt);
+        self.push(entry);
     }
 
     pub fn user_message(&mut self, prompt: &str) {
         self.close_open();
         self.push(Entry::User {
             text: prompt.to_string(),
+            attachments: Vec::new(),
         });
     }
 
@@ -889,8 +898,13 @@ mod tests {
 
     #[test]
     fn appends_need_exactly_the_next_version_of_a_text_entry() {
-        let mut m =
-            TranscriptSnapshot::from_history(vec![agent("a"), Entry::User { text: "u".into() }]);
+        let mut m = TranscriptSnapshot::from_history(vec![
+            agent("a"),
+            Entry::User {
+                text: "u".into(),
+                attachments: Vec::new(),
+            },
+        ]);
         assert_eq!(m.versions, vec![1, 1]);
         assert!(m.apply(&append(0, 2, "b")));
         assert!(!m.apply(&append(0, 4, "skipped")), "a version was skipped");
@@ -1057,7 +1071,8 @@ impl Replay {
                     Some(kind) => format!("[{kind}]"),
                 };
                 if same {
-                    if let Some(Entry::User { text: previous }) = self.transcript.entries.last_mut()
+                    if let Some(Entry::User { text: previous, .. }) =
+                        self.transcript.entries.last_mut()
                     {
                         previous.push_str(&text);
                         return;
