@@ -172,7 +172,10 @@
     {#each right as o (o.id)}
       <Picker option={o} align="right" disabled={archived} onchange={(v) => setOption(o.id, v)} />
     {/each}
-    <ContextRing usage={session.meta.usage} status={session.status} />
+    {#key session.id}
+      <ContextRing usage={session.meta.usage} status={session.status} sessionId={session.id}
+        agentName={agent?.name ?? session.agent_id} agentId={session.agent_id} />
+    {/key}
   </div>
 </div>
 

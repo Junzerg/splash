@@ -359,6 +359,14 @@ async fn session_transcript(ctx: Ctx, id: String) -> elyra::Result<TranscriptSna
 }
 
 #[command]
+async fn session_account_quota(
+    ctx: Ctx,
+    id: String,
+) -> elyra::Result<Option<crate::agents::quota::AccountQuota>> {
+    Ok(ctx.get::<Sessions>().account_quota(&id).await?)
+}
+
+#[command]
 async fn send_prompt(ctx: Ctx, id: String, text: String) -> elyra::Result<()> {
     Ok(ctx.get::<Sessions>().prompt(&id, &text).await?)
 }
@@ -643,6 +651,7 @@ pub fn build_with_sessions(
             create_session,
             open_session,
             session_transcript,
+            session_account_quota,
             send_prompt,
             update_prompt_queue,
             steer_prompt,

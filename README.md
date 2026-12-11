@@ -114,6 +114,10 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
     <td colspan="2" valign="top"><strong>File diff at 130%</strong><br><a href="screenshots/web-font-size-diff.jpg"><img src="screenshots/web-font-size-diff.jpg" alt="Browser workbench showing the enlarged source diff for a fixture Python file and the Review panel" width="100%"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Check agent subscription quota</strong><br><a href="screenshots/agent-subscription-quota.jpg"><img src="screenshots/agent-subscription-quota.jpg" alt="Splash Web shows synthetic Claude Code subscription quota, reset times, and session context above the composer" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Check quota on a narrow screen</strong><br><a href="screenshots/agent-subscription-quota-mobile.jpg"><img src="screenshots/agent-subscription-quota-mobile.jpg" alt="The subscription quota panel in Splash Web at a mobile-sized browser viewport, using synthetic quota" width="220"></a></td>
+  </tr>
+  <tr>
     <td colspan="2" valign="top"><strong>Queue or steer while the agent works</strong><br><a href="screenshots/prompt-queue-workbench.jpg"><img src="screenshots/prompt-queue-workbench.jpg" alt="A fixture agent is working while three numbered messages wait above the composer, each with edit, withdraw and steer icons" width="100%"></a></td>
   </tr>
   <tr>

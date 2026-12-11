@@ -483,6 +483,16 @@ impl Sessions {
         })
     }
 
+    pub async fn account_quota(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::agents::quota::AccountQuota>> {
+        let record = self.record(id)?;
+        let agent = self.core.agent(&record.agent_id)?;
+        warm_env().await;
+        crate::agents::quota::read(agent.id, agent.cli, Path::new(&record.cwd)).await
+    }
+
     /// The transcript to render (the stored one if the agent hasn't run).
     pub async fn transcript(&self, id: &str) -> Result<TranscriptSnapshot> {
         let store = self.store().await?;

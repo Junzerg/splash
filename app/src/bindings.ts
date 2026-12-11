@@ -6,6 +6,11 @@ import { invoke, channel as rawChannel } from "@elyra/runtime";
 /** Any JSON value — `serde_json::Value` on the Rust side. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
+export type AccountQuota = {
+	windows: QuotaWindow[],
+	credits: string | null,
+};
+
 export type ActionsFilters = {
 	status: string,
 	branch: string,
@@ -445,6 +450,13 @@ export type QueuedPrompt = {
 	text: string,
 };
 
+export type QuotaWindow = {
+	label: string,
+	group: string | null,
+	remaining_percent: number,
+	resets_at: string | null,
+};
+
 export type RpcLine = {
 	session: string,
 	dir: Dir,
@@ -771,6 +783,12 @@ export const api = {
   },
   send_prompt(id: string, text: string): Promise<null> {
     return invoke("send_prompt", id, text);
+  },
+  session_account_quota(id: string): Promise<{
+	windows: QuotaWindow[],
+	credits: string | null,
+} | null> {
+    return invoke("session_account_quota", id);
   },
   session_git(id: string, refresh: boolean): Promise<GitInfo> {
     return invoke("session_git", id, refresh);

@@ -34,6 +34,26 @@ launch() {
 	exec "${SPLASH_E2E_FAKE_ACP:?}" "$fixture" --audit "$dir/$agent.audit.jsonl" --trace "$dir/$agent.sent.jsonl" $flags
 }
 
+quota_rpc() {
+	provider=$1
+	while IFS= read -r line; do
+		case "$provider:$line" in
+		codex:*initialize*'"id":"init"'* | codex:*'"id":"init"'*initialize*)
+			echo '{"id":"init","result":{}}' ;;
+		codex:*account/rateLimits/read*)
+			payload=$(cat "$dir/codex.quota.json")
+			printf '{"id":"quota","result":%s}\n' "$payload"
+			return ;;
+		claude:*'"subtype":"initialize"'*)
+			echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{}}}' ;;
+		claude:*'"subtype":"get_usage"'*)
+			payload=$(cat "$dir/claude.quota.json")
+			printf '{"type":"control_response","response":{"subtype":"success","request_id":"quota","response":%s}}\n' "$payload"
+			return ;;
+		esac
+	done
+}
+
 logged_out() { [ "$(cat "$dir/$1.auth" 2>/dev/null || true)" = logged_out ]; }
 
 has() {
@@ -59,6 +79,7 @@ npx)
 claude)
 	case "$*" in
 	--version) echo "2.1.0 (Claude Code)" ;;
+	--print\ *) quota_rpc claude ;;
 	"auth status")
 		if logged_out claude; then
 			echo '{"loggedIn":false}'
@@ -72,6 +93,7 @@ claude)
 codex)
 	case "$*" in
 	--version) echo "codex-cli 0.90.0" ;;
+	app-server\ *) quota_rpc codex ;;
 	"login status")
 		if logged_out codex; then
 			echo "Not logged in"
@@ -91,6 +113,7 @@ amp)
 agy)
 	case "$*" in
 	--version) echo "1.5.27" ;;
+	"usage --json") cat "$dir/antigravity.quota.json" ;;
 	acp) launch antigravity "$@" ;;
 	*) exit 2 ;;
 	esac
