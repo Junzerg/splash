@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { openExternal, showError } from "../../lib/system";
+  import { copyContent, openExternal, showError } from "../../lib/system";
   import { downloadAttachment } from "../../lib/attachments.svelte";
   import { currentId } from "../../lib/sessions.svelte";
   import { openTab } from "../../lib/tabs.svelte";
@@ -10,7 +10,9 @@
 
   // While a reply is still arriving, render it block by block (finished
   // blocks are cached; only the growing last one re-renders, healed).
-  let { text, streaming = false, session }: { text: string; streaming?: boolean; session?: string } = $props();
+  let { text, streaming = false, session, plainStrong = false }: {
+    text: string; streaming?: boolean; session?: string; plainStrong?: boolean;
+  } = $props();
   const blocks = $derived(streaming ? renderStreamingBlocks(text) : [renderMarkdown(text)]);
   const html = $derived(blocks.join(""));
   let root: HTMLDivElement | undefined = $state();
@@ -62,8 +64,37 @@
     if (id === currentId()) openTab({ kind: "file", path: filePath, line });
   }
 
+  function copyTable(table: HTMLTableElement) {
+    const plain: string[] = [];
+    const rich = document.createElement("table");
+    for (const row of table.rows) {
+      const outputRow = rich.insertRow();
+      const fields: string[] = [];
+      for (const cell of row.cells) {
+        const text = cell.innerText.trim();
+        const outputCell = document.createElement(cell.tagName === "TH" ? "th" : "td");
+        for (const [index, line] of text.split(/\r?\n/).entries()) {
+          if (index) outputCell.append(document.createElement("br"));
+          outputCell.append(line);
+        }
+        outputRow.append(outputCell);
+        fields.push(text.replace(/[\t\r\n]+/g, " "));
+      }
+      plain.push(fields.join("\t"));
+    }
+    void copyContent(plain.join("\n"), rich.outerHTML);
+  }
+
   function onclick(e: MouseEvent) {
     const target = e.target as HTMLElement;
+    const copy = target.closest<HTMLButtonElement>("button.markdown-copy");
+    if (copy) {
+      const table = copy.closest(".markdown-table")?.querySelector("table");
+      const code = copy.closest(".markdown-code")?.querySelector("pre > code");
+      if (table) copyTable(table);
+      else if (code) void copyContent(code.textContent ?? "");
+      return;
+    }
     // A diagram block's bar: Source shows the fence's text, Actual size stops
     // scaling a wide diagram down to the column.
     const button = target.closest<HTMLButtonElement>("button.mermaid-toggle, button.mermaid-size");
@@ -90,10 +121,11 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="md selectable" class:streaming bind:this={root} {onclick}>{#each blocks as block, i (i)}{@html block}{/each}</div>
+<div class="md selectable" class:streaming class:plainStrong bind:this={root} {onclick}>{#each blocks as block, i (i)}{@html block}{/each}</div>
 
 <style>
   .md { line-height: var(--lh-prose); overflow-wrap: anywhere; }
+  .md.plainStrong :global(:is(strong, b)) { font-weight: inherit; }
   .md :global(p) { max-inline-size: 72ch; margin: 0 0 0.85em; }
   .md :global(p:last-child), .md :global(ul:last-child), .md :global(ol:last-child), .md :global(pre:last-child) { margin-bottom: 0; }
   .md :global(:is(h1, h2, h3, h4, h5, h6)) { font-weight: var(--fw-semibold); line-height: var(--lh-tight); margin: 1.2em 0 0.5em; color: var(--text); }
@@ -107,9 +139,25 @@
   /* The font shorthand resets font-feature-settings: keep the body's ligatures-off, so `-->` reads as typed. */
   .md :global(code) { font: var(--fs-sm) var(--font-mono); font-feature-settings: inherit; background: var(--soft); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 4px; }
   .md :global(pre) { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; overflow-x: auto; margin: 0 0 0.7em; }
-  .md :global(.code-lang) {
-    position: absolute; top: 6px; right: 8px; font: var(--fs-2xs) var(--font-mono); color: var(--faint);
-    user-select: none; pointer-events: none;
+  .md :global(.markdown-code) { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  .md :global(.markdown-table) { width: fit-content; max-width: 100%; }
+  .md :global(.markdown-table > table) { margin: 0; }
+  .md :global(:is(.markdown-code, .markdown-table)) { margin: 0 0 0.7em; }
+  .md :global(:is(.markdown-code, .markdown-table):last-child) { margin-bottom: 0; }
+  .md :global(.markdown-block-bar) {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    min-height: var(--control-h); padding: 3px 6px 3px 10px;
+    font-size: var(--fs-xs); color: var(--text-2); user-select: none;
+  }
+  .md :global(.markdown-copy) {
+    display: inline-grid; place-items: center; flex: none; margin-inline-start: auto;
+    width: var(--control-h-sm); height: var(--control-h-sm); border-radius: var(--radius);
+    color: var(--text-2);
+  }
+  .md :global(.markdown-copy:is(:hover, :focus-visible)) { background: var(--hover); color: var(--text); }
+  .md :global(.markdown-code > pre) { margin: 0; border: 0; border-radius: 0; background: transparent; padding-top: 4px; }
+  @media (pointer: coarse) {
+    .md :global(.markdown-copy) { width: var(--control-h); height: var(--control-h); }
   }
   /* A caret after whatever arrived last. */
   .md.streaming > :global(:last-child)::after {

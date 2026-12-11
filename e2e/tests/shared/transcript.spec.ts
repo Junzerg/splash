@@ -17,10 +17,26 @@ test("a turn streams text and tools, then retitles the session from the prompt",
   await app.expectStatus("running");
   await expect(app.tools("read")).toHaveAttribute("data-status", "completed");
   await expect(app.turnEnds()).toHaveAttribute("data-stop-reason", "end_turn");
-  await expect(app.turnEnds()).toContainText(/ · \d/);
+  await expect(app.turnEnds()).toContainText(/Worked for \d/);
   await app.expectStatus("idle");
   await expect(app.title).toHaveText("What does subtract do?");
   await expect(app.sessionRow("What does subtract do?")).toBeVisible();
+});
+
+test("sent messages render only the lines the user typed", async ({ splash }) => {
+  const { app } = splash;
+  await app.newSession({ where: "in_place" });
+  for (const [index, text] of ["这是一行。", "第一行\n\n第三行"].entries()) {
+    await app.prompt(text);
+    const bubble = app.userBubble(index);
+    await expect(bubble).toBeVisible();
+    const lines = await bubble.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      return Math.round((element.clientHeight - padding) / parseFloat(style.lineHeight));
+    });
+    expect(lines).toBe(text.split("\n").length);
+  }
 });
 
 test("live transcript updates survive an older delayed snapshot", async ({ splash }) => {
@@ -85,6 +101,7 @@ test("thinking folds into a Thought once it finishes", async ({ splash }) => {
   await app.allowPermissions(2);
   await expect(app.turnEnds()).toBeVisible();
   const thought = app.thought(app.entries("thought").first());
+  await app.transcriptDisclosure("turn").click();
   await expect(thought.toggle).toHaveAttribute("data-open", "false");
   await expect(thought.text).toHaveCount(0);
   await thought.toggle.click();

@@ -61,8 +61,31 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
     <td colspan="2" valign="top"><strong>Sign in after expiry</strong><br><a href="screenshots/ios/ios-gateway-expired.png"><img src="screenshots/ios/ios-gateway-expired.png" alt="Native connection form showing an expired gateway session, a saved server token and Sign in again" width="240"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Waiting for the first action</strong><br><a href="screenshots/workbench/conversation-activity-thinking.jpg"><img src="screenshots/workbench/conversation-activity-thinking.jpg" alt="An isolated fixture conversation showing a plain Thinking line below the prompt" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Finished conversation with activity folded</strong><br><a href="screenshots/workbench/conversation-activity-collapsed.jpg"><img src="screenshots/workbench/conversation-activity-collapsed.jpg" alt="Fixture prompt aligned right, a single elapsed-time disclosure and the visible final reply" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Expand a Thought and file edit</strong><br><a href="screenshots/workbench/conversation-activity-expanded.jpg"><img src="screenshots/workbench/conversation-activity-expanded.jpg" alt="A completed fixture conversation with an expanded Thought in regular weight above an inline file diff" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Find text in a conversation</strong><br><a href="screenshots/workbench/conversation-activity-mobile-find.jpg"><img src="screenshots/workbench/conversation-activity-mobile-find.jpg" alt="A phone-width browser showing the find bar and highlighted matches in the visible fixture conversation" width="280"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Live action folded</strong><br><a href="screenshots/workbench/conversation-activity-running.jpg"><img src="screenshots/workbench/conversation-activity-running.jpg" alt="A fixture agent's progress message followed by one running command summary" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Live title updates with actions open</strong><br><a href="screenshots/workbench/conversation-activity-live-expanded.jpg"><img src="screenshots/workbench/conversation-activity-live-expanded.jpg" alt="The latest fixture progress title above the same open operation list, with stdout visible in the first shell panel" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Thought on a narrow screen</strong><br><a href="screenshots/workbench/conversation-thought-mobile.jpg"><img src="screenshots/workbench/conversation-thought-mobile.jpg" alt="A phone-width browser showing the expanded Thought wrapping beneath its label" width="280"></a></td>
+    <td width="50%" valign="top"><strong>Copy from a conversation</strong><br><a href="screenshots/workbench/conversation-copy-controls.jpg"><img src="screenshots/workbench/conversation-copy-controls.jpg" alt="An isolated fixture conversation with copy buttons on the expanded Shell, table and fenced code block" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Expand two activity groups</strong><br><a href="screenshots/workbench/conversation-activity-groups.jpg"><img src="screenshots/workbench/conversation-activity-groups.jpg" alt="An expanded shell result followed by a separate activity group with search and read rows" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Review a completed turn</strong><br><a href="screenshots/workbench/conversation-activity-completed.jpg"><img src="screenshots/workbench/conversation-activity-completed.jpg" alt="A completed fixture turn with two activity groups, a progress message and a single command opened directly above the final reply" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>Scroll long Shell output</strong><br><a href="screenshots/workbench/conversation-shell-output.jpg"><img src="screenshots/workbench/conversation-shell-output.jpg" alt="Fixture Shell card with a fixed command preview and copy button, a capped output area, and the success status inside the same card" width="620"></a></td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><strong>Hosted workbench in Dark</strong><br><a href="screenshots/workbench/web-workbench-dark.jpg"><img src="screenshots/workbench/web-workbench-dark.jpg" alt="Dark Splash web workbench with the host toolbar, project sidebar, bilingual fixture conversation and two changed files in Review" width="100%"></a></td>
-    <td width="50%" valign="top"><strong>Hosted workbench in Light</strong><br><a href="screenshots/workbench/web-workbench-light.jpg"><img src="screenshots/workbench/web-workbench-light.jpg" alt="Light Splash web workbench showing the same fixture conversation, plan, code changes and Review panel" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Hosted workbench in Light</strong><br><a href="screenshots/workbench/web-workbench-light.jpg"><img src="screenshots/workbench/web-workbench-light.jpg" alt="Light Splash web workbench showing the same bilingual fixture conversation and two changed files in Review" width="100%"></a></td>
   </tr>
   <tr>
     <td colspan="2" valign="top"><strong>Hosted workbench in a narrow browser</strong><br><a href="screenshots/workbench/web-workbench-mobile.jpg"><img src="screenshots/workbench/web-workbench-mobile.jpg" alt="Splash web workbench in a 390-pixel viewport with the host controls, fixture transcript and composer" width="280"></a></td>

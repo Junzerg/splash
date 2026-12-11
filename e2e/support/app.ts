@@ -382,6 +382,27 @@ export class App {
   entries(kind?: EntryKind) {
     return testId(this.transcript, "entry", kind ? { kind } : {});
   }
+  userBubble(index: number) {
+    return testId(this.entries("user").nth(index), "entry-user-bubble");
+  }
+  transcriptDisclosure(kind: "turn" | "running" | "activity" | "plan" | "thoughts") {
+    return testId(this.transcript, "transcript-disclosure", { kind });
+  }
+  async openTurnActivity() {
+    const turn = this.transcriptDisclosure("turn").last();
+    await expect(turn).toBeVisible();
+    if (await turn.getAttribute("aria-expanded") !== "true") await turn.click();
+    for (const group of await this.transcriptDisclosure("activity").all()) {
+      if (await group.isVisible() && await group.getAttribute("aria-expanded") !== "true") await group.click();
+    }
+  }
+  get transcriptFind() {
+    return {
+      open: testId(this.page, "transcript-find-open"),
+      query: testId(this.page, "transcript-find-query"),
+      count: testId(this.page, "transcript-find-count"),
+    };
+  }
   /** The entry the URL points at (a library search hit). */
   get matchedEntry() {
     return testId(this.transcript, "entry", { matched: "true" });
@@ -412,6 +433,9 @@ export class App {
   /** Tool calls, all or of one ACP kind (`read`, `edit`, `execute`…). */
   tools(kind?: string) {
     return testId(this.transcript, "tool", kind ? { "tool-kind": kind } : {});
+  }
+  toolsByStatus(status: string) {
+    return testId(this.transcript, "tool", { status });
   }
 
   /** Diagram blocks (```mermaid fences) in the transcript; `data-status` is
@@ -446,6 +470,31 @@ export class App {
   /** A tool call's diffs; `data-path` is the file, `data-new` marks a new one. */
   toolDiffs(tool: Locator) {
     return testId(tool, "tool-diff");
+  }
+  toolHead(tool: Locator) {
+    return testId(tool, "tool-head");
+  }
+
+  toolChangeCount(tool: Locator) {
+    return testId(tool, "tool-change-count");
+  }
+  copyShell(tool: Locator) {
+    return testId(tool, "tool-copy-shell");
+  }
+  shellCommand(tool: Locator) {
+    return testId(tool, "tool-command");
+  }
+  shellOutput(tool: Locator) {
+    return testId(tool, "tool-shell-output");
+  }
+  shellStatus(tool: Locator) {
+    return testId(tool, "tool-shell-status");
+  }
+  toolOutput(tool: Locator) {
+    return testId(tool, "tool-output");
+  }
+  copyMarkdown(kind: "code" | "table") {
+    return testId(this.transcript, "markdown-copy", { kind });
   }
   /** "diff" on a tool call with one diff, which opens it in a diff tab. */
   toolDiffOpen(tool: Locator) {

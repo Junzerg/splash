@@ -310,6 +310,8 @@ impl Transcript {
             "tool_call" => {
                 self.close_open();
                 let id = str_at(update, "toolCallId");
+                let mut output = None;
+                update_tool_output(&mut output, update);
                 let entry = Entry::Tool {
                     id: id.clone(),
                     title: str_or(update, "title", "tool"),
@@ -318,7 +320,7 @@ impl Transcript {
                     locations: locations(update),
                     content: content(update),
                     input: update.get("rawInput").and_then(summarize_input),
-                    output: update.get("rawOutput").and_then(output_text),
+                    output,
                 };
                 // Tool ids identify an in-flight call, not a historical entry.
                 // Some adapters restart their local counter for each turn; a
@@ -377,9 +379,7 @@ impl Transcript {
                     if let Some(s) = update.get("rawInput").and_then(summarize_input) {
                         *input = Some(s);
                     }
-                    if let Some(s) = update.get("rawOutput").and_then(output_text) {
-                        *output = Some(s);
-                    }
+                    update_tool_output(output, update);
                 }
                 self.touch(i);
             }
@@ -846,6 +846,41 @@ fn output_text(v: &Value) -> Option<String> {
     (!text.is_empty()).then(|| truncate(&text, MAX_OUTPUT))
 }
 
+fn update_tool_output(output: &mut Option<String>, update: &Value) {
+    if let Some(delta) = update["_meta"]["terminal_output_delta"]["data"]
+        .as_str()
+        .filter(|delta| !delta.is_empty())
+    {
+        let text = output.get_or_insert_with(String::new);
+        // Once truncated, keep the same bounded prefix for subsequent chunks.
+        if text.len() <= MAX_OUTPUT {
+            let remaining = MAX_OUTPUT - text.len();
+            let mut end = remaining.min(delta.len());
+            while !delta.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.push_str(&delta[..end]);
+            if end < delta.len() {
+                text.push_str("\n… (output truncated)");
+            }
+        }
+        return;
+    }
+    if let Some(raw) = update.get("rawOutput") {
+        // Codex can follow command output with an exit-code-only result.
+        if output.is_some()
+            && raw
+                .as_object()
+                .is_some_and(|object| object.len() == 1 && object.contains_key("exit_code"))
+        {
+            return;
+        }
+        if let Some(text) = output_text(raw) {
+            *output = Some(text);
+        }
+    }
+}
+
 pub fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
@@ -932,6 +967,42 @@ mod tests {
             &transcript.entries()[1],
             Entry::Tool { status, .. } if status == "failed"
         ));
+    }
+
+    #[test]
+    fn terminal_output_deltas_append_and_survive_an_exit_code_update() {
+        let mut transcript = Transcript::new();
+        transcript.begin_turn("check stdout");
+        for (event, delta) in [("tool_call", "first"), ("tool_call_update", "\nlast\n")] {
+            transcript.apply(&serde_json::json!({
+                "sessionUpdate": event,
+                "toolCallId": "shell",
+                "_meta": { "terminal_output_delta": { "terminal_id": "shell", "data": delta }},
+            }));
+        }
+        transcript.apply(&serde_json::json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "shell",
+            "status": "completed",
+            "rawOutput": { "exit_code": 0 },
+        }));
+        assert!(matches!(
+            &transcript.entries()[1],
+            Entry::Tool { output: Some(output), status, .. }
+                if output == "first\nlast\n" && status == "completed"
+        ));
+    }
+
+    #[test]
+    fn terminal_output_keeps_a_bounded_utf8_prefix() {
+        let mut output = Some("a".repeat(MAX_OUTPUT - 1));
+        let update = serde_json::json!({"_meta": {"terminal_output_delta": {"data": "📝"}}});
+        update_tool_output(&mut output, &update);
+        update_tool_output(&mut output, &update);
+        assert_eq!(
+            output.unwrap(),
+            format!("{}\n… (output truncated)", "a".repeat(MAX_OUTPUT - 1))
+        );
     }
 
     #[test]

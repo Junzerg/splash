@@ -11,33 +11,43 @@ const STATUS = "**/__cmd/workspace_status";
 const isStatus = (r: Request) => r.url().includes("/__cmd/workspace_status");
 const EXPLAINED = "\n# Explain subtraction in the calculation demo.\n";
 
-/** Once no status read is running and none has started for a moment, so a
- *  read that arrives next was asked for by what the test did meanwhile. */
-async function settled(page: Page) {
-  let running = 0;
-  let last = Date.now();
-  const started = (r: Request) => { if (isStatus(r)) { running++; last = Date.now(); } };
-  const ended = (r: Request) => { if (isStatus(r)) { running--; last = Date.now(); } };
+/** Subscribe before opening the session, so a read that's already in flight
+ *  when the test begins waiting still counts. */
+function watchStatusReads(page: Page) {
+  const running = new Set<Request>();
+  let last = performance.now();
+  const started = (request: Request) => {
+    if (!isStatus(request)) return;
+    running.add(request);
+    last = performance.now();
+  };
+  const ended = (request: Request) => {
+    if (running.delete(request)) last = performance.now();
+  };
   page.on("request", started);
   page.on("requestfinished", ended);
   page.on("requestfailed", ended);
-  try {
-    await expect.poll(() => running === 0 && Date.now() - last > 300, { timeout: 10_000 }).toBe(true);
-  } finally {
-    page.off("request", started);
-    page.off("requestfinished", ended);
-    page.off("requestfailed", ended);
-  }
+  return async function waitForIdle() {
+    try {
+      await expect.poll(() => running.size === 0 && performance.now() - last > 300).toBe(true);
+    } finally {
+      page.off("request", started);
+      page.off("requestfinished", ended);
+      page.off("requestfailed", ended);
+    }
+  };
 }
 
 test("the review reads the folder when asked, not when its files change", async ({ splash }) => {
   const { app, page, world, harness } = splash;
   const bench = new Workbench(page);
+  const waitForStatusIdle = watchStatusReads(page);
   await app.newSession({ where: "in_place" });
   await app.prompt("What does subtract do?");
+  await app.expectStatus("idle");
   await app.sideTab("review").click();
   await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
-  await settled(page);
+  await waitForStatusIdle();
 
   // A file changing on disk starts no read, so a busy folder costs nothing.
   const automatic = page.waitForRequest(STATUS, { timeout: 1_800 });
@@ -187,10 +197,11 @@ test("the review reads the folder when the agent's turn ends", async ({ splash }
   const { app, page, world } = splash;
   world.agents.fixture("claude", "pool/read.jsonl");
   const bench = new Workbench(page);
+  const waitForStatusIdle = watchStatusReads(page);
   await app.newSession({ where: "in_place" });
   await app.sideTab("review").click();
   await expect(bench.noChanges).toHaveAttribute("data-loading", "false");
-  await settled(page);
+  await waitForStatusIdle();
   await app.send("Find calc.py");
 
   // The folder changes while the agent waits for a permission. Nothing reads
@@ -239,6 +250,12 @@ test("the review shows the response and the tools that failed", async ({ splash 
   await app.send("Find calc.py");
   await app.allowPermissions(2);
   await expect(app.turnEnds()).toBeVisible();
+
+  const failed = app.toolsByStatus("failed");
+  await expect(failed).toHaveCount(1);
+  await expect(failed).toBeHidden();
+  await app.openTurnActivity();
+  await expect(failed).toBeVisible();
 
   // Finishing selects the Review tab.
   await expect(app.sideTab("review")).toHaveAttribute("aria-selected", "true");

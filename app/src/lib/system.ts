@@ -33,6 +33,24 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/** Copy a visible content block, with rich text when the client accepts it. */
+export async function copyContent(text: string, html?: string) {
+  if (html && navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "text/html": new Blob([html], { type: "text/html" }),
+      })]);
+      toast("Copied", { duration: 1500 });
+      return;
+    } catch {
+      // Use the plain text clipboard when rich data is unavailable.
+    }
+  }
+  if (await copyText(text)) toast("Copied", { duration: 1500 });
+  else showError("Could not copy to the clipboard.");
+}
+
 export async function notifyUser(title: string, body: string) {
   if (serverMode) {
     // Only use a previously granted permission. No surprise browser prompts.

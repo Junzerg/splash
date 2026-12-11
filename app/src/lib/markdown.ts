@@ -1,9 +1,15 @@
 // Markdown for agent messages: GitHub-flavoured and sanitized. A finished ```mermaid fence becomes a
 // diagram block that lib/mermaid.ts draws once it is in the DOM.
 import DOMPurify from "dompurify";
-import { Marked } from "marked";
+import { Marked, Renderer } from "marked";
 import remend from "remend";
 import { highlightCode, languageForTag } from "./highlight";
+import { ICONS } from "./icons";
+
+function copyButton(kind: "table" | "code") {
+  return `<button type="button" class="plain markdown-copy" data-testid="markdown-copy" data-kind="${kind}" aria-label="Copy ${kind}" title="Copy ${kind}">` +
+    `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="${ICONS.copy}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
+}
 
 const marked = new Marked({
   gfm: true,
@@ -19,8 +25,12 @@ const marked = new Marked({
     code({ text, lang, raw }) {
       if (isMermaid(lang) && fenceClosed(raw) && text.trim()) return diagramBlock(text);
       const known = languageForTag(lang);
-      const label = known ? `<span class="code-lang">${known}</span>` : "";
-      return `<pre class="syntax">${label}<code>${highlightCode(text, lang)}</code></pre>\n`;
+      return `<div class="markdown-code"><div class="markdown-block-bar"><span>${known || "Plain text"}</span>${copyButton("code")}</div>` +
+        `<pre class="syntax"><code>${highlightCode(text, lang)}</code></pre></div>\n`;
+    },
+    table(token) {
+      return `<div class="markdown-table"><div class="markdown-block-bar">${copyButton("table")}</div>` +
+        `${Renderer.prototype.table.call(this, token)}</div>\n`;
     },
   },
 });

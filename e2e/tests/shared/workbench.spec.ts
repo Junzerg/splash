@@ -22,11 +22,17 @@ test.describe("an agent that plans and edits", () => {
     // Each plan update replaces the plan.
     await expect(app.entries("plan")).toHaveCount(1);
     await expect(app.entries("plan")).toContainText("Plan 2/3");
+    await app.openTurnActivity();
+    await expect(app.planItems("in_progress")).toBeHidden();
+    await app.transcriptDisclosure("plan").click();
     await expect(app.planItems("completed")).toHaveText(["Read calc.py", "Add multiply to calc.py"]);
+    await expect(app.planItems("in_progress")).toBeVisible();
     await expect(app.planItems("in_progress")).toHaveText("Run the tests");
 
-    // Completed edits open with their diff; a created file is marked new.
+    // Each edit exposes its diff when expanded; a created file is marked new.
     const [edit, created] = [app.tools("edit").first(), app.tools("edit").last()];
+    await app.toolHead(edit).click();
+    await app.toolHead(created).click();
     await expect(app.toolDiffs(edit)).toHaveAttribute("data-path", join(cwd, "calc.py"));
     await expect(app.toolDiffs(created)).toHaveAttribute("data-path", join(cwd, "test_calc.py"));
     await expect(app.toolDiffs(created)).toHaveAttribute("data-new", "true");
@@ -80,6 +86,7 @@ test.describe("an agent that plans and edits", () => {
     const { cwd } = db.session(id)!;
 
     const edit = app.tools("edit").first();
+    await app.openTurnActivity();
     await app.toolDiffOpen(edit).click();
     await expect(app.sessionTab("diff", join(cwd, "calc.py"))).toHaveAttribute("aria-selected", "true");
 

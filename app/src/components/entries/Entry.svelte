@@ -12,13 +12,16 @@
   import { duration } from "../../lib/format";
   import type { Entry, SessionView } from "../../bindings";
 
-  let { entry, session }: { entry: Entry; session: Pick<SessionView, "id" | "cwd" | "status"> } = $props();
+  let { entry, session, inActivity = false, toolCaption }: {
+    entry: Entry; session: Pick<SessionView, "id" | "cwd" | "status">; inActivity?: boolean; toolCaption?: string;
+  } = $props();
   let open = $state(false);
+  let thoughtOpen = $state<boolean>();
 </script>
 
 {#if entry.kind === "user"}
-  <div class="user selectable">
-    {#if entry.text}<div>{entry.text}</div>{/if}
+  <div class="user selectable" data-testid="entry-user-bubble">
+    {#if entry.text}<div class="user-text">{entry.text}</div>{/if}
     {#if entry.attachments?.length}
       <div class="attachments">
         {#each entry.attachments as file (file.id)}
@@ -32,14 +35,17 @@
     <Markdown text={entry.text} streaming={entry.streaming} session={session.id} />
   </div>
 {:else if entry.kind === "thought"}
-  {@const shown = open || entry.streaming}
+  {@const shown = thoughtOpen ?? entry.streaming}
   <div class="thought">
-    <Disclosure data-testid="thought-toggle" data-open={shown} class="thought-head" open={shown} ontoggle={() => (open = !open)}>
+    <Disclosure data-testid="thought-toggle" data-open={shown} class="thought-head" open={shown} ontoggle={() => (thoughtOpen = !shown)}>
       {#snippet head()}
-        <span class="thought-label">{entry.streaming ? "Thinking…" : "Thought"}<Chevron open={shown} /></span>
-        {#if !shown}<span class="thought-preview">{entry.text.slice(0, 160).replace(/\s+/g, " ")}</span>{/if}
+        <span class="thought-icon"><Icon name="activity" size={15} /></span>
+        <span class="thought-label">{entry.streaming ? "Thinking…" : "Thought"}</span>
+        <Chevron open={shown} size={13} />
       {/snippet}
-      <div class="thought-text selectable" data-testid="thought-text">{entry.text}</div>
+      <div class="thought-text" data-testid="thought-text">
+        <Markdown text={entry.text} streaming={entry.streaming} session={session.id} plainStrong />
+      </div>
     </Disclosure>
   </div>
 {:else if entry.kind === "notice"}
@@ -55,7 +61,7 @@
     </Disclosure>
   </div>
 {:else if entry.kind === "tool"}
-  <ToolCall {entry} cwd={session.cwd} />
+  <ToolCall {entry} cwd={session.cwd} expandEdits={!inActivity} compact={inActivity} caption={toolCaption} />
 {:else if entry.kind === "plan"}
   <PlanView items={entry.items} />
 {:else if entry.kind === "permission"}
@@ -79,23 +85,29 @@
 
 <style>
   .user {
-    margin: 22px 0 16px; padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
+    width: fit-content; max-width: min(82%, 68ch); min-width: 0;
+    margin: 22px 0 16px auto; padding: 10px 14px;
     background: var(--soft); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); color: var(--text);
     font-size: var(--fs-md); line-height: var(--lh-prose);
   }
+  .user-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .attachments { display: flex; flex-wrap: wrap; gap: 6px; }
-  .user > div + .attachments { margin-top: 8px; }
+  .user-text + .attachments { margin-top: 8px; }
   .user:first-child { margin-top: 0; }
   .agent { margin: 14px 0; font-size: var(--fs-md); }
+  @media (max-width: 600px) { .user { max-width: 92%; } }
   .thought {
-    display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 8px 0; color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-prose);
+    --thought-label-inset: 29px;
+    margin: 6px 0; color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-prose);
   }
-  .thought :global(.thought-head) { flex-direction: column; gap: 2px; border-radius: var(--radius-sm); }
-  .thought :global(.thought-head:is(:hover, :focus-visible)) { color: var(--text-2); }
-  /* Takes the head's colour, so it lights up with it. */
-  .thought-label { display: inline-flex; align-items: center; gap: 4px; font-weight: var(--fw-medium); }
-  .thought-text { white-space: pre-wrap; }
-  .thought-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thought :global(.thought-head) {
+    align-items: center; gap: 8px; min-height: var(--control-h); padding: 2px 6px;
+    border-radius: var(--radius); text-align: start; color: var(--text-2);
+  }
+  .thought :global(.thought-head:is(:hover, :focus-visible)) { background: var(--row-hover); color: var(--text); }
+  .thought-icon { display: inline-flex; flex: none; }
+  .thought-label { flex: 1; }
+  .thought-text { margin: 0 6px 4px var(--thought-label-inset); color: var(--text-2); }
   .notice { display: block; width: 100%; margin: 6px 0; }
   .notice :global(.notice-head) { align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); border-radius: var(--radius-sm); }
   .notice :global(.notice-head:is(:hover, :focus-visible)) { color: var(--text-2); }
