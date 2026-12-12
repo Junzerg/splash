@@ -28,6 +28,12 @@ booted manually for the task and verify it is no longer running. Use the owner's
 iPhone only for acceptance or debugging that requires their participation.
 Upload for TestFlight internal testing after the owner accepts the build.
 
+## After the current iPhone milestone
+
+Once the owner accepts the current iOS app, follow the [remote development
+trial](docs/remote-development.md) for the first Alpha-Climber software iteration
+from an iPhone. This trial adds no requirements to the current iOS milestone.
+
 ## Test ids
 
 Browser tests find elements by test id, not by visible text or CSS classes, so
