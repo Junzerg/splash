@@ -62,7 +62,7 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>Waiting for the first action</strong><br><a href="screenshots/workbench/conversation-activity-thinking.jpg"><img src="screenshots/workbench/conversation-activity-thinking.jpg" alt="An isolated fixture conversation showing a plain Thinking line below the prompt" width="100%"></a></td>
-    <td width="50%" valign="top"><strong>Finished conversation with activity folded</strong><br><a href="screenshots/workbench/conversation-activity-collapsed.jpg"><img src="screenshots/workbench/conversation-activity-collapsed.jpg" alt="Fixture prompt aligned right, a single elapsed-time disclosure and the visible final reply" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Finished conversation with activity folded</strong><br><a href="screenshots/workbench/conversation-activity-collapsed.jpg"><img src="screenshots/workbench/conversation-activity-collapsed.jpg" alt="A synthetic turn with activity folded, the plan visible at two of three steps and the final reply below" width="100%"></a></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>Expand a Thought and file edit</strong><br><a href="screenshots/workbench/conversation-activity-expanded.jpg"><img src="screenshots/workbench/conversation-activity-expanded.jpg" alt="A completed fixture conversation with an expanded Thought in regular weight above an inline file diff" width="100%"></a></td>
@@ -152,6 +152,35 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
   </tr>
   <tr>
     <td colspan="2" valign="top"><strong>Open the original image</strong><br><a href="screenshots/workbench/chat-attachment-preview.jpg"><img src="screenshots/workbench/chat-attachment-preview.jpg" alt="The original attachment opened over the conversation with fit and download controls" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2">The fare review below uses real Antigravity and Claude Code sessions in Chromium on macOS with an isolated Splash Server and synthetic source files. The calculator goal examples use fixture agents.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Antigravity progress</strong><br><a href="screenshots/session-agy-plan.png"><img src="screenshots/session-agy-plan.png" alt="Antigravity has completed four of five steps in a test coverage review" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Completed review</strong><br><a href="screenshots/session-agy-completed.png"><img src="screenshots/session-agy-completed.png" alt="All five steps folded above the final three coverage gaps" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Claude Code before reload</strong><br><a href="screenshots/session-claude-before.png"><img src="screenshots/session-claude-before.png" alt="Claude Code goal showing 15 seconds after the review" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>After reload and <a href="screenshots/session-claude-return.png">switching sessions</a></strong><br><a href="screenshots/session-claude-reload.png"><img src="screenshots/session-claude-reload.png" alt="The same goal still shows 15 seconds after a browser reload" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>Follow a goal and its live plan</strong><br><a href="screenshots/session-goal.jpg"><img src="screenshots/session-goal.jpg" alt="A synthetic calculator session in splash-web with three plan steps, a target in the sidebar and a goal above the composer" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Edit the goal</strong><br><a href="screenshots/session-goal-edit.jpg"><img src="screenshots/session-goal-edit.jpg" alt="A paused fixture goal with a multiline edit, reset and save controls" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Review completed steps</strong><br><a href="screenshots/session-goal-complete.jpg"><img src="screenshots/session-goal-complete.jpg" alt="Three checked steps and a completed goal with fixture token usage" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Pause a goal</strong><br><a href="screenshots/session-goal-paused.jpg"><img src="screenshots/session-goal-paused.jpg" alt="Browser on macOS with a synthetic calculator goal paused at 1m 9s while the fixture turn stays open" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Resume the same goal</strong><br><a href="screenshots/session-goal-resumed.jpg"><img src="screenshots/session-goal-resumed.jpg" alt="The same isolated web session after a ten-second pause with the clock continuing at 1m 10s" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><strong>Resume with a clarification</strong><br><a href="screenshots/session-goal-resume.jpg"><img src="screenshots/session-goal-resume.jpg" alt="A blocked synthetic calculator goal in splash-web with an unsent clarification and a separate Resume and send button" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Continue after editing a blocked goal</strong><br><a href="screenshots/session-goal-continuation.jpg"><img src="screenshots/session-goal-continuation.jpg" alt="A simulated Codex continuation running calculator tests with a live checklist and stop control" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Read the result</strong><br><a href="screenshots/session-goal-finished.jpg"><img src="screenshots/session-goal-finished.jpg" alt="The fixture's formatted test result, completed checklist and collapsed goal above the composer" width="100%"></a></td>
   </tr>
   <tr>
     <td colspan="2" valign="top"><strong>Queue or steer while the agent works</strong><br><a href="screenshots/workbench/prompt-queue-workbench.jpg"><img src="screenshots/workbench/prompt-queue-workbench.jpg" alt="A fixture agent is working while three numbered messages wait above the composer, each with edit, withdraw and steer icons" width="100%"></a></td>
@@ -620,6 +649,9 @@ future work; they are not needed for the server-over-SSH setup above.
 
 - **Sessions.** In place or in a worktree on a `splash/…` branch. Archiving or deleting removes the worktree and keeps the branch. Both require an explicit discard confirmation if there are uncommitted changes; deleting also removes the transcript.
 - **Transcript.** Markdown with syntax highlighting, ```` ```mermaid ```` fences drawn as diagrams (ELK layout, the app's colours, source a click away, invalid ones left as code), collapsible thinking, tool calls with status and diffs, plans as checklists, and permission requests answered with the 1–9 keys.
+- **Goals and plans.** Send `/goal` followed by an objective in a connected Codex or Claude Code session. When the adapter reports a goal through the JetBrains AIR extension, select the target above the composer to read it and see any reported usage. The adapter determines whether you can edit, pause, resume or delete the goal. Reconnect cached sessions to receive current goal updates. When Codex reports an automatic turn, Splash shows the running state and stop control, estimates elapsed time between usage updates and displays the reply in the conversation. Expand a completed goal to reach its controls.
+- **Resuming a blocked Codex goal.** If the model is unavailable, select a supported one. Use the play button to resume unchanged. To add instructions, type a plain text message and choose **Resume &amp; send**. This appends the text to the objective in one update. Enter still sends a normal message. Splash tracks active time in the live session, excluding idle, paused and blocked intervals. The estimate survives reloads and session switches while the session stays connected. Expand the goal to see any time the agent reported.
+- **Plan steps.** Splash enables the native `update_plan` tool for new Codex adapter processes by default, respecting explicit settings in `CODEX_CONFIG`. Agents can send a checklist independently of a goal. Live steps appear above the composer and remain in the transcript after the turn ends. Antigravity’s successful `update_steps` calls also populate this checklist. A standard ACP plan takes precedence for that turn.
 - **Agent controls.** Model, mode and effort pickers when the agent offers them, slash-command completion, and context and cost readouts when the agent reports them.
 - **GitHub.** A triage view across personal and organization repositories, with repository/owner filters, issues, PRs, branches, recent activity and discussions. Git remotes connect items to local projects and sessions; additional projects can be linked manually. Create issues in any accessible repository with a Markdown editor and preview.
 - **Actions.** Cross-repository workflow runs, filters, workflow catalog, attempt details, job steps and searchable log previews.
@@ -811,7 +843,7 @@ Splash does not install agents or sign in to them. Install and authenticate each
 | Agent | Launch command |
 |---|---|
 | Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@0.113.0` |
-| Codex | `npx -y @agentclientprotocol/codex-acp@2.12.1` |
+| Codex | `npx -y @agentclientprotocol/codex-acp@2.14.0` |
 | Glue | `glue acp` |
 | Antigravity | `agy acp` |
 | Amp | `npx -y amp-acp@0.13.0` |
@@ -831,6 +863,8 @@ Splash does not install agents or sign in to them. Install and authenticate each
 | Pi | `npx -y pi-acp@0.0.35` |
 | Pool | `pool acp` |
 | Vibe | `vibe-acp` |
+
+The Codex adapter honors an explicit `CODEX_PATH`. Otherwise Splash selects a host Codex CLI at version 0.177.0 or newer when available and leaves the adapter on its bundled CLI for older or undetected versions. When a Codex session offers collaboration modes, Splash reapplies the current mode before starting or resuming an idle goal so the thread uses the selected model.
 
 </details>
 

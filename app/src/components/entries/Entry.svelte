@@ -63,7 +63,7 @@
 {:else if entry.kind === "tool"}
   <ToolCall {entry} cwd={session.cwd} expandEdits={!inActivity} compact={inActivity} caption={toolCaption} />
 {:else if entry.kind === "plan"}
-  <PlanView items={entry.items} />
+  {#if entry.items.length}<PlanView items={entry.items} />{/if}
 {:else if entry.kind === "permission"}
   <PermissionCard entry={!entry.resolution && session.status !== "awaiting_permission" ? { ...entry, resolution: "cancelled" } : entry} session={session.id} cwd={session.cwd} />
 {:else if entry.kind === "question"}

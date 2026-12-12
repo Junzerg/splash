@@ -124,6 +124,14 @@
     return () => observer.disconnect();
   });
 
+  const pinnedPlan = $derived.by(() => {
+    const turn = turns.at(-1);
+    if (!turn || turn.end || !["running", "awaiting_permission"].includes(session.status)) return;
+    for (const row of turn.rows) {
+      if (row.kind === "entry" && row.item.entry.kind === "plan" && row.item.entry.items.length) return row.item;
+    }
+  });
+
   const agentName = $derived(agentById(session.agent_id)?.name ?? session.agent_id);
   // Nothing said yet: only agent notices or dividers (a new session starting
   // up) still get the centred empty or starting screen, notices above it.
@@ -189,8 +197,9 @@
           {#if row.kind === "entry"}
             {@const kind = row.item.entry.kind}
             {@const standaloneThought = live && kind === "thought" && row.item.index !== app.focusEntry}
-            {@const initialPlan = live && latestActivity < 0 && kind === "plan"}
-            {@render renderEntry(row.item, { hidden: standaloneThought || (row.detail && !showDetail && !initialPlan) })}
+            {#if row.item !== pinnedPlan}
+              {@render renderEntry(row.item, { hidden: standaloneThought || (row.detail && !showDetail) })}
+            {/if}
           {:else}
             {@const groupKey = `activity-${row.items[0].index}`}
             {@const groupOpen = disclosures[groupKey] ?? activityIncludes(row, app.focusEntry)}
@@ -254,7 +263,16 @@
   </div>
 </div>
 
+{#if pinnedPlan}
+  {#key session.id}
+    <div class="pinned-plan" data-testid="session-plan">{@render renderEntry(pinnedPlan)}</div>
+  {/key}
+{/if}
+
 <style>
+  .pinned-plan { width: 100%; max-width: var(--chat-width); margin: 0 auto; padding: 0 var(--chat-gutter); flex: none; }
+  .pinned-plan :global(ul) { max-height: 18vh; overflow-y: auto; }
+
   /* Chat focus is quiet: you tab through a lot here. Everything inside gets a
      1px tinted outline plus a faint accent wash layered over its own
      background (so buttons and code blocks keep their colours); the scroller

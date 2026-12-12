@@ -441,6 +441,19 @@ async fn steer_prompt(ctx: Ctx, id: String, text: String) -> elyra::Result<Steer
 }
 
 #[command]
+async fn control_goal(
+    ctx: Ctx,
+    id: String,
+    action: crate::acp::goal::GoalAction,
+    objective: Option<String>,
+) -> elyra::Result<()> {
+    Ok(ctx
+        .get::<Sessions>()
+        .control_goal(&id, action, objective)
+        .await?)
+}
+
+#[command]
 async fn cancel(ctx: Ctx, id: String) -> elyra::Result<()> {
     Ok(ctx.get::<Sessions>().cancel(&id).await?)
 }
@@ -749,6 +762,7 @@ pub fn build_with_sessions(
             read_attachment,
             update_prompt_queue,
             steer_prompt,
+            control_goal,
             cancel,
             resolve_permission,
             resolve_question,

@@ -56,7 +56,7 @@ pub const AGENTS: &[AgentSpec] = &[
         name: "Codex",
         cli: "codex",
         program: "npx",
-        args: &["-y", "@agentclientprotocol/codex-acp@2.12.1"],
+        args: &["-y", "@agentclientprotocol/codex-acp@2.14.0"],
         env: &[],
         transport: Transport::Adapter,
         experimental: false,

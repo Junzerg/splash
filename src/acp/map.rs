@@ -131,6 +131,7 @@ pub fn settle_interrupted_entry(entry: &mut Entry) -> bool {
 #[derive(Debug, Default, PartialEq)]
 pub struct Effects {
     pub meta_changed: bool,
+    pub goal_updated: bool,
     /// Something on disk probably changed (a tool finished).
     pub workspace_dirty: bool,
 }
@@ -153,6 +154,9 @@ pub struct Transcript {
     unsaved: BTreeSet<usize>,
     /// Where the current turn began (for replacing its plan).
     turn_start: usize,
+    pub(crate) antigravity: bool,
+    standard_plan: bool,
+    pending_steps: HashMap<String, Vec<PlanItem>>,
     /// Between `begin_turn` and `end_turn`; output outside a turn is a notice.
     turn_active: bool,
     pub meta: SessionMeta,
@@ -235,10 +239,21 @@ impl Transcript {
     }
 
     pub fn begin_user_turn(&mut self, entry: Entry) {
+        self.begin_agent_turn();
+        self.push(entry);
+    }
+
+    /// A Codex goal can start another turn without a user message.
+    pub fn begin_agent_turn(&mut self) {
         self.close_open();
         self.turn_start = self.entries.len();
+        self.standard_plan = false;
+        self.pending_steps.clear();
         self.turn_active = true;
-        self.push(entry);
+    }
+
+    pub fn turn_active(&self) -> bool {
+        self.turn_active
     }
 
     pub fn user_message(&mut self, prompt: &str) {
@@ -298,6 +313,67 @@ impl Transcript {
         }
     }
 
+    fn replace_plan(&mut self, items: Vec<PlanItem>) {
+        let existing = (self.turn_start..self.entries.len())
+            .rev()
+            .find(|&i| matches!(self.entries[i], Entry::Plan { .. }));
+        match existing {
+            Some(i) => {
+                self.entries[i] = Entry::Plan { items };
+                self.touch(i);
+            }
+            None => {
+                self.push(Entry::Plan { items });
+            }
+        }
+    }
+
+    // Read the full input before the transcript's display summary truncates it.
+    // Keep the tool record, but publish only successful, complete snapshots.
+    fn observe_steps(&mut self, update: &Value, index: usize) {
+        if !self.antigravity || self.standard_plan {
+            return;
+        }
+        let Entry::Tool {
+            id, title, status, ..
+        } = &self.entries[index]
+        else {
+            return;
+        };
+        if id.is_empty() || title != "Run update_steps" || status == "failed" {
+            self.pending_steps.remove(id);
+            return;
+        }
+        if let Some(input) = update.get("rawInput").filter(|v| !v.is_null()) {
+            self.pending_steps.remove(id);
+            let Some(steps) = input["steps"].as_array().filter(|s| !s.is_empty()) else {
+                return;
+            };
+            let mut items = Vec::new();
+            for step in steps {
+                let Some(title) = step["title"].as_str().filter(|t| !t.trim().is_empty()) else {
+                    return;
+                };
+                let status = match step["status"].as_str() {
+                    Some("done") => "completed",
+                    Some(s @ ("pending" | "in_progress")) => s,
+                    _ => return,
+                };
+                items.push(PlanItem {
+                    content: title.to_owned(),
+                    priority: "medium".into(),
+                    status: status.into(),
+                });
+            }
+            self.pending_steps.insert(id.clone(), items);
+        }
+        if status == "completed" {
+            if let Some(items) = self.pending_steps.remove(id) {
+                self.replace_plan(items);
+            }
+        }
+    }
+
     /// Apply the `update` object of a `session/update` notification.
     pub fn apply(&mut self, update: &Value) -> Effects {
         let mut fx = Effects::default();
@@ -325,16 +401,20 @@ impl Transcript {
                 // Tool ids identify an in-flight call, not a historical entry.
                 // Some adapters restart their local counter for each turn; a
                 // new call with that id must not rewrite the earlier turn.
-                match self.current_tool(&id) {
+                self.pending_steps.remove(&id);
+                let index = match self.current_tool(&id) {
                     Some(i) => {
                         self.entries[i] = entry;
                         self.touch(i);
+                        i
                     }
                     None => {
                         let i = self.push(entry);
                         self.tools.insert(id, i);
+                        i
                     }
-                }
+                };
+                self.observe_steps(update, index);
             }
             "tool_call_update" => {
                 let id = str_at(update, "toolCallId");
@@ -382,6 +462,7 @@ impl Transcript {
                     update_tool_output(output, update);
                 }
                 self.touch(i);
+                self.observe_steps(update, i);
             }
             "plan" => {
                 self.close_open();
@@ -395,18 +476,9 @@ impl Transcript {
                         status: str_or(e, "status", "pending"),
                     })
                     .collect();
-                let existing = (self.turn_start..self.entries.len())
-                    .rev()
-                    .find(|&i| matches!(self.entries[i], Entry::Plan { .. }));
-                match existing {
-                    Some(i) => {
-                        self.entries[i] = Entry::Plan { items };
-                        self.touch(i);
-                    }
-                    None => {
-                        self.push(Entry::Plan { items });
-                    }
-                }
+                self.standard_plan = true;
+                self.pending_steps.clear();
+                self.replace_plan(items);
             }
             "available_commands_update" => {
                 self.meta.commands = update["availableCommands"]
@@ -456,6 +528,16 @@ impl Transcript {
                 fx.meta_changed = true;
             }
             "session_info_update" => {
+                fx.goal_updated = super::goal::apply(&update["_meta"], &mut self.meta.goal);
+                // Transient runtime notifications must not replace saved history metadata.
+                if (update["_meta"]["jetbrains"]["air"].get("goal").is_some()
+                    || update["_meta"]["codex"].get("threadStatus").is_some())
+                    && update.get("title").is_none()
+                    && update.get("updatedAt").is_none()
+                {
+                    fx.meta_changed = fx.goal_updated;
+                    return fx;
+                }
                 if let Some(value) = update.get("title") {
                     self.meta.title = value.as_str().map(String::from);
                 }
@@ -896,6 +978,29 @@ pub fn truncate(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn agy_snapshots_are_scoped_and_standard_plans_win() {
+        use serde_json::json;
+        let call = |state: &str| json!({"sessionUpdate":"tool_call","toolCallId":"a","title":"Run update_steps","status":"completed","rawInput":{"steps":[{"title":"audit","status":state}]}});
+        let mut t = Transcript::new();
+        t.begin_turn("review");
+        t.apply(&call("done"));
+        assert!(!t.entries.iter().any(|e| matches!(e, Entry::Plan { .. })));
+        t.antigravity = true;
+        t.apply(&call("in_progress"));
+        t.apply(&call("unknown"));
+        assert!(
+            matches!(t.entries.last(),Some(Entry::Plan{items}) if items[0].status=="in_progress")
+        );
+        t.apply(&call("done"));
+        assert!(
+            matches!(t.entries.last(),Some(Entry::Plan{items}) if items[0].status=="completed")
+        );
+        t.apply(&json!({"sessionUpdate":"plan","entries":[{"content":"native"}]}));
+        t.apply(&call("done"));
+        assert!(matches!(t.entries.last(),Some(Entry::Plan{items}) if items[0].content=="native"));
+    }
+
     fn agent(text: &str) -> Entry {
         Entry::Agent {
             text: text.into(),
@@ -1120,6 +1225,12 @@ pub struct Replay {
 }
 
 impl Replay {
+    pub fn for_agent(agent: &str) -> Self {
+        let mut replay = Self::default();
+        replay.transcript.antigravity = agent == "antigravity";
+        replay
+    }
+
     pub fn apply(&mut self, update: &Value) {
         let kind = str_at(update, "sessionUpdate");
         if matches!(

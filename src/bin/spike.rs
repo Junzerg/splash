@@ -105,6 +105,7 @@ async fn main() {
             .unwrap_or_default(),
         tap,
     )
+    .await
     .expect("spawn");
     eprintln!("spawned {} (pgid {})", spec.name, proc.pgid);
 

@@ -144,7 +144,7 @@ pub async fn probe(spec: &AgentSpec, extra_args: &[String]) -> AgentProbe {
     }
 
     let (conn, mut process) =
-        match transport::spawn(spec, &scratch, extra_args, Arc::new(|_, _| {})) {
+        match transport::spawn(spec, &scratch, extra_args, Arc::new(|_, _| {})).await {
             Ok(pair) => pair,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&scratch);

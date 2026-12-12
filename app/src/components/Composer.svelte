@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import GoalBar from "./GoalBar.svelte";
   import Picker from "./Picker.svelte";
   import ContextRing from "./ContextRing.svelte";
   import Icon from "./Icon.svelte";
@@ -45,6 +46,9 @@
   const busy = $derived(isBusy(session.status));
   const archived = $derived(session.archived || !!session.source?.deleted);
   const queue = $derived(session.prompt_queue);
+  const commands = $derived(session.meta.goal_actions?.includes("set") && !session.meta.commands.some(c => c.name === "goal")
+    ? [...session.meta.commands, { name: "goal", description: "Set a goal for this session", hint: null }]
+    : session.meta.commands);
   const slashWhileBusy = $derived(!!queue && busy && text.trimStart().startsWith("/"));
   const queueMode = $derived(!!queue && (busy || (session.status === "idle" &&
     queue.items.length > 0 && queue.phase === "waiting" && !text.trimStart().startsWith("/"))));
@@ -115,14 +119,22 @@
     add(event.dataTransfer.files);
   }
 
-  async function send() {
+  async function sendMessage(resume: boolean) {
     const prompt = text.trim();
     const id = session.id;
     if (submissionDisabled) return;
     sending[id] = true;
     const sentFiles = [...files];
     try {
-      if (sentFiles.length) {
+      if (resume) {
+        const goal = session.meta.goal;
+        if (!goal || goal.status !== "blocked" || session.status !== "idle" || sentFiles.length || queueMode) return;
+        // One goal update includes the user's clarification and starts the turn.
+        // A separate resume followed by a prompt would race the automatic turn.
+        const objective = goal.objective + "\n\n" + prompt;
+        if (Array.from(objective).length > 4000) throw new Error("The updated goal exceeds 4,000 characters. Shorten the message or edit the goal.");
+        await api.control_goal(id, "set", objective);
+      } else if (sentFiles.length) {
         await sendAttachments(id, prompt, queueMode, sentFiles);
         if (attachmentDrafts[id]) {
           attachmentDrafts[id] = attachmentDrafts[id].filter((file) => !sentFiles.includes(file));
@@ -139,6 +151,8 @@
       showError(e);
     } finally { delete sending[id]; }
   }
+
+  function send() { return sendMessage(false); }
 
   function stop() {
     api.cancel(session.id).catch(showError);
@@ -178,8 +192,13 @@
 
 <div class="composer" data-testid="composer">
   {#if queue}<PromptQueue {session} {queue} readonly={archived} />{/if}
-  <SlashMenu bind:this={menu} {text} commands={session.meta.commands} oncomplete={complete} />
+  <SlashMenu bind:this={menu} {text} {commands} oncomplete={complete} />
 
+  {#if session.meta.goal}
+    {#key session.id}<GoalBar {session} goal={session.meta.goal}
+      resumeWithMessage={session.agent_id === "codex" && session.status === "idle" && !queueMode && !files.length &&
+        !submissionDisabled && !text.trimStart().startsWith("/") ? () => sendMessage(true) : undefined} />{/key}
+  {/if}
   <div class="input-area" class:over role="group" aria-label="Message attachments"
     ondragenter={dragEnter} ondragover={dragOver} ondragleave={() => { if (dragDepth > 0) dragDepth -= 1; if (dragDepth === 0) over = false; }} ondrop={drop}>
     {#if files.length}

@@ -596,3 +596,58 @@ async fn unsupported_resume_keeps_history_and_reports_error() {
     .await;
     assert!(rec.agent_session.lock().is_none());
 }
+
+#[tokio::test]
+async fn unanswered_goal_times_out_and_releases_the_next_control() {
+    use splash::acp::goal::GoalAction;
+    let (tx, rec) = start_with_flags(
+        "codex/read",
+        vec![],
+        None,
+        &["--goals", "codex", "--ignore-first-goal"],
+    );
+    wait_for(&rec, "idle", |r| r.last_status() == Some(Status::Idle)).await;
+    let set = |text: &str| {
+        let (done, result) = tokio::sync::oneshot::channel();
+        tx.send(SessionCmd::Goal {
+            action: GoalAction::Set,
+            objective: Some(text.into()),
+            done,
+        })
+        .unwrap();
+        result
+    };
+    tokio::time::pause();
+    let first = set("Ignored");
+    assert!(wait_for_method(rec.clone(), "_session/goal", Duration::from_secs(5)).await);
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    assert!(tokio::time::timeout(Duration::from_secs(3), first)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err()
+        .contains("did not confirm"));
+    assert!(rec.meta.lock().goal.is_none());
+    tokio::time::timeout(Duration::from_secs(5), set("Retry"))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    wait_for(&rec, "new objective", |r| {
+        r.meta
+            .lock()
+            .goal
+            .as_ref()
+            .is_some_and(|g| g.objective == "Retry")
+    })
+    .await;
+    assert_eq!(
+        rec.methods
+            .lock()
+            .iter()
+            .filter(|m| m.as_str() == "_session/goal")
+            .count(),
+        2
+    );
+}

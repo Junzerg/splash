@@ -111,14 +111,15 @@ pub async fn read(
     extra: &[String],
     request: Request,
 ) -> Result<HistoryResult> {
-    let (conn, mut process) =
-        transport::spawn(agent, cwd, extra, Arc::new(|_, _| {})).map_err(|e| {
+    let (conn, mut process) = transport::spawn(agent, cwd, extra, Arc::new(|_, _| {}))
+        .await
+        .map_err(|e| {
             Error::Other(format!(
                 "Could not start {} for session discovery: {e}",
                 agent.name
             ))
         })?;
-    let replay = Arc::new(Mutex::new(Replay::default()));
+    let replay = Arc::new(Mutex::new(Replay::for_agent(agent.id)));
     let session = Arc::new(Mutex::new(match &request {
         Request::Load(info) | Request::Fork(info) => info.clone(),
         _ => ExternalSession::default(),

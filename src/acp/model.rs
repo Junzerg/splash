@@ -181,6 +181,12 @@ pub struct UsageExtra {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct SessionMeta {
     #[serde(default)]
+    pub goal: Option<super::goal::Goal>,
+    #[serde(default)]
+    pub goal_elapsed_ms: u64,
+    #[serde(default)]
+    pub goal_actions: Vec<super::goal::GoalAction>,
+    #[serde(default)]
     pub image_input: bool,
     /// Config options, falling back to legacy `modes` as a synthetic "mode" option.
     pub options: Vec<ConfigOption>,

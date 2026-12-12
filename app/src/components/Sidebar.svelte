@@ -146,6 +146,9 @@
         <span class="agent {app.unread[s.id] && s.status === 'idle' ? 'unread' : s.attention?.kind === 'failed' ? 'error' : s.status}"><AgentIcon id={s.agent_id} size={13} /></span>
       {/snippet}
       {#snippet trail()}
+        {#if s.meta.goal}
+          <span class="goal" data-testid="sidebar-goal" data-status={s.meta.goal.status} title={`Goal (${s.meta.goal.status}) · ${s.meta.goal.objective}`}><Icon name="goal" size={14} /></span>
+        {/if}
         {#if s.status === "awaiting_permission"}<span class="needs" data-testid="sidebar-session-needs" title="Needs you"><Icon name="alert" size={12} /></span>{/if}
         <!-- Under a day or a week, the row says which project it belongs to. -->
         {#if groupBy !== "project"}<span class="in truncate" class:hidden={modifier && !!hotkey(s.id)} data-testid="sidebar-session-project">{projectById(s.project_id)?.name ?? ""}</span>{/if}
@@ -235,6 +238,10 @@
 </aside>
 
 <style>
+  .goal { display: inline-flex; color: var(--muted); }
+  .goal[data-status="active"] { color: var(--accent); }
+  .goal[data-status="complete"] { color: var(--ok); }
+  .goal:is([data-status="blocked"], [data-status="limited"]) { color: var(--err); }
   aside {
     height: 100%; display: flex; flex-direction: column;
     background: var(--surface); border-right: 1px solid var(--border);

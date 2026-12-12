@@ -29,6 +29,7 @@ async fn terminating_an_agent_stops_its_descendants_with_spaced_unicode_paths() 
         ],
         Arc::new(|_, _| {}),
     )
+    .await
     .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !heartbeat.exists() && std::time::Instant::now() < deadline {

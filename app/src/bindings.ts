@@ -369,6 +369,20 @@ export type GithubSearch = {
 	state: string,
 };
 
+export type Goal = {
+	objective: string,
+	status: GoalStatus,
+	timeUsedSeconds: number | null,
+	tokensUsed: number | null,
+	tokenBudget: number | null,
+	iterations: number | null,
+	lastReason: string | null,
+};
+
+export type GoalAction = "set" | "pause" | "resume" | "clear";
+
+export type GoalStatus = "active" | "paused" | "blocked" | "limited" | "complete";
+
 export type HistoryCapabilities = {
 	list?: boolean,
 	load?: boolean,
@@ -507,6 +521,9 @@ export type SessionMatch = {
 
 /**  Everything about a live session that isn't transcript. */
 export type SessionMeta = {
+	goal?: Goal | null,
+	goal_elapsed_ms?: number,
+	goal_actions?: GoalAction[],
 	image_input?: boolean,
 	/**  Config options, falling back to legacy `modes` as a synthetic "mode" option. */
 	options: ConfigOption[],
@@ -697,6 +714,9 @@ export const api = {
   },
   check_agent_updates(id: string | null): Promise<AgentUpdate[]> {
     return invoke("check_agent_updates", id);
+  },
+  control_goal(id: string, action: GoalAction, objective: string | null): Promise<null> {
+    return invoke("control_goal", id, action, objective);
   },
   create_session(project_id: string, agent_id: string, isolation: Isolation, title: string | null, additional_directories: string[]): Promise<SessionView> {
     return invoke("create_session", project_id, agent_id, isolation, title, additional_directories);

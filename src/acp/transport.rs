@@ -74,7 +74,7 @@ pub type Transport = Lines<
 
 /// Start `spec`'s ACP server in `cwd`. `extra` goes before the spec's own
 /// args — global options such as `glue -m <model> acp`.
-pub fn spawn(
+pub async fn spawn(
     spec: &AgentSpec,
     cwd: &Path,
     extra: &[String],
@@ -96,6 +96,27 @@ pub fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // codex-acp forwards CODEX_CONFIG to the app server. Enable the native
+    // checklist tool for Splash sessions without replacing caller overrides.
+    if spec.id == "codex" {
+        // npx puts the adapter's bundled CLI first on PATH. Resolve the host
+        // CLI before that happens, leaving older installs on the bundled CLI.
+        if std::env::var_os("CODEX_PATH").is_none() {
+            let version = crate::agents::detect::version(spec.cli).await;
+            if version
+                .as_deref()
+                .and_then(|v| semver::Version::parse(v).ok())
+                .is_some_and(|v| v >= semver::Version::new(0, 177, 0))
+            {
+                if let Some(path) = env::which(spec.cli).filter(|p| p.is_absolute()) {
+                    cmd.env("CODEX_PATH", path);
+                }
+            }
+        }
+        if let Some(config) = codex_plan_config(std::env::var_os("CODEX_CONFIG").as_deref()) {
+            cmd.env("CODEX_CONFIG", config);
+        }
+    }
     #[cfg(unix)]
     cmd.process_group(0);
     #[cfg(windows)]
@@ -166,4 +187,51 @@ pub fn spawn(
             stderr_task: Some(stderr_task),
         },
     ))
+}
+
+fn codex_plan_config(existing: Option<&std::ffi::OsStr>) -> Option<String> {
+    use serde_json::{json, Value};
+    let mut config: Value = match existing {
+        Some(raw) if !raw.is_empty() => serde_json::from_str(raw.to_str()?).ok()?,
+        _ => json!({}),
+    };
+    let root = config.as_object_mut()?;
+    if root.contains_key("tools.update_plan.enabled") || root.contains_key("tools.update_plan") {
+        return None;
+    }
+    let tools = root
+        .entry("tools")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()?;
+    if tools.contains_key("update_plan") {
+        return None;
+    }
+    tools.insert("update_plan".into(), json!({"enabled":true}));
+    Some(config.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::codex_plan_config;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn plan_defaults_preserve_custom_config() {
+        for input in ["{}", r#"{"tools":{"web_search":false},"model":"test"}"#] {
+            let value: Value =
+                serde_json::from_str(&codex_plan_config(Some(input.as_ref())).unwrap()).unwrap();
+            assert_eq!(value["tools"]["update_plan"]["enabled"], true);
+            if input != "{}" {
+                assert_eq!(value["tools"]["web_search"], false);
+                assert_eq!(value["model"], "test");
+            }
+        }
+        for input in [
+            json!({"tools":{"update_plan":{"enabled":false}}}),
+            json!({"tools.update_plan.enabled":false}),
+            json!({"tools":false}),
+        ] {
+            assert!(codex_plan_config(Some(input.to_string().as_ref())).is_none());
+        }
+    }
 }

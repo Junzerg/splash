@@ -66,6 +66,11 @@ pub enum SessionCmd {
         admitted: tokio::sync::oneshot::Sender<Result<(), String>>,
         files: Option<PromptFiles>,
     },
+    Goal {
+        action: super::goal::GoalAction,
+        objective: Option<String>,
+        done: oneshot::Sender<Result<(), String>>,
+    },
     Steer {
         text: String,
         done: oneshot::Sender<Result<SteerOutcome, String>>,
@@ -233,6 +238,7 @@ async fn run(
 ) {
     let key = spec.key.clone();
     let mut transcript = Transcript::restore(spec.history);
+    transcript.antigravity = spec.agent.id == "antigravity";
     transcript.meta.title = spec.source.title;
     transcript.meta.source_updated_at = spec.source.updated_at;
     transcript.meta.source_metadata_json = spec.source.metadata_json;
@@ -243,18 +249,19 @@ async fn run(
         let key = key.clone();
         Arc::new(move |dir: Dir, line: &str| sink.rpc(&key, dir, line)) as transport::Tap
     };
-    let (conn, mut process) = match transport::spawn(spec.agent, &spec.cwd, &spec.extra_args, tap) {
-        Ok(pair) => pair,
-        Err(e) => {
-            fail(
-                &*sink,
-                &key,
-                &mut transcript,
-                &format!("Couldn't start {}: {e}", spec.agent.name),
-            );
-            return;
-        }
-    };
+    let (conn, mut process) =
+        match transport::spawn(spec.agent, &spec.cwd, &spec.extra_args, tap).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                fail(
+                    &*sink,
+                    &key,
+                    &mut transcript,
+                    &format!("Couldn't start {}: {e}", spec.agent.name),
+                );
+                return;
+            }
+        };
 
     let (in_tx, mut inbound) = mpsc::unbounded_channel::<Inbound>();
     // While `session/load` replays history we already have, drop transcript updates.
@@ -378,13 +385,18 @@ async fn run(
             // the hub's async readiness wait and remains deterministic in
             // paused-clock regression tests.
             let startup_started = tokio::time::Instant::now();
+            let mut client = ClientCapabilities::new().elicitation(
+                ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()),
+            );
+            if matches!(spec_agent.id, "codex" | "claude") {
+                client.meta = Some(serde_json::Map::from_iter([("jetbrains".into(),
+                    serde_json::json!({"air":{"version":1,"capabilities":[]}}))]));
+            }
             let init = tokio::time::timeout(
                 INIT_TIMEOUT,
                 cx.send_request(
                     InitializeRequest::new(ProtocolVersion::V1)
-                        .client_capabilities(ClientCapabilities::new().elicitation(
-                            ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()),
-                        ))
+                        .client_capabilities(client)
                         .client_info(Implementation::new("splash", env!("CARGO_PKG_VERSION"))),
                 )
                 .block_task(),
@@ -395,6 +407,7 @@ async fn run(
                 return Err(agent_client_protocol::Error::invalid_params().data("This agent did not negotiate ACP v1"));
             }
             let caps = super::history::HistoryCapabilities::from(&init.agent_capabilities);
+            transcript.meta.goal_actions = super::goal::actions(init.meta.as_ref());
             let steering = Steering::from_initialize(spec_agent.id, &init);
             transcript.meta.can_steer = steering.is_some();
             transcript.meta.image_input = init.agent_capabilities.prompt_capabilities.image;
@@ -439,7 +452,8 @@ async fn run(
             sink.status(&key, status, None, &transcript.meta);
 
             let mut prompt: Option<PromptFut> = None;
-            let mut finished_prompt = None;
+            let mut finished_turn = None;
+            let mut goal_request: Option<super::goal::PendingGoal> = None;
             let mut pending_steer: Option<PendingSteer> = None;
             let mut stopping = false;
             let mut admission: Option<tokio::sync::oneshot::Sender<Result<(), String>>> = None;
@@ -458,9 +472,35 @@ async fn run(
                     biased;
                     Some(msg) = inbound.recv() => match msg {
                         Inbound::Update(update) => {
+                            // Codex v1 reports autonomous goal turns through threadStatus.
+                            // An ordinary prompt owns its lifecycle until its RPC resolves.
+                            if spec_agent.id == "codex" && update["sessionUpdate"] == "session_info_update"
+                                && prompt.is_none() && finished_turn.is_none() && closed.is_none() {
+                                match update["_meta"]["codex"]["threadStatus"]["type"].as_str() {
+                                    Some("active") if status == Status::Idle => {
+                                        transcript.begin_agent_turn();
+                                        turn_started = Instant::now();
+                                        status = Status::Running;
+                                        stopping = false;
+                                        detail = None;
+                                    }
+                                    Some("idle" | "notLoaded" | "systemError") if transcript.turn_active() => {
+                                        let reason = if stopping { "cancelled" }
+                                            else if update["_meta"]["codex"]["threadStatus"]["type"] == "idle" { "end_turn" }
+                                            else { "error" };
+                                        finished_turn = Some(Ok(reason.to_string()));
+                                    }
+                                    _ => {}
+                                }
+                            }
                             let fx = transcript.apply(&update);
                             if fx.meta_changed {
                                 sink.status(&key, status, detail.as_deref(), &transcript.meta);
+                            }
+                            if fx.goal_updated {
+                                if let Some(change) = goal_request.take_if(|p| p.confirmed(transcript.meta.goal.as_ref())) {
+                                    let _ = change.done.send(Ok(()));
+                                }
                             }
                             if fx.workspace_dirty {
                                 sink.workspace_dirty(&key);
@@ -480,7 +520,7 @@ async fn run(
                             let background = request.meta.as_ref()
                                 .and_then(|meta| meta.get("codex"))
                                 .is_some_and(|codex| codex["delivery"] == "async");
-                            let blocking = prompt.is_some() && !background;
+                            let blocking = transcript.turn_active() && !background;
                             let index = transcript.push(Entry::Question {
                                 request_id: id.clone(),
                                 message: request.message,
@@ -496,7 +536,7 @@ async fn run(
                             if let Some(question) = questions.remove(&id) {
                                 transcript.resolve_question(question.index, "cancelled");
                             }
-                            leave_permission_wait(&mut status, prompt.is_some(),
+                            leave_permission_wait(&mut status, transcript.turn_active(),
                                 permissions.is_empty() && !questions.values().any(|q| q.blocking));
                         }
                         Inbound::Options(resp) => {
@@ -510,7 +550,7 @@ async fn run(
                         }
                         Inbound::Exited(why) => {
                             cancel_questions(&mut questions, &mut transcript, true);
-                            let turn_ms = prompt.is_some().then(|| turn_started.elapsed().as_secs_f64() * 1000.0);
+                            let turn_ms = transcript.turn_active().then(|| turn_started.elapsed().as_secs_f64() * 1000.0);
                             if crate::procs::is_shutting_down() {
                                 stopped_by_splash(&*sink, &key, &mut transcript, turn_ms);
                                 return Ok(());
@@ -527,11 +567,14 @@ async fn run(
                             return Ok(());
                         }
                     },
-                    result = async { prompt.as_mut().unwrap().await }, if prompt.is_some() && finished_prompt.is_none() => {
-                        finished_prompt = Some(result);
-                        if finished_prompt.as_ref().is_some_and(|result| result.as_ref().is_err_and(agent_client_protocol::is_incoming_transport_closed)) {
+                    result = async { prompt.as_mut().unwrap().await }, if prompt.is_some() && finished_turn.is_none() => {
+                        finished_turn = Some(result.map(|response| stop_reason(&response)));
+                        if finished_turn.as_ref().is_some_and(|result| result.as_ref().is_err_and(agent_client_protocol::is_incoming_transport_closed)) {
                             pending_steer = None;
                         }
+                    }
+                    result = async { goal_request.as_mut().unwrap().response().await }, if goal_request.is_some() => {
+                        let _ = goal_request.take().unwrap().done.send(result);
                     }
                     result = async { pending_steer.as_mut().unwrap().result.as_mut().await }, if pending_steer.is_some() => {
                         let pending = pending_steer.take().unwrap();
@@ -543,9 +586,15 @@ async fn run(
                     }
                     Some(cmd) = cmds.recv() => match cmd {
                         SessionCmd::Prompt { text, admitted, files } => {
-                            if prompt.is_some() || status == Status::AwaitingPermission {
+                            if transcript.turn_active() || status != Status::Idle {
                                 let _ = admitted.send(Err("The agent is already working.".into()));
                                 continue;
+                            }
+                            if spec_agent.id == "codex" && text.trim() != "/goal clear" && text.split_whitespace().next() == Some("/goal") {
+                                if let Err(error) = sync_goal_model(&cx, &session_id, &transcript.meta).await {
+                                    let _ = admitted.send(Err(error));
+                                    continue;
+                                }
                             }
                             let blocks = if let Some(files) = files {
                                 let entry = Entry::User {
@@ -582,10 +631,24 @@ async fn run(
                             stopping = false;
                             admission = Some(admitted);
                         }
+                        SessionCmd::Goal { action, objective, done } => {
+                            if goal_request.is_some() || stopping || closed.is_some()
+                                || !transcript.meta.goal_actions.contains(&action) {
+                                let _ = done.send(Err("Goal control is unavailable.".into()));
+                                continue;
+                            }
+                            if spec_agent.id == "codex" && status == Status::Idle && matches!(action, super::goal::GoalAction::Resume | super::goal::GoalAction::Set) {
+                                if let Err(error) = sync_goal_model(&cx, &session_id, &transcript.meta).await {
+                                    let _ = done.send(Err(error));
+                                    continue;
+                                }
+                            }
+                            goal_request = super::goal::PendingGoal::start(&cx, &session_id, action, objective, done);
+                        }
                         SessionCmd::Steer { text, done } => {
                             if status == Status::AwaitingPermission {
                                 let _ = done.send(Ok(SteerOutcome::Rejected("Answer the pending request or queue your message.".into())));
-                            } else if status == Status::Idle || finished_prompt.is_some() {
+                            } else if status == Status::Idle || finished_turn.is_some() {
                                 let _ = done.send(Ok(SteerOutcome::TurnEnded));
                             } else if status != Status::Running || stopping || pending_steer.is_some() || closed.is_some() {
                                 let _ = done.send(Ok(SteerOutcome::Rejected("The agent cannot receive another steer right now.".into())));
@@ -597,7 +660,7 @@ async fn run(
                             }
                         }
                         SessionCmd::Cancel => {
-                            if prompt.is_some() {
+                            if transcript.turn_active() {
                                 stopping = true;
                                 let _ = cx.send_notification(CancelNotification::new(session_id.clone()));
                             }
@@ -606,9 +669,24 @@ async fn run(
                                 transcript.resolve_permission(&id, "cancelled");
                             }
                             cancel_questions(&mut questions, &mut transcript, true);
-                            leave_permission_wait(&mut status, prompt.is_some(), permissions.is_empty());
+                            leave_permission_wait(&mut status, transcript.turn_active(), permissions.is_empty());
                         }
                         SessionCmd::SetOption { id, value } => {
+                            // Serialize Codex model changes ahead of an immediately following goal.
+                            if spec_agent.id == "codex" && status == Status::Idle && matches!(id.as_str(), "model" | "reasoning_effort" | "collaboration_mode") {
+                                let request = SetSessionConfigOptionRequest::new(session_id.clone(), id, value.as_str());
+                                match tokio::time::timeout(Duration::from_secs(10), cx.send_request(request).block_task()).await {
+                                    Ok(Ok(reply)) => {
+                                        let mut update = serde_json::to_value(reply).unwrap_or_default();
+                                        update["sessionUpdate"] = "config_option_update".into();
+                                        transcript.apply(&update);
+                                        sink.status(&key, status, detail.as_deref(), &transcript.meta);
+                                    }
+                                    Ok(Err(e)) => { transcript.push(Entry::Error { text: format!("Couldn't change the setting: {e}") }); }
+                                    Err(_) => { transcript.push(Entry::Error { text: "Codex setting change timed out.".into() }); }
+                                }
+                                continue;
+                            }
                             let legacy = transcript.meta.legacy_modes && id == "mode";
                             let cx = cx.clone();
                             let sid = session_id.clone();
@@ -641,7 +719,7 @@ async fn run(
                                 let _ = r.respond(RequestPermissionResponse::new(outcome));
                                 transcript.resolve_permission(&request_id, option_id.as_deref().unwrap_or("cancelled"));
                             }
-                            leave_permission_wait(&mut status, prompt.is_some(),
+                            leave_permission_wait(&mut status, transcript.turn_active(),
                                 permissions.is_empty() && !questions.values().any(|q| q.blocking));
                         }
                         SessionCmd::ResolveQuestion { request_id, answer_json, done } => {
@@ -662,12 +740,15 @@ async fn run(
                             let resolution = if matches!(action, ElicitationAction::Decline) { "skipped" } else { "answered" };
                             let result = question.answer.send(action);
                             transcript.resolve_question(question.index, if result.is_ok() { resolution } else { "cancelled" });
-                            leave_permission_wait(&mut status, prompt.is_some(),
+                            leave_permission_wait(&mut status, transcript.turn_active(),
                                 permissions.is_empty() && !questions.values().any(|q| q.blocking));
                             let _ = done.send(result.map_err(|_| "This question is no longer open.".into()));
                         }
                         cmd @ (SessionCmd::Shutdown | SessionCmd::Disconnect(_)) => {
                             cancel_questions(&mut questions, &mut transcript, true);
+                            if transcript.turn_active() {
+                                transcript.end_turn("cancelled", turn_started.elapsed().as_secs_f64() * 1000.0);
+                            }
                             flush(&*sink, &key, &mut transcript, true);
                             if caps.close { super::history::close(&cx, session_id.clone()).await; }
                             sink.status(&key, Status::Exited, None, &transcript.meta);
@@ -690,7 +771,7 @@ async fn run(
                     else => break,
                 }
                 let mut settled = None;
-                if let Some(result) = finished_prompt.take_if(|_| pending_steer.is_none()) {
+                if let Some(result) = finished_turn.take_if(|_| pending_steer.is_none()) {
                     prompt = None;
                     let elapsed = turn_started.elapsed().as_secs_f64() * 1000.0;
                     let gone = result.as_ref().is_err_and(agent_client_protocol::is_incoming_transport_closed);
@@ -701,8 +782,7 @@ async fn run(
                         }
                     }
                     match result {
-                        Ok(resp) => {
-                            let reason = stop_reason(&resp);
+                        Ok(reason) => {
                             transcript.end_turn(&reason, elapsed);
                             status = Status::Idle;
                             detail = None;
@@ -737,6 +817,7 @@ async fn run(
                     sink.status(&key, status, status_detail, &transcript.meta);
                 }
                 if let Some(completed) = settled {
+                    stopping = false;
                     sink.turn_settled(&key, completed);
                 }
                 if let Some(admitted) = admission.take() {
@@ -767,6 +848,42 @@ async fn run(
             &SessionMeta::default(),
         );
     }
+}
+
+// codex-acp keeps the picker selection locally until turn/start. Goal
+// controls bypass turn/start. Reapplying the *current* collaboration mode
+// writes the selected model and effort through thread/settings/update.
+async fn sync_goal_model(
+    cx: &ConnectionTo<Agent>,
+    sid: &SessionId,
+    meta: &SessionMeta,
+) -> Result<(), String> {
+    let current = |id: &str| {
+        meta.options
+            .iter()
+            .find(|o| o.id == id)
+            .map(|o| o.current.as_str())
+    };
+    let (Some(mode), Some(model)) = (current("collaboration_mode"), current("model")) else {
+        return Ok(());
+    };
+    let req = SetSessionConfigOptionRequest::new(sid.clone(), "collaboration_mode", mode);
+    let reply = tokio::time::timeout(Duration::from_secs(10), cx.send_request(req).block_task())
+        .await
+        .map_err(|_| "Timed out applying the goal model. Select a model and retry.".to_owned())?
+        .map_err(|e| {
+            format!("Could not apply {model} to the goal. Select a supported model and retry. {e}")
+        })?;
+    let options = serde_json::to_value(reply).map_err(|e| e.to_string())?;
+    if !options["configOptions"].as_array().is_some_and(|opts| {
+        opts.iter()
+            .any(|o| o["id"] == "model" && o["currentValue"] == model)
+    }) {
+        return Err(format!(
+            "Codex did not confirm {model}. Select a model and retry."
+        ));
+    }
+    Ok(())
 }
 
 fn stop_reason(response: &PromptResponse) -> String {

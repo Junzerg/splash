@@ -93,7 +93,7 @@ async fn run(args: &[&str]) -> Option<(bool, String)> {
     Some((out.status.success(), strip_ansi(&text)))
 }
 
-pub(super) async fn version(program: &str) -> Option<String> {
+pub(crate) async fn version(program: &str) -> Option<String> {
     let (ok, text) = run(&[program, "--version"]).await?;
     if !ok {
         return None;

@@ -137,13 +137,31 @@ async fn main() {
             .unwrap_or(json!({}))
     };
     let mut init = result_of("initialize");
+    let goals = option("--goals");
+    let mut goal = Value::Null;
+    let mut ignore_goal = args.iter().any(|arg| arg == "--ignore-first-goal");
+    let continuation = option("--goal-continuation");
+    if let Some(provider) = &goals {
+        let actions = if provider == "codex" {
+            vec!["set", "pause", "resume", "clear"]
+        } else {
+            vec!["set", "clear"]
+        };
+        init["_meta"]["jetbrains"]["air"] = json!({"version":1,"goal":{"version":1,"controlMethod":"_session/goal","actions":actions}});
+    }
     if steer_outcome.is_some() {
         init["_meta"]["steering"]["supported"] = json!(true);
     }
     if agy_steering {
         init["agentInfo"] = json!({"name":"Antigravity ACP Server","version":"1.5.27"});
     }
-    let new_session = result_of("session/new");
+    let mut new_session = result_of("session/new");
+    if continuation.is_some() {
+        new_session["configOptions"] = json!([
+            {"type":"select","category":"model","id":"model","name":"Model","currentValue":"new","options":[{"value":"new","name":"Astra Preview"},{"value":"stable","name":"Astra Stable"}]},
+            {"type":"select","id":"collaboration_mode","name":"Collaboration","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}
+        ]);
+    }
     // Updates the agent sent while creating the session, before and after its
     // result and before the first prompt (notices, command lists).
     let (notices_before, notices_after) = {
@@ -345,19 +363,89 @@ async fn main() {
                         o["currentValue"] = val.clone();
                     }
                 }
+                if continuation.is_some() {
+                    new_session["configOptions"] = opts.clone();
+                }
                 send(json!({"jsonrpc": "2.0", "id": id, "result": {"configOptions": opts}}));
             }
             "session/set_mode" => send(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
             "session/prompt" if args.iter().any(|s| s == "--fail-prompt") => send(
                 json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32603,"message":"Internal error: the model is unavailable"}}),
             ),
+            "_session/goal" if ignore_goal => ignore_goal = false,
+            "_session/goal" if goals.is_some() => {
+                if let Some(path) = &continuation {
+                    if matches!(msg["params"]["action"].as_str(), Some("set" | "resume")) {
+                        goal["status"] = json!("active");
+                        fixture_goal(&msg, &mut goal);
+                        goal_turn(&msg, &mut goal, path, &mut rx).await;
+                        send(json!({"jsonrpc":"2.0","id":id,"result":{}}));
+                        continue;
+                    }
+                }
+                fixture_goal(&msg, &mut goal);
+                send(json!({"jsonrpc":"2.0","id":id,"result":{}}));
+            }
             "session/prompt" => {
+                if goals.is_some() {
+                    if let Some(text) = msg["params"]["prompt"][0]["text"]
+                        .as_str()
+                        .and_then(|t| t.strip_prefix("/goal "))
+                    {
+                        goal = json!({"objective":text,"status":"active","timeUsedSeconds":68,"tokensUsed":3812,"tokenBudget":20000});
+                        if goals.as_deref() == Some("claude") {
+                            goal.as_object_mut().unwrap().remove("timeUsedSeconds");
+                        }
+                        fixture_goal(&msg, &mut goal);
+                    }
+                }
                 let sid = msg["params"]["sessionId"].clone();
+                if continuation.is_some() {
+                    thread_status(&sid, "active");
+                    goal["status"] = json!("blocked");
+                    fixture_goal(&msg, &mut goal);
+                    send(
+                        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,
+                        "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The calculator supports integers. Should decimal inputs be included?"}}}}),
+                    );
+                    thread_status(&sid, "idle");
+                    send(json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn"}}));
+                    continue;
+                }
                 if let Some(path) = hold_first_prompt.take() {
                     send(json!({"jsonrpc":"2.0","method":"session/update","params":{
                         "sessionId":sid,"update":{"sessionUpdate":"agent_message_chunk",
                         "content":{"type":"text","text":"I’ll inspect the calculator and verify the result."}}
                     }}));
+                    let agy = args.iter().any(|a| a == "--agy-steps");
+                    let send_steps = |done: usize| {
+                        let steps: Vec<_> = ["Read the fare calculation", "Read existing tests", "Compare branches with assertions", "Identify three coverage gaps", "Summarize findings"].iter().enumerate().map(|(i,title)|json!({"title":title,"status":if i<done {"done"} else if i==done {"in_progress"} else {"pending"}})).collect();
+                        for update in [
+                            json!({"sessionUpdate":"tool_call","toolCallId":done.to_string(),"title":"Run update_steps","status":"in_progress","rawInput":{"steps":steps}}),
+                            json!({"sessionUpdate":"tool_call_update","toolCallId":done.to_string(),"status":"completed"}),
+                        ] {
+                            send(
+                                json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":update}}),
+                            );
+                        }
+                    };
+                    if agy {
+                        for i in 0..=2 {
+                            send_steps(i);
+                        }
+                    }
+                    let mut steps = json!([
+                        {"content":"Read the calculator and its existing tests","status":"completed"},
+                        {"content":"Add multiplication for integers and decimals","status":"in_progress"},
+                        {"content":"Run the full test suite","status":"pending"}
+                    ]);
+                    let plan = |entries: &Value| {
+                        send(json!({"jsonrpc":"2.0","method":"session/update",
+                        "params":{"sessionId":sid,"update":{"sessionUpdate":"plan","entries":entries}}}))
+                    };
+                    if goals.is_some() {
+                        plan(&steps);
+                    }
                     let mut cancelled = false;
                     while !std::path::Path::new(&path).exists() {
                         tokio::select! {
@@ -365,6 +453,13 @@ async fn main() {
                             Some(next) = rx.recv() => {
                                 match next["method"].as_str() {
                                     Some("session/cancel") => { cancelled = true; break; }
+                                    Some("_session/goal") if goals.is_some() => {
+                                        fixture_goal(&next, &mut goal);
+                                        // A resumed Codex turn can hold the RPC response open.
+                                        if next["params"]["action"] != "resume" {
+                                            send(json!({"jsonrpc":"2.0","id":next["id"],"result":{}}));
+                                        }
+                                    }
                                     Some("_session/steering") if steer_outcome.is_some() => {
                                         send(json!({"jsonrpc":"2.0", "id":next["id"], "result":{"outcome":steer_outcome}}));
                                     }
@@ -376,6 +471,30 @@ async fn main() {
                             }
                             else => return,
                         }
+                    }
+                    if !cancelled && agy {
+                        for i in 3..=5 {
+                            send_steps(i);
+                        }
+                        send(json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn"}}));
+                        continue;
+                    }
+                    if !cancelled && goals.is_some() {
+                        steps[1]["status"] = json!("completed");
+                        steps[2]["status"] = json!("in_progress");
+                        plan(&steps);
+                        steps[2]["status"] = json!("completed");
+                        plan(&steps);
+                        if !goal.is_null() && goals.as_deref() != Some("claude") {
+                            goal["status"] = json!("complete");
+                            fixture_goal(&msg, &mut goal);
+                        }
+                        send(json!({"jsonrpc":"2.0","method":"session/update","params":{
+                            "sessionId":sid,"update":{"sessionUpdate":"agent_message_chunk",
+                            "content":{"type":"text","text":"\n\nMultiplication now handles integers and decimals. All 18 calculator tests passed."}}
+                        }}));
+                        send(json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn"}}));
+                        continue;
                     }
                     if cancelled {
                         send(
@@ -511,6 +630,88 @@ fn write_diffs(step: &Value) {
 
 /// `--trace <file>`: every message sent, as the audit logs every one received.
 static TRACE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+fn thread_status(sid: &Value, status: &str) {
+    send(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,
+        "update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"threadStatus":{"type":status}}}}}}),
+    );
+}
+
+// Unlike a prompt, a Codex goal edit starts a turn with no new user entry.
+async fn goal_turn(
+    msg: &Value,
+    goal: &mut Value,
+    path: &str,
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+) {
+    let sid = &msg["params"]["sessionId"];
+    let update = |u: Value| {
+        send(
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":u}}),
+        )
+    };
+    thread_status(sid, "active");
+    update(
+        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I’ll check **decimal inputs** alongside the existing integer tests."}}),
+    );
+    thread_status(sid, "active");
+    let plan = |status: &str| {
+        update(json!({"sessionUpdate":"plan","entries":[
+        {"content":"Inspect integer multiplication","status":"completed"},
+        {"content":"Verify decimal inputs","status":status}]}))
+    };
+    plan("in_progress");
+    update(
+        json!({"sessionUpdate":"tool_call","toolCallId":"tests","kind":"execute","status":"in_progress","title":"Run calculator tests"}),
+    );
+    while !std::path::Path::new(path).exists() {
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(20)) => {},
+            input = rx.recv() => {
+                let Some(input) = input else { return };
+                if input["method"] == "session/cancel" {
+                    goal["status"] = json!("paused");
+                    emit_goal(sid, goal);
+                    thread_status(sid, "idle");
+                    return;
+                }
+            }
+        }
+    }
+    update(json!({"sessionUpdate":"tool_call_update","toolCallId":"tests","status":"completed"}));
+    plan("completed");
+    goal["status"] = json!("complete");
+    goal["timeUsedSeconds"] = json!(83);
+    emit_goal(sid, goal);
+    update(
+        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"**18 tests passed** including `2.5 × 4 = 10`."}}),
+    );
+    thread_status(sid, "idle");
+}
+
+fn fixture_goal(msg: &Value, goal: &mut Value) {
+    match msg["params"]["action"].as_str() {
+        Some("set") => {
+            if goal.is_null() {
+                *goal = json!({"status": "active"});
+            }
+            goal["objective"] = msg["params"]["objective"].clone();
+        }
+        Some("pause") => goal["status"] = json!("paused"),
+        Some("resume") => goal["status"] = json!("active"),
+        Some("clear") => *goal = Value::Null,
+        _ => {}
+    }
+    emit_goal(&msg["params"]["sessionId"], goal);
+}
+
+fn emit_goal(sid: &Value, goal: &Value) {
+    send(json!({"jsonrpc":"2.0","method":"session/update","params":{
+        "sessionId":sid,"update":{"sessionUpdate":"session_info_update",
+        "_meta":{"jetbrains":{"air":{"version":1,"goal":goal}}}}
+    }}));
+}
 
 fn send(v: Value) {
     if let Some(path) = TRACE.get().and_then(Option::as_ref) {

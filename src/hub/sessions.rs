@@ -66,6 +66,7 @@ struct Live {
     status: Status,
     detail: Option<String>,
     meta: SessionMeta,
+    goal_clock: crate::acp::goal::Clock,
     queue_ready: bool,
 }
 
@@ -281,7 +282,11 @@ impl Sessions {
             Some(l) => SessionView {
                 status: l.status,
                 detail: l.detail.clone(),
-                meta: l.meta.clone(),
+                meta: SessionMeta {
+                    goal_elapsed_ms: l.goal_clock.elapsed(std::time::Instant::now()).as_millis()
+                        as u64,
+                    ..l.meta.clone()
+                },
                 prompt_queue,
                 record,
             },
@@ -470,6 +475,7 @@ impl Sessions {
                     status: Status::Starting,
                     detail: None,
                     meta: SessionMeta::default(),
+                    goal_clock: Default::default(),
                     queue_ready: false,
                 },
             );
@@ -729,6 +735,27 @@ impl Sessions {
         )
     }
 
+    pub async fn control_goal(
+        &self,
+        id: &str,
+        action: crate::acp::goal::GoalAction,
+        objective: Option<String>,
+    ) -> Result<()> {
+        let (done, result) = oneshot::channel();
+        self.send(
+            id,
+            SessionCmd::Goal {
+                action,
+                objective,
+                done,
+            },
+        )?;
+        result
+            .await
+            .map_err(|_| Error::Other("The session has stopped.".into()))?
+            .map_err(Error::Other)
+    }
+
     pub async fn resolve_question(
         &self,
         id: &str,
@@ -975,6 +1002,11 @@ impl Sink for Sessions {
             {
                 l.meta = meta.clone();
             }
+            l.goal_clock.observe(
+                l.meta.goal.as_ref(),
+                status == Status::Running,
+                std::time::Instant::now(),
+            );
             (before, info_changed)
         };
         if before != status {

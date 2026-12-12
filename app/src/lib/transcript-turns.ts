@@ -24,7 +24,7 @@ export function transcriptTurns(entries: Entry[]): TranscriptTurn[] {
     const lastActivity = turn.rows.findLastIndex((row) => row.kind === "activity" || row.detail);
     const hasAnswer = turn.rows.slice(lastActivity + 1).some((row) =>
       row.kind === "entry" && row.item.entry.kind === "agent");
-    if (turn.end && hasAnswer) {
+    if (turn.end && lastActivity >= 0 && hasAnswer) {
       for (const row of turn.rows.slice(0, lastActivity)) {
         if (row.kind === "entry" && row.item.entry.kind === "agent") row.detail = true;
       }
@@ -70,7 +70,7 @@ export function transcriptTurns(entries: Entry[]): TranscriptTurn[] {
         if (previous.thought) previous.notes.push(summary);
         else previous.thought = summary;
       } else {
-        turn.rows.push({ kind: "entry", item, detail: entry.kind === "thought" || entry.kind === "plan" });
+        turn.rows.push({ kind: "entry", item, detail: entry.kind === "thought" });
       }
     }
   }
