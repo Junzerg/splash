@@ -28,6 +28,19 @@ impl Customize {
         Ok(s)
     }
 
+    pub async fn compare_set_setting(
+        &self,
+        key: &str,
+        value: &str,
+        previous: Option<&str>,
+    ) -> Result<bool> {
+        self.core
+            .store()
+            .await?
+            .compare_set_setting(key, value, previous)
+            .await
+    }
+
     pub async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.core.store().await?.set_setting(key, value).await
     }

@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, oneshot, OnceCell};
+use tokio::sync::{broadcast, mpsc, oneshot, OnceCell};
 
 use super::{blocking, split_args, warm_env, workspace, Core, Error, Result};
 use crate::acp::actor::{self, PromptFiles, SessionCmd, SessionSpec, Sink, Status};
@@ -55,6 +55,7 @@ pub struct RpcLine {
     pub line: String,
 }
 
+type RpcBuffer = VecDeque<(uuid::Uuid, RpcLine)>;
 const RPC_KEEP: usize = 5_000;
 
 /// The placeholder title a session has until it gets a real one.
@@ -125,7 +126,9 @@ pub struct Sessions {
     prompt_queues: Mutex<HashMap<String, PromptQueue>>,
     queue_lock: tokio::sync::Mutex<()>,
     mirrors: Mutex<HashMap<String, TranscriptSnapshot>>,
-    rpc: Mutex<HashMap<String, VecDeque<RpcLine>>>,
+    conversation_updates: broadcast::Sender<String>,
+    pub(crate) alerts: broadcast::Sender<(String, &'static str)>,
+    rpc: Mutex<HashMap<String, RpcBuffer>>,
     watching_rpc: Mutex<HashSet<String>>,
     /// Sessions whose title Splash chose (not the user), so an agent-reported
     /// title may replace it.
@@ -150,6 +153,8 @@ impl Sessions {
             prompt_queues: Mutex::default(),
             queue_lock: tokio::sync::Mutex::new(()),
             mirrors: Mutex::default(),
+            conversation_updates: broadcast::channel(128).0,
+            alerts: broadcast::channel(128).0,
             rpc: Mutex::default(),
             watching_rpc: Mutex::default(),
             auto_titled: Mutex::default(),
@@ -164,7 +169,7 @@ impl Sessions {
     }
 
     /// The store, with the stored sessions loaded on first use.
-    async fn store(&self) -> Result<&Store> {
+    pub(crate) async fn store(&self) -> Result<&Store> {
         let store = self.core.store().await?;
         self.loaded
             .get_or_try_init(|| async {
@@ -309,6 +314,22 @@ impl Sessions {
         if let Ok(r) = self.record(id) {
             self.core.emit("session", &self.view(r));
         }
+        self.conversation_changed(id);
+    }
+
+    fn conversation_changed(&self, id: &str) {
+        if self.conversation_updates.receiver_count() > 0 {
+            let _ = self.conversation_updates.send(id.to_owned());
+        }
+    }
+
+    pub(crate) fn subscribe_conversation_updates(&self) -> broadcast::Receiver<String> {
+        self.conversation_updates.subscribe()
+    }
+
+    pub(crate) async fn conversation(&self, id: &str) -> Result<SessionView> {
+        self.store().await?;
+        Ok(self.view(self.record(id)?))
     }
 
     /// Reserve the installer while the same agent has no connected sessions.
@@ -598,17 +619,13 @@ impl Sessions {
         }
     }
 
-    fn prompt_files(
-        &self,
-        id: &str,
-        store: &Store,
-        files: Vec<AttachmentFile>,
-    ) -> Option<PromptFiles> {
-        (!files.is_empty()).then(|| PromptFiles {
+    fn prompt_files(&self, id: &str, store: &Store, files: Vec<AttachmentFile>) -> PromptFiles {
+        // Plain and queued text must commit before dispatch, just like attachments.
+        PromptFiles {
             directory: self.attachment_directory(id),
             store: store.clone(),
             files,
-        })
+        }
     }
 
     pub async fn prompt_with_files(
@@ -688,7 +705,7 @@ impl Sessions {
             l.tx.send(SessionCmd::Prompt {
                 text: text.to_string(),
                 admitted,
-                files: self.prompt_files(id, store, files),
+                files: Some(self.prompt_files(id, store, files)),
             })
             .map_err(|_| Error::Other("The session stopped before sending.".into()))?;
         }
@@ -741,11 +758,23 @@ impl Sessions {
         action: crate::acp::goal::GoalAction,
         objective: Option<String>,
     ) -> Result<()> {
+        self.control_goal_checked(id, action, objective, None).await
+    }
+
+    pub(crate) async fn control_goal_checked(
+        &self,
+        id: &str,
+        action: crate::acp::goal::GoalAction,
+        objective: Option<String>,
+        expected: Option<crate::acp::goal::GoalCondition>,
+    ) -> Result<()> {
+        self.check_writable(id)?;
         let (done, result) = oneshot::channel();
         self.send(
             id,
             SessionCmd::Goal {
                 action,
+                expected,
                 objective,
                 done,
             },
@@ -880,8 +909,20 @@ impl Sessions {
 
     /// Delete a session, refusing to discard worktree changes unless `force`.
     pub async fn delete(&self, id: &str, force: bool) -> Result<()> {
+        self.delete_checked(id, force, false).await
+    }
+
+    pub(crate) async fn delete_checked(
+        &self,
+        id: &str,
+        force: bool,
+        disconnected_only: bool,
+    ) -> Result<()> {
         let _guard = self.startup_lock.lock().await;
         self.store().await?;
+        if disconnected_only {
+            self.require_disconnected(id)?;
+        }
         if let Ok(record) = self.record(id) {
             self.remove_worktree(&record, force).await?;
         }
@@ -894,6 +935,7 @@ impl Sessions {
         self.mirrors.lock().remove(id);
         self.rpc.lock().remove(id);
         self.auto_titled.lock().remove(id);
+        self.conversation_changed(id);
         Ok(())
     }
 
@@ -934,8 +976,33 @@ impl Sessions {
         self.rpc
             .lock()
             .get(id)
-            .map(|q| q.iter().cloned().collect())
+            .map(|q| q.iter().map(|(_, line)| line.clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// A missing cursor means the buffer rolled over or the server restarted.
+    /// Copy only bounded frames before releasing the lock for JSON parsing.
+    pub(crate) fn rpc_since(
+        &self,
+        id: &str,
+        cursor: Option<&str>,
+    ) -> (bool, Vec<(uuid::Uuid, RpcLine)>) {
+        let rpc = self.rpc.lock();
+        let Some(q) = rpc.get(id) else {
+            return (true, Vec::new());
+        };
+        let start = cursor
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .and_then(|key| q.iter().rposition(|(k, _)| *k == key))
+            .map(|i| i + 1);
+        let entries = q
+            .iter()
+            .skip(start.unwrap_or(0))
+            .filter(|(_, line)| line.line.len() <= 65536)
+            .take(256)
+            .cloned()
+            .collect();
+        (start.is_none(), entries)
     }
 
     pub fn watch_rpc(&self, id: &str, on: bool) {
@@ -971,6 +1038,29 @@ impl Sink for Sessions {
             let mut mirrors = self.mirrors.lock();
             let m = mirrors.entry(key.to_string()).or_default();
             for c in &changes {
+                if self.alerts.receiver_count() > 0 {
+                    if let Change::Upsert { index, entry, .. } = c {
+                        let kind = match entry {
+                            Entry::Permission {
+                                resolution: None, ..
+                            } => Some("permission"),
+                            Entry::Question {
+                                resolution: None, ..
+                            } => Some("question"),
+                            Entry::TurnEnd { stop_reason, .. } if stop_reason != "cancelled" => {
+                                Some("done")
+                            }
+                            _ => None,
+                        };
+                        if let Some(kind) = kind.filter(|_| {
+                            m.entries
+                                .get(*index as usize)
+                                .is_none_or(|old| old.kind() != entry.kind())
+                        }) {
+                            let _ = self.alerts.send((key.to_owned(), kind));
+                        }
+                    }
+                }
                 m.apply(c);
             }
         }
@@ -982,6 +1072,7 @@ impl Sink for Sessions {
                 reset: None,
             },
         );
+        self.conversation_changed(key);
     }
 
     fn status(&self, key: &str, status: Status, detail: Option<&str>, meta: &SessionMeta) {
@@ -1145,7 +1236,7 @@ impl Sink for Sessions {
             if q.len() == RPC_KEEP {
                 q.pop_front();
             }
-            q.push_back(entry.clone());
+            q.push_back((uuid::Uuid::new_v4(), entry.clone()));
         }
         if self.watching_rpc.lock().contains(key) {
             self.core.emit("rpc", &entry);

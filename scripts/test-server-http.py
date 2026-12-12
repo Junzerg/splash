@@ -60,12 +60,49 @@ with tempfile.TemporaryDirectory(prefix='splash-http-') as directory:
             with browser.open(mobile_projects, timeout=5) as response:
                 assert response.headers['Cache-Control'] == 'no-store'
                 mobile = json.load(response)
-            assert set(mobile) == {'host', 'projects'} and mobile['host'] == 'HTTP test'
+            assert set(mobile) == {'host', 'projects', 'features'} and mobile['host'] == 'HTTP test'
+            assert {'agent_management', 'project_management'} <= set(mobile['features'])
             if mobile['projects'] or time.monotonic() >= deadline:
                 break
             time.sleep(0.05)
         [listed] = mobile['projects']
         assert set(listed) == {'id', 'name'} and listed['name'] == project.name
+        mobile_sessions = url + '/__mobile/v1/sessions'
+        for opener, route, status in [
+            (urllib.request, mobile_sessions + '?project=' + listed['id'], 401),
+            (browser, mobile_sessions, 400),
+            (browser, mobile_sessions + '?project=missing', 404),
+        ]:
+            try:
+                open_url = opener.urlopen if opener is urllib.request else opener.open
+                open_url(route, timeout=5)
+                raise AssertionError(f'Expected HTTP {status} for mobile sessions')
+            except urllib.error.HTTPError as error:
+                assert error.code == status
+        with browser.open(mobile_sessions + '?project=' + listed['id'], timeout=5) as response:
+            assert response.headers['Cache-Control'] == 'no-store'
+            assert json.load(response) == []
+        mobile_conversation = url + '/__mobile/v1/conversation'
+        mobile_prompt = url + '/__mobile/v1/prompt'
+        mobile_cancel = url + '/__mobile/v1/cancel'
+        verify_mobile_requests = [
+            (urllib.request.urlopen, urllib.request.Request(mobile_cancel, b'{"session":"unknown"}', {'Content-Type': 'application/json'}), 401),
+            (browser.open, urllib.request.Request(mobile_cancel, b'{"session":"unknown"}', {'Content-Type': 'application/json'}), 404),
+            (browser.open, urllib.request.Request(mobile_cancel, b'{"session":"unknown"}', {'Origin': 'https://other.example', 'Content-Type': 'application/json'}), 403),
+            (browser.open, urllib.request.Request(mobile_cancel, b'{"session":"unknown","text":"x"}', {'Content-Type': 'application/json'}), 400),
+            (urllib.request.urlopen, mobile_conversation + '?session=unknown', 401),
+            (browser.open, mobile_conversation + '?session=unknown', 404),
+            (browser.open, mobile_conversation + '?session=unknown&session=other', 400),
+            (browser.open, urllib.request.Request(mobile_prompt, b'{"session":"unknown","text":""}', {'Content-Type': 'application/json'}), 400),
+            (browser.open, urllib.request.Request(mobile_prompt, b'{"session":"unknown","text":"hello"}', {'Content-Type': 'application/json'}), 404),
+            (browser.open, urllib.request.Request(mobile_prompt, b'{"session":"unknown","text":"hello"}', {'Origin': 'https://other.example', 'Content-Type': 'application/json'}), 403),
+        ]
+        for opener, request, expected in verify_mobile_requests:
+            try:
+                opener(request, timeout=5)
+                raise AssertionError(f'Expected HTTP {expected} for mobile conversation or prompt')
+            except urllib.error.HTTPError as error:
+                assert error.code == expected
         bad_projects = urllib.request.Request(mobile_projects, headers={'Origin': 'https://other.example'})
         try:
             browser.open(bad_projects, timeout=5)
@@ -176,7 +213,9 @@ with tempfile.TemporaryDirectory(prefix='splash-http-sub-') as directory:
             headers={'Host': 'splash.junzerg.cn', 'Authorization': f'Bearer {token}'},
         )
         with urllib.request.urlopen(mobile, timeout=5) as resp:
-            assert json.load(resp) == {'host': 'MacBook Test', 'projects': []}
+            projects = json.load(resp)
+            assert projects['host'] == 'MacBook Test' and projects['projects'] == []
+            assert 'search' in projects['features']
 
         # 5 failed logins -> 429 on 6th
         for _ in range(5):

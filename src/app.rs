@@ -53,6 +53,10 @@ fn frontend_ready(_ctx: Ctx) -> elyra::Result<()> {
 
 #[command]
 fn app_info(_ctx: Ctx) -> AppInfo {
+    host_info()
+}
+
+pub(crate) fn host_info() -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         description: env!("CARGO_PKG_DESCRIPTION").into(),
@@ -589,6 +593,19 @@ async fn get_settings(ctx: Ctx) -> elyra::Result<std::collections::BTreeMap<Stri
 }
 
 #[command]
+async fn compare_set_setting(
+    ctx: Ctx,
+    key: String,
+    value: String,
+    previous: Option<String>,
+) -> elyra::Result<bool> {
+    Ok(ctx
+        .get::<Customize>()
+        .compare_set_setting(&key, &value, previous.as_deref())
+        .await?)
+}
+
+#[command]
 async fn set_setting(ctx: Ctx, key: String, value: String) -> elyra::Result<()> {
     Ok(ctx.get::<Customize>().set_setting(&key, &value).await?)
 }
@@ -672,6 +689,11 @@ pub fn build_with_sessions(
     data_dir: PathBuf,
     folders: Vec<String>,
 ) -> (App, std::sync::Arc<Sessions>) {
+    let (app, hub) = build_with_hub(data_dir, folders);
+    (app, hub.sessions)
+}
+
+pub(crate) fn build_with_hub(data_dir: PathBuf, folders: Vec<String>) -> (App, Hub) {
     // Resolve the login-shell PATH up front, off the UI's critical path later.
     std::thread::spawn(|| {
         crate::agents::env::path();
@@ -703,13 +725,13 @@ pub fn build_with_sessions(
         "../packaging/icons/hicolor/256x256/apps/no.helgesverre.splash.png"
     )));
     let hub = Hub::new(data_dir, app.events());
-    let sessions = hub.sessions.clone();
+
     let app = app
-        .bind_as::<Sessions>(hub.sessions)
-        .bind_as::<Github>(hub.github)
-        .bind_as::<Agents>(hub.agents)
-        .bind_as::<Workspace>(hub.workspace)
-        .bind_as::<Customize>(hub.customize)
+        .bind_as::<Sessions>(hub.sessions.clone())
+        .bind_as::<Github>(hub.github.clone())
+        .bind_as::<Agents>(hub.agents.clone())
+        .bind_as::<Workspace>(hub.workspace.clone())
+        .bind_as::<Customize>(hub.customize.clone())
         .provider(OpenArgs(folders))
         .event::<SessionView>("session")
         .event::<TranscriptEvent>("transcript")
@@ -782,6 +804,7 @@ pub fn build_with_sessions(
             term_resize,
             term_close,
             get_settings,
+            compare_set_setting,
             set_setting,
             list_skills,
             list_mcp_servers,
@@ -790,5 +813,5 @@ pub fn build_with_sessions(
             session_git,
         ])
         .assets(elyra::asset_resolver::<Assets>());
-    (app, sessions)
+    (app, hub)
 }

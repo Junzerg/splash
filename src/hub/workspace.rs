@@ -25,7 +25,13 @@ pub struct WorkspaceEvent {
 /// How long upstream git info (a `gh` call) stays fresh.
 const GIT_TTL: Duration = Duration::from_secs(60);
 
-type WatchSubscribers = HashMap<String, (workspace::Watcher, HashMap<String, Instant>)>;
+struct Subscription {
+    _watcher: workspace::Watcher,
+    clients: HashMap<String, Instant>,
+    revision: Arc<Mutex<uuid::Uuid>>,
+}
+
+type WatchSubscribers = HashMap<String, Subscription>;
 
 pub struct Workspace {
     core: Arc<Core>,
@@ -85,19 +91,21 @@ impl Workspace {
             return Err(super::Error::Other("Invalid workspace subscriber".into()));
         }
         let mut watchers = self.watchers.lock();
-        watchers.retain(|_, (_, clients)| {
-            clients.retain(|_, at| at.elapsed() < Duration::from_secs(90));
-            !clients.is_empty()
+        watchers.retain(|_, watch| {
+            watch
+                .clients
+                .retain(|_, at| at.elapsed() < Duration::from_secs(90));
+            !watch.clients.is_empty()
         });
         if !on {
-            if let Some((_, clients)) = watchers.get_mut(id) {
-                clients.remove(client);
+            if let Some(watch) = watchers.get_mut(id) {
+                watch.clients.remove(client);
             }
-            watchers.retain(|_, (_, clients)| !clients.is_empty());
+            watchers.retain(|_, watch| !watch.clients.is_empty());
             return Ok(());
         }
-        if let Some((_, clients)) = watchers.get_mut(id) {
-            clients.insert(client.to_string(), Instant::now());
+        if let Some(watch) = watchers.get_mut(id) {
+            watch.clients.insert(client.to_string(), Instant::now());
             return Ok(());
         }
         let (root, _) = self.folder(id)?;
@@ -106,12 +114,40 @@ impl Workspace {
         }
         let core = self.core.clone();
         let key = id.to_string();
-        let w = workspace::watch(&root, move |paths| changed(&core, &key, paths))?;
+        // A fresh watcher must invalidate cached files, including after service restart.
+        let revision = Arc::new(Mutex::new(uuid::Uuid::new_v4()));
+        let update = revision.clone();
+        let watcher = workspace::watch(&root, move |paths| {
+            *update.lock() = uuid::Uuid::new_v4();
+            changed(&core, &key, paths);
+        })?;
         watchers.insert(
             id.to_string(),
-            (w, HashMap::from([(client.to_string(), Instant::now())])),
+            Subscription {
+                _watcher: watcher,
+                clients: HashMap::from([(client.to_string(), Instant::now())]),
+                revision,
+            },
         );
         Ok(())
+    }
+
+    pub(crate) fn watch_revision(
+        &self,
+        id: &str,
+        client: &str,
+        on: bool,
+    ) -> Result<Option<String>> {
+        self.watch(id, on, client)?;
+        if !on {
+            return Ok(None);
+        }
+        let watches = self.watchers.lock();
+        let watch = watches
+            .get(id)
+            .ok_or(super::Error::NotFound("Workspace unavailable"))?;
+        let revision = watch.revision.lock().to_string();
+        Ok(Some(revision))
     }
 
     pub fn term_open(&self, id: &str, cols: u16, rows: u16) -> Result<TermAttach> {
@@ -125,6 +161,10 @@ impl Workspace {
         self.terminals.open(id, &cwd, cols, rows, move |ev| {
             core.emit("term", &ev);
         })
+    }
+
+    pub(crate) fn terminal_access(&self) -> &Terminals {
+        &self.terminals
     }
 
     pub fn term_write(&self, id: &str, data: &str) -> Result<()> {

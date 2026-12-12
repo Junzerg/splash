@@ -2,13 +2,15 @@
 //! supports reverse-proxy public origins, subpath mounting, Bearer auth for
 //! native wrappers, and optional same-origin framing for the host shell.
 use crate::acp::actor::Status;
-use crate::hub::Sessions;
+use crate::acp::model::Entry;
+use crate::hub::{Error, SessionView, Sessions};
 use elyra::testing::TestShell;
 use http::{Request, Response, StatusCode};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Write},
     net::{IpAddr, SocketAddr},
     path::PathBuf,
@@ -16,13 +18,21 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod folders;
+mod mobile;
 
 const MAX_BODY: u64 = 2 * 1024 * 1024;
 const ATTACHMENT_HEADER_LIMIT: usize = 64 * 1024;
 const WORKSPACE_DOWNLOAD: &str = "/__workspace/download";
 const ATTACHMENT_UPLOAD: &str = "/__attachments/send";
+const MOBILE_DOWNLOAD: &str = "/__mobile/v1/download";
+const MOBILE_DELIVERY: &str = "/__mobile/v1/deliver";
+const MOBILE_CONVERSATION: &str = "/__mobile/v1/conversation";
+const MOBILE_POLL: Duration = Duration::from_secs(12);
 
 fn request_limit(path: &str, method: &str) -> u64 {
+    if method == "POST" && path.split('?').next() == Some(MOBILE_DELIVERY) {
+        return 56 * 1024 * 1024;
+    }
     if method == "POST" && path.split('?').next() == Some(ATTACHMENT_UPLOAD) {
         (crate::attachments::MAX_MESSAGE + ATTACHMENT_HEADER_LIMIT + 4) as u64
     } else {
@@ -108,9 +118,13 @@ impl RequestPermits {
 
     fn try_acquire(&self, url: &str, method: &str, no_body: bool) -> Option<RequestPermit> {
         let path = url.split_once('?').map_or(url, |(path, _)| path);
-        let held = if path == "/__events" {
+        let held = if path == "/__events" || (path == MOBILE_CONVERSATION && method == "GET") {
             self.events.clone().try_acquire_owned().ok()
-        } else if path.starts_with("/__attachments/") || path == WORKSPACE_DOWNLOAD {
+        } else if path.starts_with("/__attachments/")
+            || path == WORKSPACE_DOWNLOAD
+            || path == MOBILE_DOWNLOAD
+            || path == MOBILE_DELIVERY
+        {
             self.attachments.clone().try_acquire_owned().ok()
         } else {
             self.commands.clone().try_acquire_owned().ok().or_else(|| {
@@ -285,7 +299,7 @@ impl Options {
                 }
                 "--allow-same-origin-frame" => result.allow_same_origin_frame = true,
                 _ if arg.starts_with('-') => {
-                    return Err(invalid(format!("Unknown option {arg}; use --help")))
+                    return Err(invalid(format!("Unknown option {arg}; use --help")));
                 }
                 _ => result.folders.push(arg),
             }
@@ -467,8 +481,117 @@ struct MobileProject {
 
 #[derive(Serialize)]
 struct MobileProjects<'a> {
+    features: &'static [&'static str],
     host: &'a str,
     projects: Vec<MobileProject>,
+}
+
+#[derive(Serialize)]
+struct MobileSession {
+    goal_status: Option<crate::acp::goal::GoalStatus>,
+    id: String,
+    title: String,
+    agent_id: String,
+    status: Status,
+}
+
+impl From<SessionView> for MobileSession {
+    fn from(session: SessionView) -> Self {
+        Self {
+            goal_status: session.meta.goal.map(|g| g.status),
+            id: session.record.id,
+            title: session.record.title,
+            agent_id: session.record.agent_id,
+            status: session.status,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct MobileConversation<'a> {
+    session: MobileSession,
+    read_only: bool,
+    can_cancel: bool,
+    queued: usize,
+    controls: serde_json::Value,
+    entries: &'a [Entry],
+}
+
+#[derive(Serialize)]
+struct MobileConversationUpdate<'a> {
+    cursor: String,
+    replace_from: usize,
+    conversation: MobileConversation<'a>,
+}
+
+#[derive(Deserialize)]
+struct MobilePrompt {
+    session: String,
+    text: String,
+}
+
+fn mobile_error(error: Error) -> Response<Vec<u8>> {
+    let (status, message) = match error {
+        Error::NotFound(message) => (StatusCode::NOT_FOUND, message),
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not read the conversation",
+        ),
+    };
+    response(status, "text/plain", message)
+}
+
+fn mobile_hash(value: &impl Serialize) -> Result<u64, serde_json::Error> {
+    let mut hasher = DefaultHasher::new();
+    serde_json::to_vec(value)?.hash(&mut hasher);
+    Ok(hasher.finish())
+}
+
+fn mobile_update<'a>(
+    instance: &str,
+    mut conversation: MobileConversation<'a>,
+    previous: Option<&str>,
+) -> Result<Option<MobileConversationUpdate<'a>>, serde_json::Error> {
+    let digest = mobile_hash(&conversation)?;
+    let entries = conversation.entries;
+    let prefix = entries.len().saturating_sub(2);
+    let known_prefix = mobile_hash(&(&conversation.session.id, &entries[..prefix]))?;
+    let cursor = format!("{instance}:{digest:016x}:{prefix}:{known_prefix:016x}");
+    if previous == Some(&cursor) {
+        return Ok(None);
+    }
+    // A client can keep the prefix it already has only when its exact contents
+    // still match. Restart, truncation, and edits earlier in history send a reset.
+    let replace_from = retained_mobile_entries(instance, &conversation, previous)?.unwrap_or(0);
+    conversation.entries = &entries[replace_from..];
+    Ok(Some(MobileConversationUpdate {
+        cursor,
+        replace_from,
+        conversation,
+    }))
+}
+
+fn retained_mobile_entries(
+    instance: &str,
+    conversation: &MobileConversation<'_>,
+    previous: Option<&str>,
+) -> Result<Option<usize>, serde_json::Error> {
+    let parts: Vec<_> = previous.unwrap_or_default().split(':').collect();
+    let [origin, _, length, hash] = parts.as_slice() else {
+        return Ok(None);
+    };
+    if *origin != instance {
+        return Ok(None);
+    }
+    let Some(prefix) = length
+        .parse::<usize>()
+        .ok()
+        .and_then(|length| conversation.entries.get(..length))
+    else {
+        return Ok(None);
+    };
+    let current = mobile_hash(&(&conversation.session.id, prefix))?;
+    Ok((u64::from_str_radix(hash, 16).ok() == Some(current)).then_some(prefix.len()))
 }
 
 // Keep a file handle in the reply so the HTTP thread can stream it without
@@ -481,6 +604,10 @@ struct DownloadBody {
 
 pub struct WebServer {
     shell: TestShell,
+    agents: Arc<crate::hub::Agents>,
+    customize: Arc<crate::hub::Customize>,
+    github: Arc<crate::github::Github>,
+    workspace: Arc<crate::hub::Workspace>,
     sessions: Arc<Sessions>,
     token: String,
     instance: String,
@@ -500,14 +627,18 @@ impl WebServer {
             .transpose()?;
         let base_path = normalize_base_path(&options.base_path)?;
         let token = load_token(&options.data_dir)?;
-        let (app, sessions) =
-            crate::app::build_with_sessions(options.data_dir.clone(), options.folders.clone());
+        let (app, hub) =
+            crate::app::build_with_hub(options.data_dir.clone(), options.folders.clone());
         let immutable_assets = crate::app::Assets::get(ASSET_MANIFEST)
             .and_then(|manifest| serde_json::from_slice(&manifest.data).ok())
             .unwrap_or_default();
         Ok(Self {
             shell: TestShell::new(app.prepare()),
-            sessions,
+            agents: hub.agents,
+            customize: hub.customize,
+            github: hub.github,
+            workspace: hub.workspace,
+            sessions: hub.sessions,
             token,
             instance: uuid::Uuid::new_v4().to_string(),
             name: options.name.clone(),
@@ -685,6 +816,198 @@ impl WebServer {
             CSP_SAME_ORIGIN_FRAME
         } else {
             CSP_STRICT
+        }
+    }
+
+    async fn mobile_sessions(&self, query: Option<&str>) -> Response<Vec<u8>> {
+        let values: Vec<_> =
+            url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()).collect();
+        let [(key, project)] = values.as_slice() else {
+            return response(StatusCode::BAD_REQUEST, "text/plain", "Select a project");
+        };
+        if key != "project" || project.is_empty() {
+            return response(StatusCode::BAD_REQUEST, "text/plain", "Select a project");
+        }
+        let unavailable = || {
+            response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "text/plain",
+                "Could not read project sessions",
+            )
+        };
+        let Ok(projects) = self.sessions.projects().await else {
+            return unavailable();
+        };
+        if !projects.iter().any(|p| p.id.as_str() == project.as_ref()) {
+            return response(StatusCode::NOT_FOUND, "text/plain", "Project not found");
+        }
+        let Ok(sessions) = self.sessions.list().await else {
+            return unavailable();
+        };
+        let sessions: Vec<_> = sessions
+            .into_iter()
+            .filter(|s| s.record.project_id.as_str() == project.as_ref() && !s.record.archived)
+            .map(MobileSession::from)
+            .collect();
+        match serde_json::to_string(&sessions) {
+            Ok(body) => response(StatusCode::OK, "application/json", body),
+            Err(_) => unavailable(),
+        }
+    }
+
+    async fn mobile_conversation(&self, query: Option<&str>) -> Response<Vec<u8>> {
+        let mut params = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
+        let Some((_, id)) = params
+            .next()
+            .filter(|(key, id)| key == "session" && !id.is_empty())
+        else {
+            return response(
+                StatusCode::BAD_REQUEST,
+                "text/plain",
+                "Select a conversation",
+            );
+        };
+        let cursor = match (params.next(), params.next()) {
+            (None, None) => None,
+            (Some((key, cursor)), None) if key == "cursor" && cursor.len() <= 80 => Some(cursor),
+            _ => return response(StatusCode::BAD_REQUEST, "text/plain", "Invalid cursor"),
+        };
+        // Subscribe before sampling the mirror so a change racing the snapshot
+        // is either included or immediately wakes the poll.
+        let mut updates = self.sessions.subscribe_conversation_updates();
+        let deadline = tokio::time::Instant::now() + MOBILE_POLL;
+        loop {
+            let session = match self.sessions.conversation(&id).await {
+                Ok(session) if !session.record.archived => session,
+                Ok(_) => {
+                    return response(
+                        StatusCode::NOT_FOUND,
+                        "text/plain",
+                        "Conversation not found",
+                    );
+                }
+                Err(error) => return mobile_error(error),
+            };
+            let transcript = match self.sessions.transcript(&id).await {
+                Ok(transcript) => transcript,
+                Err(error) => return mobile_error(error),
+            };
+            let elapsed = session.meta.goal_elapsed_ms;
+            let snapshot = MobileConversation {
+                can_cancel: !session.record.source.deleted
+                    && matches!(session.status, Status::Running | Status::AwaitingPermission),
+                read_only: session.record.source.deleted,
+                queued: session.prompt_queue.items.len(),
+                controls: serde_json::json!({
+                    "queue": session.prompt_queue,
+                    "options": session.meta.options,
+                    "can_steer": session.meta.can_steer,
+                    "image_input": session.meta.image_input,
+                    "commands": session.meta.commands,
+                    "can_download": true,
+                    "usage": session.meta.usage,
+                    "can_check_quota": matches!(session.record.agent_id.as_str(), "claude" | "codex" | "antigravity"),
+                    "goal": session.meta.goal,
+                    "goal_actions": session.meta.goal_actions,
+                }),
+                session: session.into(),
+                entries: &transcript.entries,
+            };
+            match mobile_update(&self.instance, snapshot, cursor.as_deref())
+                // Keep the ticking clock out of the long-poll cursor.
+                .and_then(|update| {
+                    update
+                        .map(|mut update| {
+                            update.conversation.controls["goal_elapsed_ms"] = elapsed.into();
+                            serde_json::to_vec(&update)
+                        })
+                        .transpose()
+                }) {
+                Ok(Some(body)) => return response(StatusCode::OK, "application/json", body),
+                Ok(None) => {}
+                Err(_) => {
+                    return response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "text/plain",
+                        "Could not encode the conversation",
+                    );
+                }
+            }
+            let changed = async {
+                while let Ok(changed) = updates.recv().await {
+                    if changed == id {
+                        break;
+                    }
+                }
+            };
+            if tokio::time::timeout_at(deadline, changed).await.is_err() {
+                return response(StatusCode::NO_CONTENT, "text/plain", "");
+            }
+        }
+    }
+
+    async fn mobile_cancel(&self, body: &[u8]) -> Response<Vec<u8>> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Cancel {
+            session: String,
+        }
+        let Ok(Cancel { session }) = serde_json::from_slice(body) else {
+            return response(
+                StatusCode::BAD_REQUEST,
+                "text/plain",
+                "Invalid stop request",
+            );
+        };
+        let current = match self.sessions.conversation(&session).await {
+            Ok(current) => current,
+            Err(error) => return mobile_error(error),
+        };
+        if current.record.archived
+            || current.record.source.deleted
+            || !matches!(current.status, Status::Running | Status::AwaitingPermission)
+        {
+            return response(StatusCode::CONFLICT, "text/plain", "No active generation");
+        }
+        match self.sessions.cancel(&session).await {
+            Ok(()) => response(StatusCode::NO_CONTENT, "text/plain", ""),
+            Err(error) => mobile_error(error),
+        }
+    }
+
+    async fn mobile_prompt(&self, body: &[u8]) -> Response<Vec<u8>> {
+        let Ok(prompt) = serde_json::from_slice::<MobilePrompt>(body) else {
+            return response(StatusCode::BAD_REQUEST, "text/plain", "Invalid message");
+        };
+        let text = prompt.text.trim();
+        if text.is_empty() || text.len() > 32_000 {
+            return response(
+                StatusCode::BAD_REQUEST,
+                "text/plain",
+                "Enter a message up to 32,000 bytes",
+            );
+        }
+        let session = match self.sessions.conversation(&prompt.session).await {
+            Ok(session) => session,
+            Err(error) => return mobile_error(error),
+        };
+        if session.record.archived || session.record.source.deleted {
+            return response(
+                StatusCode::CONFLICT,
+                "text/plain",
+                "This conversation is read-only",
+            );
+        }
+        let result = if matches!(session.status, Status::Running | Status::AwaitingPermission) {
+            self.sessions
+                .queue_with_files(&prompt.session, text.to_owned(), Vec::new())
+                .await
+        } else {
+            self.sessions.prompt(&prompt.session, text).await
+        };
+        match result {
+            Ok(()) => response(StatusCode::NO_CONTENT, "text/plain", ""),
+            Err(error) => response(StatusCode::CONFLICT, "text/plain", error.to_string()),
         }
     }
 
@@ -931,6 +1254,22 @@ impl WebServer {
                 match self.sessions.projects().await {
                     Ok(projects) => {
                         let body = MobileProjects {
+                            features: &[
+                                "agent_management",
+                                "project_management",
+                                "search",
+                                "lifecycle",
+                                "additional_directories",
+                                "git_info",
+                                "workspace_watch",
+                                "session_library",
+                                "host_info",
+                                "rpc_metadata",
+                                "github",
+                                "terminal",
+                                "preferences",
+                                "attention",
+                            ],
                             host: &self.name,
                             projects: projects
                                 .into_iter()
@@ -954,6 +1293,41 @@ impl WebServer {
                         "text/plain",
                         "Could not read projects",
                     ),
+                }
+            } else if path == "/__mobile/v1/sessions" && request.method() == "GET" {
+                self.mobile_sessions(request.uri().query()).await
+            } else if path == MOBILE_DOWNLOAD && request.method() == "GET" {
+                self.mobile_download(request.uri().query().unwrap_or_default())
+                    .await
+            } else if path == MOBILE_CONVERSATION && request.method() == "GET" {
+                self.mobile_conversation(request.uri().query()).await
+            } else if matches!(
+                path.as_str(),
+                "/__mobile/v1/prompt"
+                    | "/__mobile/v1/cancel"
+                    | "/__mobile/v1/action"
+                    | MOBILE_DELIVERY
+            ) && request.method() == "POST"
+            {
+                if request
+                    .headers()
+                    .get("content-type")
+                    .and_then(|value| value.to_str().ok())
+                    != Some("application/json")
+                {
+                    response(
+                        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                        "text/plain",
+                        "Send JSON",
+                    )
+                } else if path == MOBILE_DELIVERY {
+                    self.mobile_delivery(request.body()).await
+                } else if path == "/__mobile/v1/action" {
+                    self.mobile_action(request.body()).await
+                } else if path == "/__mobile/v1/cancel" {
+                    self.mobile_cancel(request.body()).await
+                } else {
+                    self.mobile_prompt(request.body()).await
                 }
             } else if path == "/__server/state" && request.method() == "GET" {
                 let (busy_count, attention_count) = self.state_counts().await;
@@ -1178,6 +1552,9 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
         options.base_path,
         options.data_dir.join("server.token").display()
     );
+    if mobile::push_configured() {
+        rt.spawn(mobile::push_worker(app.sessions.clone()));
+    }
     let permits = RequestPermits::new();
     for mut req in server.incoming_requests() {
         let body_can_block = req.body_can_block();
@@ -1288,6 +1665,60 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error + Send + Sy
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mobile_cursor_updates_the_tail_and_resets_after_restart_or_history_edit() {
+        let mut entries: Vec<Entry> = (0..5)
+            .map(|n| Entry::User {
+                text: format!("Message {n}"),
+                attachments: vec![],
+            })
+            .collect();
+        fn snapshot(entries: &[Entry]) -> MobileConversation<'_> {
+            MobileConversation {
+                session: MobileSession {
+                    goal_status: None,
+                    id: "session".into(),
+                    title: "Test".into(),
+                    agent_id: "claude".into(),
+                    status: Status::Idle,
+                },
+                read_only: false,
+                can_cancel: false,
+                queued: 0,
+                controls: serde_json::Value::Null,
+                entries,
+            }
+        }
+        let first = mobile_update("instance-a", snapshot(&entries), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.replace_from, 0);
+        let cursor = first.cursor;
+        assert!(
+            mobile_update("instance-a", snapshot(&entries), Some(&cursor))
+                .unwrap()
+                .is_none()
+        );
+        entries.push(Entry::Agent {
+            text: "Reply".into(),
+            streaming: true,
+        });
+        let tail = mobile_update("instance-a", snapshot(&entries), Some(&cursor))
+            .unwrap()
+            .unwrap();
+        assert_eq!(tail.replace_from, 3);
+        assert_eq!(tail.conversation.entries, &entries[3..]);
+        let restarted = mobile_update("instance-b", snapshot(&entries), Some(&cursor))
+            .unwrap()
+            .unwrap();
+        assert_eq!(restarted.replace_from, 0);
+        entries.remove(0);
+        let edited = mobile_update("instance-a", snapshot(&entries), Some(&cursor))
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.replace_from, 0);
+    }
+
     use super::*;
 
     fn test_server(

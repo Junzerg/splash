@@ -976,3 +976,48 @@ async fn closing_one_browser_keeps_the_other_workspace_subscription() {
     }
     std::fs::remove_dir_all(repo).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_prompt_waits_for_storage_and_can_be_retried_after_a_write_failure() {
+    let (data, repo) = (temp("data"), repo());
+    let (hub, _) = hub(&data, "codex/read");
+    let project = hub
+        .sessions
+        .add_project(repo.to_str().unwrap())
+        .await
+        .unwrap();
+    let id = hub
+        .sessions
+        .create(&project.id, "fake", Isolation::InPlace, None)
+        .await
+        .unwrap()
+        .record
+        .id;
+    idle(&hub, &id).await;
+    let db = elyra::Database::connect(&elyra::db::sqlite_url(data.join("splash.db")))
+        .await
+        .unwrap();
+    elyra::db::sqlx::query("CREATE TRIGGER reject_prompt BEFORE INSERT ON entries WHEN NEW.kind = 'user' BEGIN SELECT RAISE(ABORT, 'QA write failure'); END")
+        .execute(db.pool()).await.unwrap();
+    let error = hub.sessions.prompt(&id, "first attempt").await.unwrap_err();
+    assert!(error.to_string().contains("QA write failure"), "{error}");
+    let store = hub.core.store().await.unwrap();
+    store.settle().await;
+    assert!(store.entries(&id).await.unwrap().is_empty());
+    elyra::db::sqlx::query("DROP TRIGGER reject_prompt")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    hub.sessions.prompt(&id, "retry").await.unwrap();
+    turn_ended(&hub, &id).await;
+    store.settle().await;
+    let entries = store.entries(&id).await.unwrap();
+    assert!(matches!(entries.first(), Some(Entry::User { text, .. }) if text == "retry"));
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| matches!(e, Entry::User { .. }))
+            .count(),
+        1
+    );
+}

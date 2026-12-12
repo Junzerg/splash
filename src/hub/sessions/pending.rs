@@ -158,7 +158,7 @@ impl Sessions {
             .unwrap_or_default()
     }
 
-    fn check_writable(&self, id: &str) -> Result<()> {
+    pub(super) fn check_writable(&self, id: &str) -> Result<()> {
         let record = self.record(id)?;
         if record.archived || record.source.deleted {
             return Err(Error::Other("Archived sessions are read-only.".into()));
@@ -199,6 +199,31 @@ impl Sessions {
             }
         }
         self.emit(id);
+    }
+
+    pub(crate) async fn move_prompt_up(self: &Arc<Self>, id: &str, item: &str) -> Result<()> {
+        let _guard = self.queue_lock.lock().await;
+        self.store().await?;
+        self.check_writable(id)?;
+        let mut queue = self.prompt_queue(id);
+        if queue.editing.is_some()
+            || queue.steering.is_some()
+            || !matches!(queue.phase, QueuePhase::Waiting | QueuePhase::Paused)
+        {
+            return Err(Error::Other(
+                "Queue is busy or delivery is unconfirmed".into(),
+            ));
+        }
+        let index = queue
+            .items
+            .iter()
+            .position(|q| q.id == item)
+            .filter(|i| *i > 0)
+            .ok_or(Error::NotFound("Message cannot move up"))?;
+        queue.items.swap(index, index - 1);
+        self.save_prompt_queue(id, queue).await?;
+        self.schedule_prompt_queue(id);
+        Ok(())
     }
 
     pub async fn update_prompt_queue(
@@ -292,13 +317,17 @@ impl Sessions {
                 queue.editing = None;
             }
             QueueAction::Withdraw { item } => {
-                queue.items.retain(|queued| {
-                    if queued.id != item {
-                        return true;
-                    }
-                    removed.extend(queued.attachments.iter().map(|file| file.id.clone()));
-                    false
-                });
+                // Dispatch may have claimed the batch while a client was still
+                // displaying it. Never acknowledge withdrawal after dispatch.
+                let index = queue
+                    .items
+                    .iter()
+                    .position(|queued| queued.id == item)
+                    .ok_or(Error::NotFound(
+                        "This message is no longer queued. Check the conversation before retrying.",
+                    ))?;
+                let withdrawn = queue.items.remove(index);
+                removed.extend(withdrawn.attachments.into_iter().map(|file| file.id));
                 if queue.editing.as_ref().is_some_and(|edit| edit.id == item) {
                     queue.editing = None;
                 }
@@ -351,8 +380,10 @@ impl Sessions {
         match self
             .request_steer(id, text.clone())?
             .await
-            .map_err(|_| Error::Other("The agent stopped before confirming the steer.".into()))?
-            .map_err(Error::Other)?
+            .map_err(|_| {
+                Error::Unconfirmed("The agent stopped before confirming the steer.".into())
+            })?
+            .map_err(Error::Unconfirmed)?
         {
             SteerOutcome::Injected => Ok(SteerDelivery::Steered),
             SteerOutcome::Rejected(message) => Err(Error::Other(message)),
@@ -519,7 +550,7 @@ impl Sessions {
         for file in batch.iter().flat_map(|item| &item.attachments) {
             files.push(store.attachment(id, &file.id).await?);
         }
-        let files = self.prompt_files(id, store, files);
+        let files = Some(self.prompt_files(id, store, files));
         // Persist the claim before the send. After a crash an unconfirmed
         // batch stays visible and requires a decision before it can be resent.
         queue.phase = QueuePhase::Sending;

@@ -12,6 +12,8 @@ pub enum Error {
     Git(String),
     Store(String),
     Io(String),
+    /// The agent may have received the operation. Retrying could duplicate it.
+    Unconfirmed(String),
     Other(String),
 }
 
@@ -22,7 +24,11 @@ impl fmt::Display for Error {
         match self {
             Error::NotFound(what) => f.write_str(what),
             Error::Dirty => f.write_str("dirty"),
-            Error::Git(s) | Error::Store(s) | Error::Io(s) | Error::Other(s) => f.write_str(s),
+            Error::Git(s)
+            | Error::Store(s)
+            | Error::Io(s)
+            | Error::Unconfirmed(s)
+            | Error::Other(s) => f.write_str(s),
         }
     }
 }

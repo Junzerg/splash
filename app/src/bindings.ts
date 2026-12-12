@@ -358,6 +358,7 @@ export type GithubRepository = {
 	has_issues: boolean,
 	updated_at: string,
 	project_ids: string[],
+	has_manual_links?: boolean,
 };
 
 export type GithubSearch = {
@@ -714,6 +715,9 @@ export const api = {
   },
   check_agent_updates(id: string | null): Promise<AgentUpdate[]> {
     return invoke("check_agent_updates", id);
+  },
+  compare_set_setting(key: string, value: string, previous: string | null): Promise<boolean> {
+    return invoke("compare_set_setting", key, value, previous);
   },
   control_goal(id: string, action: GoalAction, objective: string | null): Promise<null> {
     return invoke("control_goal", id, action, objective);

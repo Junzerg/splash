@@ -30,6 +30,46 @@ pub(super) fn validate_directory(path: &str) -> Result<()> {
     }
     Ok(())
 }
+// Antigravity can return a URL path for the requested folder. Never decode
+// arbitrary history paths or override an existing literal folder.
+fn reconcile_history_folder(reported: &mut String, folder: &Path) {
+    let Some(path) = folder.to_str() else { return };
+    if !reported.contains('%') {
+        return;
+    }
+    for candidate in [Some(folder.to_owned()), folder.canonicalize().ok()]
+        .into_iter()
+        .flatten()
+    {
+        if url::Url::from_file_path(&candidate).is_ok_and(|url| url.path() == reported.as_str())
+            && matches!(Path::new(reported.as_str()).try_exists(), Ok(false))
+        {
+            *reported = path.to_owned();
+            return;
+        }
+    }
+}
+
+#[test]
+fn antigravity_folder_requires_exact_unambiguous_match() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("QA 项目");
+    std::fs::create_dir(&folder).unwrap();
+    let mut reported = url::Url::from_file_path(&folder).unwrap().path().to_owned();
+    let original = reported.clone();
+    reconcile_history_folder(&mut reported, temp.path());
+    assert_eq!(reported, original);
+    reconcile_history_folder(&mut reported, &folder);
+    assert_eq!(Path::new(&reported), folder);
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(&original).unwrap();
+        reported.clone_from(&original);
+        reconcile_history_folder(&mut reported, &folder);
+        assert_eq!(reported, original);
+    }
+}
+
 fn validate_workspace(info: &ExternalSession) -> Result<()> {
     validate_directory(&info.cwd)?;
     for path in &info.additional_directories {
@@ -104,17 +144,22 @@ impl Sessions {
             .unwrap_or_else(std::env::temp_dir);
         validate_directory(&launch.to_string_lossy())?;
         let extra = split_args(&args)?;
-        let page = history::read(
+        let mut page = history::read(
             agent,
             &launch,
             &extra,
             history::Request::List {
-                cwd: filter,
+                cwd: filter.clone(),
                 cursor,
             },
         )
         .await?
         .page;
+        if let Some(folder) = filter.filter(|_| agent_id == "antigravity") {
+            for session in &mut page.sessions {
+                reconcile_history_folder(&mut session.cwd, &folder);
+            }
+        }
         // A list can report new source activity, but never replaces a transcript.
         let _guard = self.startup_lock.lock().await;
         for info in &page.sessions {
@@ -196,7 +241,7 @@ impl Sessions {
         Ok(preview)
     }
 
-    fn require_disconnected(&self, id: &str) -> Result<()> {
+    pub(super) fn require_disconnected(&self, id: &str) -> Result<()> {
         if self
             .live
             .lock()
@@ -405,12 +450,15 @@ impl Sessions {
                 validate_workspace(&fallback)?;
                 return Ok(fallback);
             }
-            if let Some(info) = result
+            if let Some(mut info) = result
                 .page
                 .sessions
                 .into_iter()
                 .find(|s| s.session_id == fallback.session_id)
             {
+                if agent.id == "antigravity" {
+                    reconcile_history_folder(&mut info.cwd, Path::new(&record.cwd));
+                }
                 if info.cwd != record.cwd {
                     return Err(Error::Other("The agent reports a different working folder. Preview the conversation again in the session library.".into()));
                 }
@@ -422,7 +470,7 @@ impl Sessions {
                 Some(_) => {
                     return Err(Error::Other(
                         "The agent returned a repeated history cursor.".into(),
-                    ))
+                    ));
                 }
                 // Some adapters don't list every loadable session. A known ID is
                 // still loadable; keep its explicitly saved roots and metadata.
@@ -609,10 +657,24 @@ impl Sessions {
     }
 
     pub async fn acknowledge(&self, id: &str) -> Result<()> {
+        self.acknowledge_checked(id, None).await
+    }
+
+    pub(crate) async fn acknowledge_checked(&self, id: &str, expected: Option<&str>) -> Result<()> {
         let store = self.store().await?;
         {
             let _callbacks = self.callbacks.lock();
-            self.record(id)?;
+            let record = self.record(id)?;
+            if let Some(version) = expected {
+                if record.archived
+                    || record
+                        .attention
+                        .as_ref()
+                        .is_none_or(|a| a.at.to_string() != version)
+                {
+                    return Err(Error::Other("This item changed. Refresh the list.".into()));
+                }
+            }
             // Active permissions can only be cleared by answering them.
             if self
                 .live

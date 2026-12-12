@@ -610,6 +610,7 @@ async fn unanswered_goal_times_out_and_releases_the_next_control() {
     let set = |text: &str| {
         let (done, result) = tokio::sync::oneshot::channel();
         tx.send(SessionCmd::Goal {
+            expected: None,
             action: GoalAction::Set,
             objective: Some(text.into()),
             done,

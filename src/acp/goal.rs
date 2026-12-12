@@ -65,6 +65,34 @@ pub fn apply(meta: &Value, current: &mut Option<Goal>) -> bool {
     true
 }
 
+/// Check the displayed goal inside the session actor. Usage counters may
+/// advance while an editor is open without invalidating the user's edit.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalCondition {
+    pub goal: Option<Goal>,
+}
+
+impl GoalCondition {
+    pub fn permits(&self, current: Option<&Goal>, action: GoalAction) -> bool {
+        match (&self.goal, current) {
+            (None, None) => action == GoalAction::Set,
+            (Some(old), Some(now))
+                if old.objective == now.objective && old.status == now.status =>
+            {
+                match action {
+                    GoalAction::Set | GoalAction::Clear => true,
+                    GoalAction::Pause => now.status == GoalStatus::Active,
+                    GoalAction::Resume => {
+                        matches!(now.status, GoalStatus::Paused | GoalStatus::Blocked)
+                    }
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
 pub struct PendingGoal {
     action: GoalAction,
     objective: Option<String>,

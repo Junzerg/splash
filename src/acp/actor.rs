@@ -67,6 +67,7 @@ pub enum SessionCmd {
         files: Option<PromptFiles>,
     },
     Goal {
+        expected: Option<super::goal::GoalCondition>,
         action: super::goal::GoalAction,
         objective: Option<String>,
         done: oneshot::Sender<Result<(), String>>,
@@ -631,7 +632,11 @@ async fn run(
                             stopping = false;
                             admission = Some(admitted);
                         }
-                        SessionCmd::Goal { action, objective, done } => {
+                        SessionCmd::Goal { action, objective, expected, done } => {
+                            if expected.is_some_and(|e| !e.permits(transcript.meta.goal.as_ref(), action)) {
+                                let _ = done.send(Err("The goal changed. Review the latest goal and try again.".into()));
+                                continue;
+                            }
                             if goal_request.is_some() || stopping || closed.is_some()
                                 || !transcript.meta.goal_actions.contains(&action) {
                                 let _ = done.send(Err("Goal control is unavailable.".into()));

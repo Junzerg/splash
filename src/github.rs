@@ -27,6 +27,8 @@ pub struct GithubRepository {
     pub has_issues: bool,
     pub updated_at: String,
     pub project_ids: Vec<String>,
+    #[serde(default)]
+    pub has_manual_links: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -217,9 +219,14 @@ impl Github {
                 let full_name = string(repo, "full_name");
                 let key = full_name.to_lowercase();
                 let mut project_ids = automatic.get(&key).cloned().unwrap_or_default();
+                let mut has_manual_links = false;
                 if let Some(value) = settings.get(&format!("github.link.{key}")) {
                     for id in manual_links(value) {
-                        if known_projects.contains(&id) && !project_ids.contains(&id) {
+                        if !known_projects.contains(&id) {
+                            continue;
+                        }
+                        has_manual_links = true;
+                        if !project_ids.contains(&id) {
                             project_ids.push(id);
                         }
                     }
@@ -232,6 +239,7 @@ impl Github {
                     has_issues: repo["has_issues"].as_bool().unwrap_or(false),
                     updated_at: repo["pushed_at"].as_str().unwrap_or("").to_owned(),
                     project_ids,
+                    has_manual_links,
                 });
             }
         }

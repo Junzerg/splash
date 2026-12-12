@@ -202,6 +202,43 @@ impl RustMigration for Attachments {
     }
 }
 
+struct MobileDevices;
+impl RustMigration for MobileDevices {
+    fn version(&self) -> &str {
+        "20261212000002"
+    }
+    fn name(&self) -> &str {
+        "mobile_devices"
+    }
+    fn up(&self, _driver: Driver) -> Vec<String> {
+        vec!["CREATE TABLE mobile_devices (
+            host TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
+            finished INTEGER NOT NULL, pending INTEGER NOT NULL
+        )"
+        .into()]
+    }
+}
+
+struct MobileDeliveries;
+impl RustMigration for MobileDeliveries {
+    fn version(&self) -> &str {
+        "20261212000001"
+    }
+    fn name(&self) -> &str {
+        "mobile_deliveries"
+    }
+    fn up(&self, _driver: Driver) -> Vec<String> {
+        vec!["CREATE TABLE mobile_deliveries (
+            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            request_id TEXT NOT NULL,
+            digest BLOB NOT NULL,
+            confirmed INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(session_id, request_id)
+        )"
+        .into()]
+    }
+}
+
 struct PendingPrompts;
 impl RustMigration for PendingPrompts {
     fn version(&self) -> &str {
@@ -340,6 +377,86 @@ pub struct Store {
 }
 
 impl Store {
+    // Reserve before touching the agent. A crash after reservation is ambiguous:
+    // never dispatch a second time, even across server restarts.
+    pub(crate) async fn claim_delivery(
+        &self,
+        session: &str,
+        request: &str,
+        digest: &[u8],
+    ) -> Result<Option<bool>> {
+        let result = sqlx::query("INSERT INTO mobile_deliveries(session_id,request_id,digest) VALUES(?,?,?) ON CONFLICT DO NOTHING")
+            .bind(session).bind(request).bind(digest).execute(self.db.pool()).await.map_err(err)?;
+        if result.rows_affected() == 1 {
+            return Ok(None);
+        }
+        let (previous, confirmed): (Vec<u8>, i64) = sqlx::query_as(
+            "SELECT digest,confirmed FROM mobile_deliveries WHERE session_id=? AND request_id=?",
+        )
+        .bind(session)
+        .bind(request)
+        .fetch_one(self.db.pool())
+        .await
+        .map_err(err)?;
+        if previous != digest {
+            return Err(Error::Other(
+                "This request ID was already used for another message".into(),
+            ));
+        }
+        Ok(Some(confirmed != 0))
+    }
+
+    pub(crate) async fn settle_delivery(
+        &self,
+        session: &str,
+        request: &str,
+        accepted: bool,
+    ) -> Result<()> {
+        let sql = if accepted {
+            "UPDATE mobile_deliveries SET confirmed=1 WHERE session_id=? AND request_id=?"
+        } else {
+            "DELETE FROM mobile_deliveries WHERE session_id=? AND request_id=?"
+        };
+        sqlx::query(sql)
+            .bind(session)
+            .bind(request)
+            .execute(self.db.pool())
+            .await
+            .map_err(err)?;
+        Ok(())
+    }
+
+    pub(crate) async fn mobile_device(
+        &self,
+        host: &str,
+        token: &str,
+        finished: bool,
+        pending: bool,
+    ) -> Result<()> {
+        if finished || pending {
+            sqlx::query("INSERT OR REPLACE INTO mobile_devices(host,token,finished,pending) VALUES(?,?,?,?)")
+                .bind(host).bind(token).bind(i64::from(finished)).bind(i64::from(pending)).execute(self.db.pool()).await.map_err(err)?;
+        } else {
+            sqlx::query("DELETE FROM mobile_devices WHERE host=?")
+                .bind(host)
+                .execute(self.db.pool())
+                .await
+                .map_err(err)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn mobile_targets(&self, finished: bool) -> Result<Vec<(String, String)>> {
+        sqlx::query_as(if finished {
+            "SELECT host,token FROM mobile_devices WHERE finished=1"
+        } else {
+            "SELECT host,token FROM mobile_devices WHERE pending=1"
+        })
+        .fetch_all(self.db.pool())
+        .await
+        .map_err(err)
+    }
+
     pub async fn pending_prompts(&self) -> Result<Vec<(String, String)>> {
         sqlx::query_as("SELECT session_id, queue FROM pending_prompts")
             .fetch_all(self.db.pool())
@@ -448,6 +565,8 @@ impl Store {
             Box::new(SessionLifecycle),
             Box::new(PendingPrompts),
             Box::new(Attachments),
+            Box::new(MobileDeliveries),
+            Box::new(MobileDevices),
         ];
         db.migrator(std::path::PathBuf::from("migrations"))
             .run_rust(&migrations, Driver::Sqlite)
@@ -752,6 +871,15 @@ impl Store {
 
     /// Literal word-prefix search, with a maximum of 200 matching sessions.
     pub async fn search_sessions(&self, query: &str) -> Result<Vec<SessionMatch>> {
+        self.search_entries(query, None, false).await
+    }
+
+    pub(crate) async fn search_entries(
+        &self,
+        query: &str,
+        project: Option<&str>,
+        mobile: bool,
+    ) -> Result<Vec<SessionMatch>> {
         let query = query.chars().take(1000).collect::<String>();
         let expression = query
             .split_whitespace()
@@ -761,8 +889,27 @@ impl Store {
         if expression.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = sqlx::query("SELECT session_id, idx, snippet(entry_search, 2, '', '', '…', 24) AS excerpt FROM entry_search WHERE entry_search MATCH ? AND rowid IN (SELECT min(rowid) FROM entry_search WHERE entry_search MATCH ? GROUP BY session_id) ORDER BY rank LIMIT 200")
-            .bind(&expression).bind(&expression).fetch_all(self.db.pool()).await.map_err(err)?;
+        // Filter before selecting the first hit, so hidden activity can neither
+        // supply an excerpt nor displace a later visible match.
+        let sql = if mobile {
+            "SELECT session_id, idx, snippet(entry_search, 2, '', '', '…', 24) AS excerpt
+             FROM entry_search WHERE entry_search MATCH ? AND rowid IN (
+                 SELECT min(entry_search.rowid) FROM entry_search
+                 JOIN entries e ON e.rowid = entry_search.rowid
+                 JOIN sessions s ON s.id = e.session_id
+                 WHERE entry_search MATCH ? AND s.project_id = COALESCE(?,s.project_id) AND s.archived = 0
+                 AND (e.kind IN ('user', 'agent') OR
+                     (e.kind = 'tool' AND COALESCE(json_extract(e.data, '$.tool_kind'), '') != 'think'))
+                 GROUP BY e.session_id
+             ) ORDER BY rank LIMIT 200"
+        } else {
+            "SELECT session_id, idx, snippet(entry_search, 2, '', '', '…', 24) AS excerpt FROM entry_search WHERE entry_search MATCH ? AND rowid IN (SELECT min(rowid) FROM entry_search WHERE entry_search MATCH ? GROUP BY session_id) ORDER BY rank LIMIT 200"
+        };
+        let mut statement = sqlx::query(sql).bind(&expression).bind(&expression);
+        if mobile {
+            statement = statement.bind(project);
+        }
+        let rows = statement.fetch_all(self.db.pool()).await.map_err(err)?;
         rows.iter()
             .map(|r| {
                 Ok(SessionMatch {
@@ -858,6 +1005,32 @@ impl Store {
             .iter()
             .filter_map(|r| Some((r.try_get("key").ok()?, r.try_get("value").ok()?)))
             .collect())
+    }
+
+    /// Compare and write in one SQLite statement, including first-time creation.
+    pub async fn compare_set_setting(
+        &self,
+        key: &str,
+        value: &str,
+        previous: Option<&str>,
+    ) -> Result<bool> {
+        let result = if let Some(previous) = previous {
+            sqlx::query("UPDATE settings SET value = ? WHERE key = ? AND value = ?")
+                .bind(value)
+                .bind(key)
+                .bind(previous)
+                .execute(self.db.pool())
+                .await
+        } else {
+            sqlx::query(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
+            )
+            .bind(key)
+            .bind(value)
+            .execute(self.db.pool())
+            .await
+        };
+        Ok(result.map_err(err)?.rows_affected() == 1)
     }
 
     pub async fn set_setting(&self, key: &str, value: &str) -> Result<()> {

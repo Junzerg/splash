@@ -231,7 +231,9 @@ async fn main() {
                         .append(true)
                         .open(path)
                         .unwrap();
-                    writeln!(file, "{v}").unwrap();
+                    // Parallel fixture processes share this append-only log. Format
+                    // before writing so a second writer cannot split a JSON object.
+                    file.write_all(format!("{v}\n").as_bytes()).unwrap();
                 }
                 if tx.send(v).is_err() {
                     break;

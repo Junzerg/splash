@@ -44,9 +44,24 @@ struct Term {
     state: Arc<TermState>,
 }
 
+struct OutputBuffer {
+    bytes: VecDeque<u8>,
+    seq: u32,
+    offset: u64,
+}
+
+#[derive(Serialize)]
+pub(crate) struct TerminalPage {
+    token: String,
+    offset: u64,
+    reset: bool,
+    data: String,
+}
+
 struct TermState {
+    token: String,
     generation: u64,
-    buffer: Arc<Mutex<(VecDeque<u8>, u32)>>,
+    buffer: Mutex<OutputBuffer>,
     reader_done: Arc<AtomicBool>,
     ended: Arc<AtomicBool>,
     active: Arc<AtomicBool>,
@@ -87,11 +102,11 @@ impl Terminals {
                 // On Windows the child watcher may already have closed the
                 // ConPTY master so the reader can drain its final bytes. Keep
                 // this generation attached until that reader publishes exit.
-                let (buf, seq) = &*t.state.buffer.lock();
-                let bytes: Vec<u8> = buf.iter().copied().collect();
+                let buffer = t.state.buffer.lock();
+                let bytes: Vec<u8> = buffer.bytes.iter().copied().collect();
                 return Ok(TermAttach {
                     scrollback: b64(&bytes),
-                    seq: *seq,
+                    seq: buffer.seq,
                 });
             }
         }
@@ -150,7 +165,12 @@ impl Terminals {
         };
         let state = Arc::new(TermState {
             generation,
-            buffer: Arc::new(Mutex::new((VecDeque::with_capacity(SCROLLBACK), baseline))),
+            token: uuid::Uuid::new_v4().to_string(),
+            buffer: Mutex::new(OutputBuffer {
+                bytes: VecDeque::with_capacity(SCROLLBACK),
+                seq: baseline,
+                offset: 0,
+            }),
             reader_done: Arc::new(AtomicBool::new(false)),
             ended: Arc::new(AtomicBool::new(false)),
             active: Arc::new(AtomicBool::new(true)),
@@ -177,11 +197,13 @@ impl Terminals {
                                 let bytes = &chunk[..n];
                                 let s = seq.fetch_add(1, Ordering::Relaxed) + 1;
                                 {
-                                    let (buf, last) = &mut *state.buffer.lock();
+                                    let mut buffer = state.buffer.lock();
+                                    let buf = &mut buffer.bytes;
                                     buf.extend(bytes);
                                     let over = buf.len().saturating_sub(SCROLLBACK);
                                     buf.drain(..over);
-                                    *last = s;
+                                    buffer.seq = s;
+                                    buffer.offset += n as u64;
                                 }
                                 if state.active.load(Ordering::Acquire) {
                                     (emit)(
@@ -234,24 +256,73 @@ impl Terminals {
                 state: state.clone(),
             },
         );
-        let (buf, seq) = &*state.buffer.lock();
-        let bytes: Vec<u8> = buf.iter().copied().collect();
+        let buffer = state.buffer.lock();
+        let bytes: Vec<u8> = buffer.bytes.iter().copied().collect();
         Ok(TermAttach {
             scrollback: b64(&bytes),
-            seq: *seq,
+            seq: buffer.seq,
+        })
+    }
+
+    pub(crate) fn page(
+        &self,
+        session: &str,
+        token: Option<&str>,
+        offset: Option<u64>,
+    ) -> Result<TerminalPage> {
+        let map = self.map.lock();
+        let term = map.get(session).ok_or(Error::NotFound("Shell ended"))?;
+        if token.is_some_and(|v| v != term.state.token) {
+            return Err(Error::NotFound("The shell has changed"));
+        }
+        let buffer = term.state.buffer.lock();
+        let first = buffer.offset - buffer.bytes.len() as u64;
+        let from = offset.filter(|n| (first..=buffer.offset).contains(n));
+        let skip = (from.unwrap_or(first) - first) as usize;
+        let data = buffer.bytes.iter().skip(skip).copied().collect::<Vec<_>>();
+        Ok(TerminalPage {
+            token: term.state.token.clone(),
+            offset: buffer.offset,
+            reset: from.is_none(),
+            data: b64(&data),
         })
     }
 
     pub fn write(&self, session: &str, data: &str) -> Result<()> {
+        self.write_bytes(session, None, data.as_bytes())
+    }
+
+    pub(crate) fn write_bytes(
+        &self,
+        session: &str,
+        token: Option<&str>,
+        data: &[u8],
+    ) -> Result<()> {
         let mut map = self.map.lock();
         let t = map.get_mut(session).ok_or(Error::NotFound("no terminal"))?;
-        t.writer.write_all(data.as_bytes())?;
+        if token.is_some_and(|v| v != t.state.token) {
+            return Err(Error::NotFound("The shell has changed"));
+        }
+        t.writer.write_all(data)?;
         Ok(t.writer.flush()?)
     }
 
     pub fn resize(&self, session: &str, cols: u16, rows: u16) -> Result<()> {
+        self.resize_checked(session, None, cols, rows)
+    }
+
+    pub(crate) fn resize_checked(
+        &self,
+        session: &str,
+        token: Option<&str>,
+        cols: u16,
+        rows: u16,
+    ) -> Result<()> {
         let map = self.map.lock();
         let t = map.get(session).ok_or(Error::NotFound("no terminal"))?;
+        if token.is_some_and(|v| v != t.state.token) {
+            return Err(Error::NotFound("The shell has changed"));
+        }
         let resized = t
             .master
             .lock()
@@ -269,10 +340,20 @@ impl Terminals {
 
     /// Kill the shell (a new one starts on the next `open`).
     pub fn close(&self, session: &str) {
-        let term = self.map.lock().remove(session);
+        let _ = self.close_checked(session, None);
+    }
+
+    pub(crate) fn close_checked(&self, session: &str, token: Option<&str>) -> Result<()> {
+        let mut map = self.map.lock();
+        if token.is_some_and(|v| !map.get(session).is_some_and(|t| t.state.token == v)) {
+            return Err(Error::NotFound("The shell has changed"));
+        }
+        let term = map.remove(session);
+        drop(map);
         if let Some(term) = term {
             retire(term);
         }
+        Ok(())
     }
 }
 
@@ -307,7 +388,7 @@ fn finish(session: &str, seq: &AtomicU32, state: &TermState) {
     // Allocate the exit sequence before exposing reader_done: a replacement
     // attach uses this as its stale-event floor.
     let seq = seq.fetch_add(1, Ordering::Relaxed) + 1;
-    state.buffer.lock().1 = seq;
+    state.buffer.lock().seq = seq;
     state.reader_done.store(true, Ordering::Release);
     if state.active.load(Ordering::Acquire) {
         (emit)(

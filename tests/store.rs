@@ -260,3 +260,32 @@ async fn duplicate_import_identity_does_not_overwrite_history() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn settings_reject_stale_writes_across_connections() {
+    let (store, dir) = open().await;
+    let peer = Store::open(&dir.join("t.db")).await.unwrap();
+    let key = "github.octocat.views";
+    let (first, second) = tokio::join!(
+        store.compare_set_setting(key, "A", None),
+        peer.compare_set_setting(key, "B", None)
+    );
+    assert_ne!(first.unwrap(), second.unwrap());
+    let previous = store.settings().await.unwrap()[key].clone();
+    let (first, second) = tokio::join!(
+        store.compare_set_setting(key, "C", Some(&previous)),
+        peer.compare_set_setting(key, "D", Some(&previous))
+    );
+    assert_ne!(first.unwrap(), second.unwrap());
+    let winner = peer.settings().await.unwrap()[key].clone();
+    assert!(matches!(winner.as_str(), "C" | "D"));
+    store.set_setting(key, "legacy").await.unwrap();
+    assert!(!peer
+        .compare_set_setting(key, "E", Some(&winner))
+        .await
+        .unwrap());
+    assert_eq!(store.settings().await.unwrap()[key], "legacy");
+    drop(peer);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
