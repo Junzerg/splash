@@ -3,7 +3,7 @@
   import { onMount, untrack, tick } from "svelte";
   import { github, canCreateIssue, loadCatalog, loadSources, stopLoading, sourceKey, itemKey, kindsFor, itemIcon, itemStatus, needsMe, ago, newIssue, type Feed } from "../../lib/github.svelte";
   import { selectMatching } from "../../lib/github-model";
-  import { accountKey, parse, persist, initializeInbox, unread, snoozed, markRead, search, searchGithub, stopSearch } from "../../lib/github-inbox.svelte";
+  import { accountKey, parse, persist, refreshGithubPreferences, initializeInbox, unread, snoozed, markRead, search, searchGithub, stopSearch } from "../../lib/github-inbox.svelte";
   import { prefs, setPref } from "../../lib/prefs.svelte";
   import { layout, toggleLeft } from "../../lib/layout.svelte";
   import Icon from "../Icon.svelte";
@@ -37,6 +37,9 @@
   let activeView = $state("");
   type Saved = { id: string; name: string; repositories: string[] | null; owner: string; linked: boolean; feed: Feed; query: string; status: string; mode: string; author: string; assignee: string; label: string; review: string; inbox: string };
   const saved = $derived(parse<Saved[]>(prefs[accountKey("views")], []));
+  $effect(() => {
+    if (activeView && !saved.some(view => view.id === activeView)) activeView = "";
+  });
   const visibleFeed = $derived(mode === "github" && !["issue", "pull_request"].includes(feed) ? "all" : feed);
   const searchFilters = $derived({ text: query, author, assignee, label, review, state: status });
 
@@ -93,7 +96,7 @@
   }
   function applyRepos() { void setPref("github.repositories", JSON.stringify(draftRepos)); picker = false; }
   async function runSearch(older = false) { await searchGithub(sources, searchFilters, signature, older); }
-  async function refresh() { await loadCatalog(true); await tick(); if (!github.catalogError) { if (mode === "github") { stopSearch(true); await runSearch(); } else await loadSources(sources, "refresh"); } }
+  async function refresh() { await refreshGithubPreferences(); await loadCatalog(true); await tick(); if (!github.catalogError) { if (mode === "github") { stopSearch(true); await runSearch(); } else await loadSources(sources, "refresh"); } }
   function selectMatches(selected: boolean) { draftRepos = selectMatching(draftRepos, repositories.map(r => r.full_name), pickerRepos.map(r => r.full_name), selected); }
   function saveView() {
     if (!viewName.trim()) return;

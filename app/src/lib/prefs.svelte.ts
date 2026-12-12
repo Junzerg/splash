@@ -20,14 +20,14 @@ export function prefsSnapshotMarker(): PrefsSnapshotMarker {
 }
 
 /** Apply a server snapshot without replacing a newer local intent. */
-export function applyPrefsSnapshot(snapshot: Record<string, string>, marker: PrefsSnapshotMarker) {
+export function applyPrefsSnapshot(snapshot: Record<string, string>, marker: PrefsSnapshotMarker, prefix = "") {
   for (const key of Object.keys(prefs)) {
-    if (key in snapshot || writes.has(key) || marker.pending.has(key) || (intents.get(key) ?? 0) > marker.watermark) continue;
+    if (!key.startsWith(prefix) || key in snapshot || writes.has(key) || marker.pending.has(key) || (intents.get(key) ?? 0) > marker.watermark) continue;
     delete prefs[key];
     confirmed.delete(key);
   }
   for (const [key, value] of Object.entries(snapshot)) {
-    if (writes.has(key) || marker.pending.has(key) || (intents.get(key) ?? 0) > marker.watermark) continue;
+    if (!key.startsWith(prefix) || writes.has(key) || marker.pending.has(key) || (intents.get(key) ?? 0) > marker.watermark) continue;
     prefs[key] = value;
     confirmed.set(key, value);
   }
@@ -36,12 +36,21 @@ export function applyPrefsSnapshot(snapshot: Record<string, string>, marker: Pre
 export async function setPref(key: string, value: string) {
   const intent = ++nextIntent;
   intents.set(key, intent);
-  if (!confirmed.has(key)) confirmed.set(key, prefs[key]);
+  // Snapshot the value used to construct this edit, including earlier queued edits.
+  const expected = prefs[key];
+  if (!confirmed.has(key)) confirmed.set(key, expected);
   prefs[key] = value;
   const previous = writes.get(key) ?? Promise.resolve();
   const write = previous.then(async () => {
     try {
-      await api.set_setting(key, value);
+      if (/^github\.[^.]+\.(views|inbox)$/.test(key)) {
+        if (!await api.compare_set_setting(key, value, expected ?? null)) {
+          confirmed.set(key, (await api.get_settings())[key]);
+          throw new Error("GitHub settings changed on another client. Review the latest version and try again.");
+        }
+      } else {
+        await api.set_setting(key, value);
+      }
       confirmed.set(key, value);
     } catch (e) {
       // A newer interaction owns the visible value, even if it picked the

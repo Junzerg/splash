@@ -208,6 +208,43 @@ test("the repository picker narrows the scope, and a saved view brings it back",
   await expect.poll(views).toEqual([]);
 });
 
+test("a stale browser cannot delete a saved view edited from the mobile client", async ({ splash }) => {
+  const { harness, app, page, backend, db } = splash;
+  test.skip(harness !== "web", "Requires the mobile HTTP routes on Splash Server");
+  const view = new GithubView(page);
+  const key = "github.octocat.views";
+  const mobile = async (previous: string, name: string, expected: number) => {
+    const value = JSON.stringify([{ ...JSON.parse(previous)[0], name }]);
+    const response = await fetch(backend.url + "/__mobile/v1/action", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + backend.token(), "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "github", action: { kind: "save", key, value, previous } }),
+    });
+    expect(response.status, await response.text()).toBe(expected);
+    return value;
+  };
+  await app.openNav("github");
+  await view.loaded(15);
+  await view.saveView.click();
+  await view.saveName.fill("Web triage");
+  await view.saveSubmit.click();
+  await expect.poll(() => db.setting(key)).toContain("Web triage");
+  const initial = db.setting(key)!;
+  const updated = await mobile(initial, "Mobile triage", 200);
+  await view.deleteView.click();
+  await expect(app.ui.toasts.filter({ hasText: "GitHub settings changed on another client" })).toBeVisible();
+  await expect(view.savedViews).toHaveText(["Mobile triage"]);
+  expect(db.setting(key)).toBe(updated);
+  const current = await mobile(updated, "Shared triage", 200);
+  await view.refresh.click();
+  await expect(view.savedViews).toHaveText(["Shared triage"]);
+  await view.savedView.selectOption({ label: "Shared triage" });
+  await view.deleteView.click();
+  await expect.poll(() => db.setting(key)).toBe("[]");
+  await mobile(current, "Stale mobile edit", 409);
+  expect(db.setting(key)).toBe("[]");
+});
+
 test("a feed that fails is reported, and retrying it fills the gap", async ({ splash }) => {
   const { app, page, world } = splash;
   const gh = new FakeGithub(world);

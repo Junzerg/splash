@@ -1,5 +1,5 @@
 import { api, type GithubItem, type GithubSearch } from "../bindings";
-import { prefs } from "./prefs.svelte";
+import { prefs, setPref, applyPrefsSnapshot, prefsSnapshotMarker } from "./prefs.svelte";
 import { github, isGithubAccessFailure, itemKey, sourceKey, type Source, type PageState } from "./github.svelte";
 import { showError } from "./system";
 import { errorMessage } from "./format";
@@ -8,12 +8,15 @@ import { isUnread, isSnoozed, type Mark } from "./github-model";
 export type Inbox = { baseline: string; marks: Record<string, Mark> };
 export function parse<T>(raw: string | undefined, fallback: T): T { try { return raw ? JSON.parse(raw) ?? fallback : fallback; } catch { return fallback; } }
 export const accountKey = (key: string) => `github.${github.catalog?.login.toLowerCase() ?? "unknown"}.${key}`;
-// Serialize writes so rapid inbox actions cannot overwrite a newer setting on disk.
-const writes = new Map<string, Promise<void>>();
 export function persist(key: string, value: unknown) {
-  const encoded = JSON.stringify(value); prefs[key] = encoded;
-  const write = (writes.get(key) ?? Promise.resolve()).then(async () => { await api.set_setting(key, encoded); }).catch(showError);
-  writes.set(key, write); void write.finally(() => { if (writes.get(key) === write) writes.delete(key); });
+  void setPref(key, JSON.stringify(value));
+}
+export async function refreshGithubPreferences() {
+  const marker = prefsSnapshotMarker();
+  try {
+    const settings = await api.get_settings();
+    applyPrefsSnapshot(settings, marker, "github.");
+  } catch (error) { showError(error); }
 }
 const fallback: Inbox = { baseline: new Date().toISOString(), marks: {} };
 export function inbox(): Inbox { return parse(prefs[accountKey("inbox")], fallback); }
