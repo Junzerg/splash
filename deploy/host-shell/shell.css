@@ -213,6 +213,7 @@ body {
   stroke-linejoin: round;
 }
 
+.download-mini,
 .theme-btn {
   width: auto;
   display: inline-flex;
@@ -249,6 +250,11 @@ body {
 .host-frame.active {
   visibility: visible;
   pointer-events: auto;
+}
+
+@media (max-width: 960px) {
+  .download-mini span { display: none; }
+  .download-mini { width: var(--control-size); padding: 0; justify-content: center; }
 }
 
 @media (max-width: 640px) {

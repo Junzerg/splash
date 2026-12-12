@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>下载 Splash Mini · macOS</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.7 system-ui, sans-serif; background:#101012; color:#eee; }
+    body { max-width: 640px; margin: 0 auto; padding: clamp(26px,7vh,72px) 24px; }
+    a { color: #f5ce35; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    h1 { margin: 42px 0 6px; font-size: clamp(34px,7vw,48px); line-height: 1.2; letter-spacing:-.04em; }
+    h2 { font-size: 17px; margin: 24px 0 6px; }
+    p,ol { margin: 8px 0; color:#bcbcc4; }
+    ol { padding-left: 1.5em; }
+    li { margin: 8px 0; }
+    strong { color: #eee; }
+    .download { display:inline-block; background:#f5ce35; color:#131312; font-weight:650; padding:11px 22px; border-radius:9px; margin:18px 0 4px; }
+    .meta { font-size:13px; color:#aaaab3; }
+    section { border-top:1px solid #323236; margin:26px 0 0; }
+    code { display:block; overflow-wrap:anywhere; font-size:13px; user-select:all; }
+  </style>
+</head>
+<body>
+  <a href="/">← 返回 Splash 工作台</a>
+  <main>
+    <h1>Splash Mini</h1>
+    <p>在 Mac 菜单栏查看任务状态，随时打开 MacBook 和 peng-nuc 上的会话。</p>
+    <a class="download" data-testid="mini-download" href="/download/Splash-Mini.dmg">下载 Mac 客户端 ↓</a>
+    <p class="meta">macOS 14 及以上 · Apple 芯片与 Intel 通用 · DMG</p>
+    <p class="meta">版本 @VERSION@ · 构建 @BUILD@ · @UPDATED@ 更新（新加坡时间）</p>
+    <section>
+      <h2>安装与首次登录</h2>
+      <ol>
+        <li>打开 DMG，把 <strong>Splash Mini</strong> 拖到 <strong>Applications</strong>。更新前请先按 ⌘Q 退出旧版。</li>
+        <li>此内部构建使用临时签名，未经 Apple 公证。若 macOS 阻止打开，请先核对下方校验值。确认来源可信后，可在「系统设置 → 隐私与安全性」中选择「仍要打开」。</li>
+        <li>本机已验证的 MacBook 服务会自动登录。其他 Mac 通过网关连接，无需安装服务器。首次登录网关后，按提示分别输入各台主机的 Server Token。</li>
+      </ol>
+      <h2>SHA-256</h2>
+      <code data-testid="mini-checksum">@SHA256@</code>
+    </section>
+  </main>
+</body>
+</html>

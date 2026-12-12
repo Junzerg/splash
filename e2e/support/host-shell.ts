@@ -18,6 +18,14 @@ export class HostShell {
     return testId(this.page, "host-shell-theme");
   }
 
+  get download() {
+    return testId(this.page, "host-shell-download");
+  }
+
+  installer(page: Page) {
+    return testId(page, "mini-download");
+  }
+
   get reload() {
     return testId(this.page, "host-shell-reload");
   }

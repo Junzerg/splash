@@ -83,6 +83,23 @@ server {
         proxy_set_header Host $http_host;
     }
 
+    location = /download { return 308 /download/; }
+    location = /download/ {
+        auth_request /_tinyauth_verify;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        add_header Cache-Control "private, no-store" always;
+        try_files /download/index.html =404;
+    }
+    location = /download/Splash-Mini.dmg {
+        auth_request /_tinyauth_verify;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        add_header Cache-Control "private, no-store" always;
+        add_header Content-Disposition 'attachment; filename="Splash-Mini.dmg"';
+        default_type application/octet-stream;
+        try_files $uri =404;
+    }
+    location ^~ /download/ { return 404; }
+
     location = / {
         auth_request /_tinyauth_verify;
         auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;

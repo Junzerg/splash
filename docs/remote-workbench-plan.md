@@ -35,7 +35,7 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
 3. **Tunnel**: `frpc 0.61.1` on both `peng-nuc` and `MacBook`, connecting to existing `frps 0.61.1` (`junzerg.cn:7000`) with `transport.tls.enable = true` and `transport.useEncryption = true`.
 4. **MacBook power policy**: Plugged in (`AC`) + lid open + automatic display sleep/lock (`pmset -c sleep 0 standby 0 autopoweroff 0 tcpkeepalive 1`, `displaysleep 10`).
 5. **Multi-host UI**: Same-origin lightweight Host Shell (`deploy/host-shell/`) with kept-alive iframes, `postMessage` status/attention badges, `Alt+1`/`Alt+2` host switching, hash sync (`#nuc/...`, `#mac/...`), `< 860px` collapsible mobile/iPad left drawer, and workspace PNG/JPG/WebP/GIF preview for `xcrun simctl` screenshots.
-6. **Planned macOS client**: A separate `SwiftUI + WKWebView` remote client for the Mac, using `Authorization: Bearer <token>` and the `/__server/state` summaries (`busy_count`, `attention_count`) implemented in Phase 2.
+6. **macOS client**: [Splash Mini](macos-app-plan.md) selects a verified local MacBook service or its gateway mount and uses the shared gateway for peng-nuc.
 
 ---
 
@@ -105,7 +105,7 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
 - [ ] Optional: `transport.useCompression = true` in both `frpc.toml`, then restart `splash-frpc`, to compress the cloud-to-home leg; not needed when the home uplink is fast
 
 ### Milestone 3 (Phase 6): SwiftUI + `WKWebView` macOS Client
-- [ ] Thin macOS wrapper connecting directly to `http://127.0.0.1:4780` (MacBook) and `https://splash.junzerg.cn/hosts/nuc/` (`peng-nuc`) with Keychain tokens & `MenuBarExtra` status
+- [x] [Splash Mini](macos-app-plan.md) with automatic routing, Keychain persistence, menu bar status and an [authenticated DMG download](https://splash.junzerg.cn/download/).
 
 ---
 
