@@ -23,6 +23,17 @@ Splash is an early personal project. Native CI covers macOS (Apple silicon and I
 
 ## Screenshots
 
+[Splash Mini for macOS](docs/macos-app-plan.md) · [Download for Mac](https://splash.junzerg.cn/download/) (gateway sign-in required)
+
+Native Apple silicon captures use isolated servers, a fixture gateway and a synthetic Orchard conversation. The browser captures show the real host shell with a fixture host and the generated download page in Chromium.
+
+[<img src="screenshots/macos/local.png" width="360" alt="Automatic local login on MacBook">](screenshots/macos/local.png)
+[<img src="screenshots/macos/workbench.png" width="360" alt="Orchard conversation through the gateway">](screenshots/macos/workbench.png)
+[<img src="screenshots/macos/login.png" width="360" alt="Gateway host requesting its own Splash server token">](screenshots/macos/login.png)
+[<img src="screenshots/macos/installed.png" width="360" alt="Isolated Orchard project opened from the installed universal app">](screenshots/macos/installed.png)
+[<img src="screenshots/macos/entry.png" width="360" alt="Mac download link in the workbench toolbar">](screenshots/macos/entry.png)
+[<img src="screenshots/macos/download.png" width="360" alt="Splash Mini DMG download and installation instructions">](screenshots/macos/download.png)
+
 Click any screenshot to open it at full size. Session and workbench captures use an isolated demo project; GitHub and Actions captures use the offline fixture `gh` scenario (`e2e/demo`, `e2e-labs/widgets`), not live GitHub data. The session library, ACP history, fork, attention, and review captures use synthetic conversations and fixture-backed ACP responses in the real app's web harness. Server captures use the authenticated server locally with isolated data and fixture agents; they demonstrate the UI, not a live remote deployment.
 
 Desktop UI captures come from the `splash-web` harness and server captures from
@@ -35,23 +46,257 @@ running in Ubuntu 24.04 Docker/Xvfb and a temporary Windows Server 2025 EC2 desk
 they predate the compact workbench, so their sidebar differs slightly from the current one.
 The first-run and native quality audit captures use fresh environments with no configured
 providers. Populated audit captures use synthetic fixture agents in isolated projects.
-The iPhone captures show the native app on a background iPhone 17 Pro simulator running iOS 26.2, with
-isolated Splash Servers and synthetic calculator projects. The gateway captures
+The iPhone 15 Pro captures show the independently signed QA build on a physical device running iOS 27.2.1 over a USB tunnel with a pinned local HTTPS certificate. The APNs series uses a push-enabled QA build and real Apple sandbox delivery. The other USB runs omitted the push entitlement. The three destinations show the app after XCTest tapped each system banner. The screenshots use synthetic data. The linked restored conversation is from the earlier QA run. The other iPhone 15 Pro images show the first round of refinements. The agent labels, edit preview and queue error below were verified later on the simulator. The captures exclude the system status bar. The input settings image shows only the sheet. [Open the restored conversation](screenshots/ios/iphone-15-pro-restored-conversation.png).
+Other iPhone captures use a background iPhone 17 Pro simulator running iOS 26.2.
+Both use isolated Splash Servers and synthetic calculator projects. A fixture agent streams a series of addition checks for the scrolling and stop controls. The gateway captures
 use a local HTTPS gateway and a real Tinyauth v5.2.0 instance with a fixture account.
 See the [quality audit report](docs/quality-audit-2026-10-10.md) for fixes, validation,
 and platform limits, and the [earlier artifact smoke-test report](docs/artifact-smoke-2026-10-07.md).
 
+<details>
+<summary>Native iPhone workflows with isolated fixtures</summary>
+
+**Goals, account usage and host agents** · iPhone 17 Pro simulator, iOS 26.2. These isolated tests use scripted goal capabilities and usage data. The upgrade replaces a temporary fixture CLI. The version numbers are test values.
+
+<a href="screenshots/ios/ios-goal-active.png"><img src="screenshots/ios/ios-goal-active.png" width="154" alt="Active goal above a live plan"></a> <a href="screenshots/ios/ios-goal-details.png"><img src="screenshots/ios/ios-goal-details.png" width="154" alt="Goal time, tokens and controls"></a> <a href="screenshots/ios/ios-goal-edit.png"><img src="screenshots/ios/ios-goal-edit.png" width="154" alt="Editing an objective"></a> <a href="screenshots/ios/ios-goal-conflict.png"><img src="screenshots/ios/ios-goal-conflict.png" width="154" alt="Local draft retained after a different client edits the paused goal"></a> <a href="screenshots/ios/ios-agent-usage.png"><img src="screenshots/ios/ios-agent-usage.png" width="154" alt="Account usage"></a>
+
+<a href="screenshots/ios/ios-agents.png"><img src="screenshots/ios/ios-agents.png" width="154" alt="Installed agents and available updates"></a> <a href="screenshots/ios/ios-agents-confirm.png"><img src="screenshots/ios/ios-agents-confirm.png" width="154" alt="Confirm CLI versions for two fixture agents"></a> <a href="screenshots/ios/ios-agents-updated.png"><img src="screenshots/ios/ios-agents-updated.png" width="154" alt="Updated fixture versions on the isolated host"></a> <a href="screenshots/ios/ios-agent-arguments.png"><img src="screenshots/ios/ios-agent-arguments.png" width="154" alt="Saved launch arguments after reopening the agent"></a>
+
+<a href="screenshots/ios/ios-agent-busy.png"><img src="screenshots/ios/ios-agent-busy.png" width="154" alt="Running session linked from Agent settings"></a> <a href="screenshots/ios/ios-agent-idle.png"><img src="screenshots/ios/ios-agent-idle.png" width="154" alt="Disconnect idle sessions before upgrading"></a> <a href="screenshots/ios/ios-agent-update.png"><img src="screenshots/ios/ios-agent-update.png" width="154" alt="Probe results before the upgrade"></a> <a href="screenshots/ios/ios-agent-updated.png"><img src="screenshots/ios/ios-agent-updated.png" width="154" alt="Verified version after the fixture upgrade"></a>
+
+**Goal clarification** · Simulated Codex responses on an iPhone 17 Pro simulator. The agent receives the clarification in the goal update.
+
+<a href="screenshots/ios/ios-goal-blocked.png"><img src="screenshots/ios/ios-goal-blocked.png" width="154" alt="Blocked goal requesting clarification"></a> <a href="screenshots/ios/ios-goal-clarify.png"><img src="screenshots/ios/ios-goal-clarify.png" width="154" alt="Review clarification before resuming"></a> <a href="screenshots/ios/ios-goal-continued.png"><img src="screenshots/ios/ios-goal-continued.png" width="154" alt="Running goal with an updated plan"></a> <a href="screenshots/ios/ios-goal-complete.png"><img src="screenshots/ios/ios-goal-complete.png" width="154" alt="Completed goal and collapsed tool summary"></a>
+
+**Mermaid in conversation** · Offline rendering and an intentionally invalid example in a test fixture.
+
+<a href="screenshots/ios/ios-diagram.png"><img src="screenshots/ios/ios-diagram.png" width="154" alt="Rendered flowchart with source fallback on syntax error"></a> <a href="screenshots/ios/ios-diagram-source.png"><img src="screenshots/ios/ios-diagram-source.png" width="154" alt="Source view of the same diagram"></a>
+
+**Session history** · The fixture agent supports loading and forking. The review prompt in the child session is an unsent draft.
+
+<a href="screenshots/ios/ios-history-conflict.png"><img src="screenshots/ios/ios-history-conflict.png" width="154" alt="Reload history details after another client reconnects"></a> <a href="screenshots/ios/ios-history-management.png"><img src="screenshots/ios/ios-history-management.png" width="154" alt="Refreshed agent history, workspace folders and connection controls"></a> <a href="screenshots/ios/ios-review-fork.png"><img src="screenshots/ios/ios-review-fork.png" width="154" alt="Separate session with a review draft ready to edit"></a>
+
+**Attention and workspaces** · iPhone 17 Pro simulator with fixture data
+
+<a href="screenshots/ios/ios-attention.png"><img src="screenshots/ios/ios-attention.png" width="154" alt="Failed and review items on an isolated host"></a> <a href="screenshots/ios/ios-attention-changes.png"><img src="screenshots/ios/ios-attention-changes.png" width="154" alt="Opening calculator changes from the review inbox"></a> <a href="screenshots/ios/ios-workspace-folders.png"><img src="screenshots/ios/ios-workspace-folders.png" width="154" alt="Adding a host folder when starting a session"></a>
+
+**Agent resources** · iPhone 17 Pro simulator with fixture data
+
+<a href="screenshots/ios/ios-agent-skill.png"><img src="screenshots/ios/ios-agent-skill.png" width="154" alt="Frontmatter and rendered content of a test skill"></a> <a href="screenshots/ios/ios-agent-commands.png"><img src="screenshots/ios/ios-agent-commands.png" width="154" alt="Command files in the fixture home directory"></a> <a href="screenshots/ios/ios-agent-mcp.png"><img src="screenshots/ios/ios-agent-mcp.png" width="154" alt="MCP settings showing environment variable names only"></a>
+
+**Appearance and shared preferences** · The simulator changes the isolated host’s Git default and verifies it in the next session.
+
+<a href="screenshots/ios/ios-preferences.png"><img src="screenshots/ios/ios-preferences.png" width="154" alt="System appearance and in-place Git sessions"></a> <a href="screenshots/ios/ios-preferences-dark.png"><img src="screenshots/ios/ios-preferences-dark.png" width="154" alt="Dark mode with larger text and a new worktree selected"></a> <a href="screenshots/ios/ios-new-session-defaults.png"><img src="screenshots/ios/ios-new-session-defaults.png" width="154" alt="New session using the saved worktree preference"></a>
+
+**Turn review** · iPhone 17 Pro simulator with a fixture agent. A local proxy rejects the first submission and drops the next acknowledgement. Retrying the pending request left one copy after a server restart.
+
+<a href="screenshots/ios/ios-turn-review.png"><img src="screenshots/ios/ios-turn-review.png" width="154" alt="Changed files and latest response"></a> <a href="screenshots/ios/ios-review-all-files.png"><img src="screenshots/ios/ios-review-all-files.png" width="154" alt="Second file in a two-file review"></a> <a href="screenshots/ios/ios-review-errors.png"><img src="screenshots/ios/ios-review-errors.png" width="154" alt="Failed tool output and review acknowledgement"></a> <a href="screenshots/ios/ios-review-rejected.png"><img src="screenshots/ios/ios-review-rejected.png" width="154" alt="Rejected feedback remains editable"></a> <a href="screenshots/ios/ios-review-unknown.png"><img src="screenshots/ios/ios-review-unknown.png" width="154" alt="Checking delivery after a lost acknowledgement"></a>
+
+**Live file review** · iPhone 17 Pro simulator. The fixture changes a file on the host while its preview is open, then restores it while the diff is visible.
+
+<a href="screenshots/ios/ios-file-image.png"><img src="screenshots/ios/ios-file-image.png" width="154" alt="Preview an image from the host"></a> <a href="screenshots/ios/ios-source-position.png"><img src="screenshots/ios/ios-source-position.png" width="154" alt="Jump to the exact source line reported by a tool"></a> <a href="screenshots/ios/ios-live-file.png"><img src="screenshots/ios/ios-live-file.png" width="154" alt="Host edit appears in the open file"></a> <a href="screenshots/ios/ios-live-diff.png"><img src="screenshots/ios/ios-live-diff.png" width="154" alt="Comparison after the host edit"></a> <a href="screenshots/ios/ios-diff-split.png"><img src="screenshots/ios/ios-diff-split.png" width="154" alt="Side-by-side comparison of the whole file"></a> <a href="screenshots/ios/ios-live-restored.png"><img src="screenshots/ios/ios-live-restored.png" width="154" alt="Comparison refreshes after restoring the file"></a>
+
+**Find in conversation** · iPhone 17 Pro simulator with 400 synthetic turns. Search crosses inline formatting and reveals matching commands in collapsed tool groups.
+
+<a href="screenshots/ios/ios-find-first.png"><img src="screenshots/ios/ios-find-first.png" width="154" alt="First of 400 matching replies"></a> <a href="screenshots/ios/ios-find-inline.png"><img src="screenshots/ios/ios-find-inline.png" width="154" alt="Phrase spanning Markdown emphasis"></a> <a href="screenshots/ios/ios-find-tool.png"><img src="screenshots/ios/ios-find-tool.png" width="154" alt="Expanded command matching a query"></a>
+
+**Shared terminal and agent diagnostics** · iPhone 17 Pro simulator using a real Bash PTY in a temporary project. The protocol log comes from a fixture agent. The keyboard view is from the preceding run before the system keyboard tutorial appeared.
+
+<a href="screenshots/ios/ios-shell.png"><img src="screenshots/ios/ios-shell.png" width="154" alt="Typing into the shared terminal with the iPhone keyboard"></a> <a href="screenshots/ios/ios-shell-reattached.png"><img src="screenshots/ios/ios-shell-reattached.png" width="154" alt="Selectable shell output after reattaching"></a> <a href="screenshots/ios/ios-shell-end.png"><img src="screenshots/ios/ios-shell-end.png" width="154" alt="Confirmation before terminating the shared shell"></a> <a href="screenshots/ios/ios-protocol.png"><img src="screenshots/ios/ios-protocol.png" width="154" alt="Agent protocol metadata following the latest event"></a> <a href="screenshots/ios/ios-protocol-filter.png"><img src="screenshots/ios/ios-protocol-filter.png" width="154" alt="Filtered request with direction and event type"></a>
+
+<a href="screenshots/ios/ios-shell-zsh.png"><img src="screenshots/ios/ios-shell-zsh.png" width="154" alt="Zsh on a Mac host reading the fixture file"></a> <a href="screenshots/ios/ios-shell-zsh-reattached.png"><img src="screenshots/ios/ios-shell-zsh-reattached.png" width="154" alt="Reattached to the same Zsh terminal and reading its output"></a>
+
+**Saved views across devices** · A headless browser renamed a view while the simulator had the old menu open. Both used an offline fixture.
+
+<a href="screenshots/ios/ios-github-conflict.png"><img src="screenshots/ios/ios-github-conflict.png" width="154" alt="Stale deletion prevented after a Web edit"></a> <a href="screenshots/ios/ios-github-reloaded.png"><img src="screenshots/ios/ios-github-reloaded.png" width="154" alt="Updated name from Web after refreshing on iPhone"></a>
+
+**Loading GitHub activity** · One source is deliberately delayed and another returns HTTP 404. The simulator keeps loaded items while it retries.
+
+<a href="screenshots/ios/ios-github-paused.png"><img src="screenshots/ios/ios-github-paused.png" width="154" alt="Resume partially loaded activity"></a> <a href="screenshots/ios/ios-github-partial.png"><img src="screenshots/ios/ios-github-partial.png" width="154" alt="Failed pull request feed and retry action"></a> <a href="screenshots/ios/ios-github-recovered.png"><img src="screenshots/ios/ios-github-recovered.png" width="154" alt="All 15 feeds loaded after retry"></a> <a href="screenshots/ios/ios-github-search.png"><img src="screenshots/ios/ios-github-search.png" width="154" alt="Remote search across issue and pull request feeds"></a>
+
+**Tool output and attachment recovery** · iPhone 17 Pro simulator with a fixture agent. The first download returns HTML. Quick Look displays a test photo made from a previous simulator capture.
+
+<a href="screenshots/ios/ios-tool-output.png"><img src="screenshots/ios/ios-tool-output.png" width="154" alt="Full command output with copy controls"></a> <a href="screenshots/ios/ios-download-error.png"><img src="screenshots/ios/ios-download-error.png" width="154" alt="Rejected attachment download with retry"></a> <a href="screenshots/ios/ios-download-retry.png"><img src="screenshots/ios/ios-download-retry.png" width="154" alt="Recovered JPEG with preview and sharing options"></a> <a href="screenshots/ios/ios-download-preview.png"><img src="screenshots/ios/ios-download-preview.png" width="154" alt="Quick Look displaying the downloaded test image"></a>
+
+**GitHub on iPhone** · iPhone 17 Pro simulator using a fixture gh CLI and a local Git remote. No public issue was created.
+
+<a href="screenshots/ios/ios-github.png"><img src="screenshots/ios/ios-github.png" width="154" alt="Repository inbox"></a> <a href="screenshots/ios/ios-github-views.png"><img src="screenshots/ios/ios-github-views.png" width="154" alt="Update or duplicate a saved GitHub view"></a> <a href="screenshots/ios/ios-github-filters.png"><img src="screenshots/ios/ios-github-filters.png" width="154" alt="Repository scope and filters"></a> <a href="screenshots/ios/ios-github-actions.png"><img src="screenshots/ios/ios-github-actions.png" width="154" alt="Workflow runs"></a> <a href="screenshots/ios/ios-github-workflows.png"><img src="screenshots/ios/ios-github-workflows.png" width="154" alt="Workflows across two demo repositories"></a> <a href="screenshots/ios/ios-github-earlier.png"><img src="screenshots/ios/ios-github-earlier.png" width="154" alt="Earlier attempt with the latest result labeled separately"></a> <a href="screenshots/ios/ios-github-jobs.png"><img src="screenshots/ios/ios-github-jobs.png" width="154" alt="Failed job and workspace"></a> <a href="screenshots/ios/ios-github-log.png"><img src="screenshots/ios/ios-github-log.png" width="154" alt="Job log in plain text"></a> <a href="screenshots/ios/ios-github-compose.png"><img src="screenshots/ios/ios-github-compose.png" width="154" alt="Markdown preview"></a> <a href="screenshots/ios/ios-github-created.png"><img src="screenshots/ios/ios-github-created.png" width="154" alt="Fixture issue confirmation"></a> <a href="screenshots/ios/ios-github-pr.png"><img src="screenshots/ios/ios-github-pr.png" width="154" alt="Pull request discussion"></a> <a href="screenshots/ios/ios-github-work.png"><img src="screenshots/ios/ios-github-work.png" width="154" alt="Choose an agent for a PR"></a> <a href="screenshots/ios/ios-github-draft.png"><img src="screenshots/ios/ios-github-draft.png" width="154" alt="Unsent draft at the PR revision"></a>
+
+**Link a host project** · iPhone 17 Pro simulator using a local GitHub fixture. Removing the manual link leaves the Git match intact.
+
+<a href="screenshots/ios/ios-github-folder.png"><img src="screenshots/ios/ios-github-folder.png" width="154" alt="Browse an isolated folder on the selected host"></a> <a href="screenshots/ios/ios-github-linked.png"><img src="screenshots/ios/ios-github-linked.png" width="154" alt="Automatic and manual project links on a pull request"></a>
+
+**Search across projects** · iPhone 17 Pro simulator, isolated host and synthetic conversations. Dark appearance with one larger text step.
+
+<a href="screenshots/ios/ios-library.png"><img src="screenshots/ios/ios-library.png" width="154" alt="Sessions across projects"></a> <a href="screenshots/ios/ios-library-projects.png"><img src="screenshots/ios/ios-library-projects.png" width="154" alt="Choose a project before starting a session"></a> <a href="screenshots/ios/ios-library-match.png"><img src="screenshots/ios/ios-library-match.png" width="154" alt="Match in a message"></a> <a href="screenshots/ios/ios-library-jump.png"><img src="screenshots/ios/ios-library-jump.png" width="154" alt="Selected reply in the conversation"></a> <a href="screenshots/ios/ios-about.png"><img src="screenshots/ios/ios-about.png" width="154" alt="iPhone and fixture host information before appearance change"></a>
+
+</details>
+
+<details>
+<summary>Live iPhone agent checks on Mac and Linux NUC</summary>
+
+**Input settings on Mac** · Reconnected sessions from three isolated projects after restarting the test server.
+
+<a href="screenshots/ios/ios-mac-current-codex.png"><img src="screenshots/ios/ios-mac-current-codex.png" width="154" alt="Codex options after reconnecting to the isolated Mac host"></a> <a href="screenshots/ios/ios-mac-current-antigravity.png"><img src="screenshots/ios/ios-mac-current-antigravity.png" width="154" alt="Antigravity options after reconnecting to the isolated Mac host"></a> <a href="screenshots/ios/ios-mac-current-claude.png"><img src="screenshots/ios/ios-mac-current-claude.png" width="154" alt="Claude Code options after reconnecting to the isolated Mac host"></a>
+
+**Input settings on Linux** · A separate run on the NUC after a host restart, with three new isolated projects. These options depend on the installed agent and account.
+
+<a href="screenshots/ios/ios-nuc-current-codex.png"><img src="screenshots/ios/ios-nuc-current-codex.png" width="154" alt="Codex settings reported by the Linux test host"></a> <a href="screenshots/ios/ios-nuc-current-antigravity.png"><img src="screenshots/ios/ios-nuc-current-antigravity.png" width="154" alt="Antigravity settings reported by the Linux test host"></a> <a href="screenshots/ios/ios-nuc-current-claude.png"><img src="screenshots/ios/ios-nuc-current-claude.png" width="154" alt="Claude Code settings reported by the Linux test host"></a>
+
+**Git changes on Linux** · The three agents each updated a separate copy of result.py from 42 to 43.
+
+<a href="screenshots/ios/ios-nuc-current-codex-diff.png"><img src="screenshots/ios/ios-nuc-current-codex-diff.png" width="154" alt="Codex change on Linux verified against Git"></a> <a href="screenshots/ios/ios-nuc-current-antigravity-diff.png"><img src="screenshots/ios/ios-nuc-current-antigravity-diff.png" width="154" alt="Antigravity change on Linux verified against Git"></a> <a href="screenshots/ios/ios-nuc-current-claude-diff.png"><img src="screenshots/ios/ios-nuc-current-claude-diff.png" width="154" alt="Claude Code change on Linux verified against Git"></a>
+
+These iPhone 17 Pro simulator captures use real agents with six isolated Git projects. Each agent read a distinct test value and changed one line in result.py. The NUC ran its own Linux server over a local SSH tunnel. Only Antigravity on Mac requested permission for this edit. The other galleries use fixture agents unless noted. [See the six test runs](docs/iphone-acceptance.md#live-matrix).
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><strong>Mac · Codex</strong><br><a href="screenshots/ios/ios-mac-codex-create.png"><img src="screenshots/ios/ios-mac-codex-create.png" alt="Starting a Codex session on Mac in the iPhone simulator" width="154"></a> <a href="screenshots/ios/ios-mac-codex-settings.png"><img src="screenshots/ios/ios-mac-codex-settings.png" alt="Codex settings negotiated on the Mac host in the iPhone 17 Pro simulator" width="154"></a></td>
+    <td width="50%" valign="top"><strong>NUC · Codex</strong><br><a href="screenshots/ios/ios-nuc-codex-create.png"><img src="screenshots/ios/ios-nuc-codex-create.png" alt="Starting a Codex session on NUC in the iPhone simulator" width="154"></a> <a href="screenshots/ios/ios-nuc-codex-settings.png"><img src="screenshots/ios/ios-nuc-codex-settings.png" alt="Codex settings negotiated on the NUC host in the iPhone 17 Pro simulator" width="154"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Mac · Antigravity</strong><br><a href="screenshots/ios/ios-mac-antigravity-create.png"><img src="screenshots/ios/ios-mac-antigravity-create.png" alt="Starting a Antigravity session on Mac in the iPhone simulator" width="154"></a> <a href="screenshots/ios/ios-mac-antigravity-settings.png"><img src="screenshots/ios/ios-mac-antigravity-settings.png" alt="Antigravity settings negotiated on the Mac host in the iPhone 17 Pro simulator" width="154"></a></td>
+    <td width="50%" valign="top"><strong>NUC · Antigravity</strong><br><a href="screenshots/ios/ios-nuc-antigravity-create.png"><img src="screenshots/ios/ios-nuc-antigravity-create.png" alt="Starting a Antigravity session on NUC in the iPhone simulator" width="154"></a> <a href="screenshots/ios/ios-nuc-antigravity-settings.png"><img src="screenshots/ios/ios-nuc-antigravity-settings.png" alt="Antigravity settings negotiated on the NUC host in the iPhone 17 Pro simulator" width="154"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Mac · Claude Code</strong><br><a href="screenshots/ios/ios-mac-claude-create.png"><img src="screenshots/ios/ios-mac-claude-create.png" alt="Starting a Claude Code session on Mac in the iPhone simulator" width="154"></a> <a href="screenshots/ios/ios-mac-claude-settings.png"><img src="screenshots/ios/ios-mac-claude-settings.png" alt="Claude Code settings negotiated on the Mac host in the iPhone 17 Pro simulator" width="154"></a></td>
+    <td width="50%" valign="top"><strong>NUC · Claude Code</strong><br><a href="screenshots/ios/ios-nuc-claude-create.png"><img src="screenshots/ios/ios-nuc-claude-create.png" alt="Starting a Claude Code session on NUC in the iPhone simulator" width="154"></a> <a href="screenshots/ios/ios-nuc-claude-settings.png"><img src="screenshots/ios/ios-nuc-claude-settings.png" alt="Claude Code settings negotiated on the NUC host in the iPhone 17 Pro simulator" width="154"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Mac · Antigravity approval</strong><br><a href="screenshots/ios/ios-mac-antigravity-approval.png"><img src="screenshots/ios/ios-mac-antigravity-approval.png" alt="One-time edit approval with original and replacement text" width="240"></a></td>
+    <td width="50%" valign="top"><strong>NUC · Codex change</strong><br><a href="screenshots/ios/ios-nuc-codex-diff.png"><img src="screenshots/ios/ios-nuc-codex-diff.png" alt="Git diff after Codex changed result.py on Linux" width="240"></a></td>
+  </tr>
+</table>
+</details>
+
 <table>
   <tr>
     <td width="50%" valign="top"><strong>Connect from iPhone</strong><br><a href="screenshots/ios/ios-direct-connect.png"><img src="screenshots/ios/ios-direct-connect.png" alt="Native iPhone form for a direct Splash Server address and token" width="240"></a></td>
-    <td width="50%" valign="top"><strong>Projects on iPhone</strong><br><a href="screenshots/ios/ios-direct-projects.png"><img src="screenshots/ios/ios-direct-projects.png" alt="Native iPhone project list showing the isolated server and its Calculator Demo project" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Projects on iPhone</strong><br><a href="screenshots/ios/ios-direct-projects.png"><img src="screenshots/ios/ios-direct-projects.png" alt="Native iPhone project picker with chevrons on the Calculator Demo and Other Demo rows" width="240"></a></td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><strong>Retry sign-in on iPhone</strong><br><a href="screenshots/ios/ios-direct-connect-error.png"><img src="screenshots/ios/ios-direct-connect-error.png" alt="Native iPhone connection form displaying the error from a rejected fixture token" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Retry sign-in on iPhone</strong><br><a href="screenshots/ios/ios-direct-connect-error.png"><img src="screenshots/ios/ios-direct-connect-error.png" alt="Native iPhone connection form displaying the error from a rejected fixture token" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Sessions in a project on iPhone</strong><br><a href="screenshots/ios/ios-project-sessions.png"><img src="screenshots/ios/ios-project-sessions.png" alt="Native iPhone session list scoped to Calculator Demo with a synthetic stopped session" width="240"></a></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><strong>Choose a host on iPhone</strong><br><a href="screenshots/ios/ios-gateway-connect.png"><img src="screenshots/ios/ios-gateway-connect.png" alt="Native host picker with MacBook selected and NUC and Go Rich unavailable" width="240"></a></td>
-    <td width="50%" valign="top"><strong>Projects through Tinyauth</strong><br><a href="screenshots/ios/ios-gateway-projects.png"><img src="screenshots/ios/ios-gateway-projects.png" alt="Native project list showing Gateway Calculator from the isolated Splash Server" width="240"></a></td>
+    <td width="50%" valign="top"><strong>New session and agent history</strong><br><a href="screenshots/ios/ios-agent-readiness.png"><img src="screenshots/ios/ios-agent-readiness.png" width="154" alt="Installed version and reasons other agents are unavailable"></a> <a href="screenshots/ios/ios-new-session.png"><img src="screenshots/ios/ios-new-session.png" alt="Calculator Demo session setup with the fixture Claude adapter and history search" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Workspace files</strong><br><a href="screenshots/ios/ios-files.png"><img src="screenshots/ios/ios-files.png" alt="Expanded examples folder, calculator source and a filter for loaded files" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>File preview</strong><br><a href="screenshots/ios/ios-file.png"><img src="screenshots/ios/ios-file.png" alt="Python file preview with a copy button" width="145"></a> <a href="screenshots/ios/ios-file-download.png"><img src="screenshots/ios/ios-file-download.png" alt="Downloaded original with preview and share options" width="145"></a></td>
+    <td width="50%" valign="top"><strong>Git diff</strong><br><a href="screenshots/ios/ios-diff.png"><img src="screenshots/ios/ios-diff.png" alt="Line numbers and a subtraction changed to addition in the calculator" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Find sessions</strong><br><a href="screenshots/ios/ios-history.png"><img src="screenshots/ios/ios-history.png" alt="Two sessions from the fixture agent history" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Restore a session</strong><br><a href="screenshots/ios/ios-restore.png"><img src="screenshots/ios/ios-restore.png" alt="Preview of the selected conversation before restoring it" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Agent question</strong><br><a href="screenshots/ios/ios-question.png"><img src="screenshots/ios/ios-question.png" alt="Single and multiple choices for a report" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Permission request</strong><br><a href="screenshots/ios/ios-permission.png"><img src="screenshots/ios/ios-permission.png" alt="Expanded agent plan above a read request with allow and reject options" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Long conversation</strong><br><a href="screenshots/ios/ios-long-history.png"><img src="screenshots/ios/ios-long-history.png" alt="Older calculations and a jump to latest button" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Add an attachment</strong><br><a href="screenshots/ios/ios-composer-options.png"><img src="screenshots/ios/ios-composer-options.png" alt="File, camera and photo library actions" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Follow up during a run</strong><br><a href="screenshots/ios/ios-pending.png"><img src="screenshots/ios/ios-pending.png" alt="A waiting message in the conversation while the fixture agent streams results" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Queued message actions</strong><br><a href="screenshots/ios/ios-pending-menu.png"><img src="screenshots/ios/ios-pending-menu.png" alt="Edit, steer, cancel and manage actions on the waiting message" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Agent input settings</strong><br><a href="screenshots/ios/ios-input-settings.png"><img src="screenshots/ios/ios-input-settings.png" alt="Model, permission mode and the selected High reasoning option returned by the fixture agent" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Grouped tool calls</strong><br><a href="screenshots/ios/ios-activity-group.png"><img src="screenshots/ios/ios-activity-group.png" alt="Public progress and two consecutive tool calls inside a 12-second turn" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Saved hosts</strong><br><a href="screenshots/ios/ios-hosts.png"><img src="screenshots/ios/ios-hosts.png" alt="Direct and gateway connections in the host manager" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Queued messages</strong><br><a href="screenshots/ios/ios-queue.png"><img src="screenshots/ios/ios-queue.png" alt="Pending follow-up with edit and withdrawal actions" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Queue changed on another screen</strong><br><a href="screenshots/ios/ios-queue-race.png"><img src="screenshots/ios/ios-queue-race.png" alt="Notice that a queued message has already left the queue in the iPhone simulator" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Preview a proposed edit</strong><br><a href="screenshots/ios/ios-edit-request.png"><img src="screenshots/ios/ios-edit-request.png" alt="Compare the existing and replacement text before allowing or denying a file edit in the iPhone simulator" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Photo attached</strong><br><a href="screenshots/ios/ios-attachment.png"><img src="screenshots/ios/ios-attachment.png" alt="Synthetic screenshot attached to a draft" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Chinese input</strong><br><a href="screenshots/ios/ios-chinese-draft.png"><img src="screenshots/ios/ios-chinese-draft.png" alt="Chinese text entered with the system Pinyin keyboard" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Notification settings</strong><br><a href="screenshots/ios/ios-notifications.png"><img src="screenshots/ios/ios-notifications.png" alt="Task and request notification toggles for one host" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Session search</strong><br><a href="screenshots/ios/ios-search.png"><img src="screenshots/ios/ios-search.png" alt="A renamed session found in the current project" width="145"></a> <a href="screenshots/ios/ios-search-transcript.png"><img src="screenshots/ios/ios-search-transcript.png" alt="Finding a session by message text" width="145"></a> <a href="screenshots/ios/ios-search-jump.png"><img src="screenshots/ios/ios-search-jump.png" alt="Selected message highlighted in the conversation" width="145"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Simulator notification · Cold launch</strong><br><a href="screenshots/ios/ios-notification-route.png"><img src="screenshots/ios/ios-notification-route.png" alt="A simulated alert opens the requested calculator conversation after termination" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Simulator notification · Switch hosts</strong><br><a href="screenshots/ios/ios-notification-cross-host.png"><img src="screenshots/ios/ios-notification-cross-host.png" alt="Draft restored on the original host after tapping a simulated alert on another host with the same session ID" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Add a project</strong><br><a href="screenshots/ios/ios-added-project.png"><img src="screenshots/ios/ios-added-project.png" alt="A new Garden Demo project on the connected host" width="145"></a> <a href="screenshots/ios/ios-browse-folder.png"><img src="screenshots/ios/ios-browse-folder.png" alt="Browsing folders on the connected host" width="145"></a> <a href="screenshots/ios/ios-remove-project.png"><img src="screenshots/ios/ios-remove-project.png" alt="Confirmation before removing a project and its Splash history" width="145"></a></td>
+    <td width="50%" valign="top"><strong>Git changes</strong><br><a href="screenshots/ios/ios-changes.png"><img src="screenshots/ios/ios-changes.png" alt="Modified calculator in the workspace change list" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Rejected message</strong><br><a href="screenshots/ios/ios-message-rejected.png"><img src="screenshots/ios/ios-message-rejected.png" alt="The fixture rejects a write and the iPhone keeps the draft editable" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Delivery unconfirmed</strong><br><a href="screenshots/ios/ios-delivery-unknown.png"><img src="screenshots/ios/ios-delivery-unknown.png" alt="An acknowledgement is lost after submission with a photo and another client resolves two requests" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Reply</strong><br><a href="screenshots/ios/iphone-15-pro-conversation.png"><img src="screenshots/ios/iphone-15-pro-conversation.png" alt="A formatted calculator reply with syntax highlighting on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Tool details</strong><br><a href="screenshots/ios/iphone-15-pro-conversation-activity.png"><img src="screenshots/ios/iphone-15-pro-conversation-activity.png" alt="Expanded file read with its input, output and review links on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Multiline draft</strong><br><a href="screenshots/ios/iphone-15-pro-conversation-compose.png"><img src="screenshots/ios/iphone-15-pro-conversation-compose.png" alt="Two lines of text ready to send on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Streaming reply</strong><br><a href="screenshots/ios/iphone-15-pro-conversation-stream.png"><img src="screenshots/ios/iphone-15-pro-conversation-stream.png" alt="A running session with a jump to latest button and stop control on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Projects</strong><br><a href="screenshots/ios/iphone-15-pro-direct-projects.png"><img src="screenshots/ios/iphone-15-pro-direct-projects.png" alt="Two synthetic projects on the USB test host on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Sessions</strong><br><a href="screenshots/ios/iphone-15-pro-project-sessions.png"><img src="screenshots/ios/iphone-15-pro-project-sessions.png" alt="Sessions scoped to Calculator Demo on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · APNs settings</strong><br><a href="screenshots/ios/iphone-15-pro-notifications.png"><img src="screenshots/ios/iphone-15-pro-notifications.png" alt="QA notification preferences before enabling both switches on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · APNs · Completed task</strong><br><a href="screenshots/ios/iphone-15-pro-apns-finished.png"><img src="screenshots/ios/iphone-15-pro-apns-finished.png" alt="The calculator conversation opened from a cold launch after tapping a task completion alert on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · APNs · Question</strong><br><a href="screenshots/ios/iphone-15-pro-apns-question.png"><img src="screenshots/ios/iphone-15-pro-apns-question.png" alt="The report form opened from a question alert on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · APNs · Approval</strong><br><a href="screenshots/ios/iphone-15-pro-apns-permission.png"><img src="screenshots/ios/iphone-15-pro-apns-permission.png" alt="The file access decision opened from a permission alert on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · New session</strong><br><a href="screenshots/ios/iphone-15-pro-new-session.png"><img src="screenshots/ios/iphone-15-pro-new-session.png" alt="Agent selection and history search on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Files</strong><br><a href="screenshots/ios/iphone-15-pro-files.png"><img src="screenshots/ios/iphone-15-pro-files.png" alt="The synthetic calculator workspace on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · File</strong><br><a href="screenshots/ios/iphone-15-pro-file.png"><img src="screenshots/ios/iphone-15-pro-file.png" alt="Highlighted Python source in the native preview on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Git changes</strong><br><a href="screenshots/ios/iphone-15-pro-changes.png"><img src="screenshots/ios/iphone-15-pro-changes.png" alt="Modified calculator file and line counts on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Queued follow-up</strong><br><a href="screenshots/ios/iphone-15-pro-pending.png"><img src="screenshots/ios/iphone-15-pro-pending.png" alt="Follow-up waiting below a running turn on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Message actions</strong><br><a href="screenshots/ios/iphone-15-pro-pending-menu.png"><img src="screenshots/ios/iphone-15-pro-pending-menu.png" alt="Edit, steer and cancel actions for one queued message on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Tool group</strong><br><a href="screenshots/ios/iphone-15-pro-activity-group.png"><img src="screenshots/ios/iphone-15-pro-activity-group.png" alt="Collapsed group inside an expanded turn on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Input settings</strong><br><a href="screenshots/ios/iphone-15-pro-input-settings.png"><img src="screenshots/ios/iphone-15-pro-input-settings.png" alt="Agent model, permission mode and reasoning choices on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Git diff</strong><br><a href="screenshots/ios/iphone-15-pro-diff.png"><img src="screenshots/ios/iphone-15-pro-diff.png" alt="Replacing subtraction with addition on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Queue</strong><br><a href="screenshots/ios/iphone-15-pro-queue.png"><img src="screenshots/ios/iphone-15-pro-queue.png" alt="An additional message waiting during a running turn on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Question</strong><br><a href="screenshots/ios/iphone-15-pro-question.png"><img src="screenshots/ios/iphone-15-pro-question.png" alt="Selected report format and multiple sections on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Plan and approval</strong><br><a href="screenshots/ios/iphone-15-pro-permission.png"><img src="screenshots/ios/iphone-15-pro-permission.png" alt="Public plan steps and options to allow or reject a file read on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Find sessions</strong><br><a href="screenshots/ios/iphone-15-pro-history.png"><img src="screenshots/ios/iphone-15-pro-history.png" alt="Discovered agent history from the isolated project on a physical iPhone 15 Pro" width="240"></a></td>
+    <td width="50%" valign="top"><strong>iPhone 15 Pro · Restore session</strong><br><a href="screenshots/ios/iphone-15-pro-restore.png"><img src="screenshots/ios/iphone-15-pro-restore.png" alt="Preview of the selected historical conversation on a physical iPhone 15 Pro" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Conversation on iPhone</strong><br><a href="screenshots/ios/ios-conversation.png"><img src="screenshots/ios/ios-conversation.png" alt="Native iPhone answer with a highlighted Python snippet, code and reply copy buttons, and a collapsed activity summary" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Expanded activity</strong><br><a href="screenshots/ios/ios-conversation-activity.png"><img src="screenshots/ios/ios-conversation-activity.png" alt="Expanded 12-second activity with a progress message and a file read showing its input and output" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Compose on iPhone</strong><br><a href="screenshots/ios/ios-conversation-compose.png"><img src="screenshots/ios/ios-conversation-compose.png" alt="A synthetic message draft and send button above the iPhone keyboard" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Dark mode and large text</strong><br><a href="screenshots/ios/ios-conversation-dark-large-text.png"><img src="screenshots/ios/ios-conversation-dark-large-text.png" alt="Native iPhone conversation in dark mode at an accessibility text size, with session status still visible beside a long project name" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Reading during generation</strong><br><a href="screenshots/ios/ios-conversation-stream.png"><img src="screenshots/ios/ios-conversation-stream.png" alt="Earlier lines in a streaming reply with a jump-to-latest arrow and stop button above the keyboard" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Reconnect on iPhone</strong><br><a href="screenshots/ios/ios-conversation-reconnecting.png"><img src="screenshots/ios/ios-conversation-reconnecting.png" alt="iPhone reconnect banner with existing messages and a draft preserved while sending is disabled" width="240"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Choose a host on iPhone</strong><br><a href="screenshots/ios/ios-gateway-connect.png"><img src="screenshots/ios/ios-gateway-connect.png" alt="Native host picker with MacBook selected and a custom gateway option" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Projects through Tinyauth</strong><br><a href="screenshots/ios/ios-gateway-projects.png"><img src="screenshots/ios/ios-gateway-projects.png" alt="Projects from both the signed-in gateway and a saved direct server" width="240"></a></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>Tinyauth in the system browser</strong><br><a href="screenshots/ios/ios-gateway-browser-login.png"><img src="screenshots/ios/ios-gateway-browser-login.png" alt="Tinyauth login for the isolated gateway in the iOS system authentication sheet" width="240"></a></td>
@@ -532,14 +777,19 @@ Data lives in `~/Library/Application Support/Splash`. Set `SPLASH_DATA_DIR` to u
 
 ## Splash for iPhone
 
-The native SwiftUI app can read projects from a directly reachable Splash Server
-or a host behind Tinyauth. The [gateway configuration](deploy/cloud-junzerg/mobile-auth.md)
-covers setup and the [iPhone design](docs/iphone-app-plan.md) tracks sessions,
-conversations and approvals.
+The native SwiftUI app connects directly or through Tinyauth. With matching
+server and gateway builds, the iPhone client can manage projects and sessions,
+restore history, review files and Git changes, send attachments, manage queued
+messages and respond to agent requests. Available options depend on the
+connected agent. See the [capability and test matrix](docs/iphone-acceptance.md).
+The new mobile routes and optional [APNs provider](docs/iphone-push.md) require
+host configuration. The [gateway configuration](deploy/cloud-junzerg/mobile-auth.md) covers
+setup and the [iPhone design](docs/iphone-app-plan.md) tracks transcripts and approvals.
 
-From a Splash session on a Mac with Xcode, run `just ios-build` to compile or
-`just ios-test` to verify sign-in and projects. The tests use an isolated server
+From a Splash session on a Mac with Xcode and npm, run `just ios-build` to compile or
+`just ios-test` to verify sign-in, projects and project-scoped sessions. The tests use an isolated server
 and a disposable background simulator, both cleaned up when the tests finish.
+The build uses the locked frontend dependency for offline Mermaid rendering. Run `npm ci` in `app/` before building directly in Xcode on a fresh checkout.
 Set `SPLASH_IOS_TINYAUTH` to a local Tinyauth v5 executable to include gateway
 sign-in and expiry recovery in the native test run.
 
