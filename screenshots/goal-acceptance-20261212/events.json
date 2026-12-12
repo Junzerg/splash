@@ -1,0 +1,345 @@
+{
+  "agy": {
+    "agent": {
+      "name": "Antigravity ACP Server",
+      "version": "1.5.28"
+    },
+    "airGoal": null,
+    "filteredCommands": [
+      "goal",
+      "plan"
+    ],
+    "requests": {
+      "initialize": 2,
+      "session/new": 2,
+      "session/prompt": 4,
+      "session/set_config_option": 1
+    },
+    "events": {
+      "available_commands_update": 3,
+      "usage_update": 19,
+      "session_info_update": 2,
+      "agent_thought_chunk": 24,
+      "tool_call": 16,
+      "tool_call_update": 15,
+      "agent_message_chunk": 90,
+      "config_option_update": 1
+    },
+    "goalEvents": [],
+    "steps": [
+      [
+        [
+          {
+            "status": "in_progress",
+            "title": "读取 fare.mjs 实现逻辑"
+          },
+          {
+            "status": "pending",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "pending",
+            "title": "比对分支路径与测试覆盖"
+          },
+          {
+            "status": "pending",
+            "title": "提炼三个核心覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "汇总输出中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 实现逻辑"
+          },
+          {
+            "status": "in_progress",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "pending",
+            "title": "比对分支路径与测试覆盖"
+          },
+          {
+            "status": "pending",
+            "title": "提炼三个核心覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "汇总输出中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 实现逻辑"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "in_progress",
+            "title": "比对分支路径与测试覆盖"
+          },
+          {
+            "status": "pending",
+            "title": "提炼三个核心覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "汇总输出中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 实现逻辑"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "done",
+            "title": "比对分支路径与测试覆盖"
+          },
+          {
+            "status": "in_progress",
+            "title": "提炼三个核心覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "汇总输出中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 实现逻辑"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "done",
+            "title": "比对分支路径与测试覆盖"
+          },
+          {
+            "status": "done",
+            "title": "提炼三个核心覆盖缺口"
+          },
+          {
+            "status": "in_progress",
+            "title": "汇总输出中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 实现逻辑"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "done",
+            "title": "比对分支路径与测试覆盖"
+          },
+          {
+            "status": "done",
+            "title": "提炼三个核心覆盖缺口"
+          },
+          {
+            "status": "done",
+            "title": "汇总输出中文审查报告"
+          }
+        ]
+      ],
+      [
+        [
+          {
+            "status": "in_progress",
+            "title": "读取 fare.mjs 源码"
+          },
+          {
+            "status": "pending",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "pending",
+            "title": "比对逻辑分支与测试覆盖"
+          },
+          {
+            "status": "pending",
+            "title": "确认三个测试覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "撰写中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 源码"
+          },
+          {
+            "status": "in_progress",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "pending",
+            "title": "比对逻辑分支与测试覆盖"
+          },
+          {
+            "status": "pending",
+            "title": "确认三个测试覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "撰写中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 源码"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "in_progress",
+            "title": "比对逻辑分支与测试覆盖"
+          },
+          {
+            "status": "pending",
+            "title": "确认三个测试覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "撰写中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 源码"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "done",
+            "title": "比对逻辑分支与测试覆盖"
+          },
+          {
+            "status": "in_progress",
+            "title": "确认三个测试覆盖缺口"
+          },
+          {
+            "status": "pending",
+            "title": "撰写中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 源码"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "done",
+            "title": "比对逻辑分支与测试覆盖"
+          },
+          {
+            "status": "done",
+            "title": "确认三个测试覆盖缺口"
+          },
+          {
+            "status": "in_progress",
+            "title": "撰写中文审查报告"
+          }
+        ],
+        [
+          {
+            "status": "done",
+            "title": "读取 fare.mjs 源码"
+          },
+          {
+            "status": "done",
+            "title": "读取 test.mjs 测试用例"
+          },
+          {
+            "status": "done",
+            "title": "比对逻辑分支与测试覆盖"
+          },
+          {
+            "status": "done",
+            "title": "确认三个测试覆盖缺口"
+          },
+          {
+            "status": "done",
+            "title": "撰写中文审查报告"
+          }
+        ]
+      ]
+    ]
+  },
+  "npx": {
+    "agent": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "title": "Claude Agent",
+      "version": "0.113.0"
+    },
+    "airGoal": {
+      "version": 1,
+      "controlMethod": "_session/goal",
+      "actions": [
+        "set",
+        "clear"
+      ]
+    },
+    "filteredCommands": [
+      "goal"
+    ],
+    "requests": {
+      "initialize": 2,
+      "session/new": 2,
+      "session/set_config_option": 3,
+      "session/prompt": 5,
+      "_session/goal": 2
+    },
+    "events": {
+      "available_commands_update": 6,
+      "session_info_update": 15,
+      "agent_message_chunk": 1167,
+      "usage_update": 30,
+      "agent_thought_chunk": 3281,
+      "tool_call": 11,
+      "tool_call_update": 22
+    },
+    "goalEvents": [
+      [
+        "goal_status",
+        "active",
+        [
+          "objective",
+          "status",
+          "controlMethod"
+        ]
+      ]
+    ]
+  }
+}
