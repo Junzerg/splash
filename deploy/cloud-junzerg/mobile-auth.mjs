@@ -1,5 +1,7 @@
 // Loopback companion for the HTTPS gateway. Only the mobile routes reach it.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
@@ -18,12 +20,14 @@ function json(res, value) {
   res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
 }
 
-async function readExchange(req) {
+async function readJSON(req, limit) {
   if (req.headers["content-type"] !== "application/json") return null;
   let body = "";
+  let bytes = 0;
   for await (const chunk of req.setEncoding("utf8")) {
     body += chunk;
-    if (Buffer.byteLength(body) > 512) return null;
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > limit) return null;
   }
   try {
     return JSON.parse(body);
@@ -44,7 +48,7 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
   const sessions = new Map();
   const routes = new Map(Object.entries(hosts).map(([path, upstream]) => {
     if (!/^\/hosts\/[a-z0-9-]+$/.test(path)) throw new Error("Invalid mobile host path");
-    return [path + "/__mobile/v1/auth", new URL(path + "/__mobile/v1/projects", upstream)];
+    return [path + "/__mobile/v1/auth", new URL(path + "/__mobile/v1/", upstream)];
   }));
 
   async function verify(cookie, ip, path) {
@@ -69,8 +73,8 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
       const split = request.pathname.lastIndexOf("/");
       const scope = request.pathname.slice(0, split);
       const action = request.pathname.slice(split + 1);
-      const projects = routes.get(scope);
-      if (!projects || request.origin !== publicURL.origin) return reply(res, 404);
+      const upstream = routes.get(scope);
+      if (!upstream || request.origin !== publicURL.origin) return reply(res, 404);
       const ip = req.headers["x-real-ip"];
       if (typeof ip !== "string" || !isIP(ip)) return reply(res, 400);
 
@@ -108,7 +112,7 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
       }
 
       if (action === "exchange" && req.method === "POST") {
-        const exchange = await readExchange(req);
+        const exchange = await readJSON(req, 512);
         if (!validSecret(exchange?.code) || !validSecret(exchange?.verifier)) return reply(res, 400);
         const key = digest(exchange.code);
         const code = pending.get(key);
@@ -123,7 +127,8 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
         return json(res, { token });
       }
 
-      if ((action === "projects" && req.method === "GET") || (action === "session" && req.method === "DELETE")) {
+      const writing = ["prompt", "cancel", "action", "deliver"].includes(action) && req.method === "POST";
+      if (writing || (["projects", "sessions", "conversation", "download"].includes(action) && req.method === "GET") || (action === "session" && req.method === "DELETE")) {
         const token = req.headers["x-splash-gateway-session"];
         const key = validSecret(token) ? digest(token) : "";
         const session = sessions.get(key);
@@ -133,7 +138,29 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
           return reply(res, 204);
         }
 
-        const auth = await verify(session.cookie, ip, projects.pathname);
+        const endpoint = new URL(action, upstream);
+        if (action === "sessions") {
+          const params = [...request.searchParams];
+          if (params.length !== 1 || params[0][0] !== "project" || !params[0][1]) return reply(res, 400);
+          endpoint.searchParams.set("project", params[0][1]);
+        }
+        if (action === "download") {
+          const params = request.searchParams;
+          const kind = params.has("path") ? "path" : "attachment";
+          if (params.size !== 2 || !params.get("session") || !params.get(kind)) return reply(res, 400);
+          endpoint.searchParams.set("session", params.get("session"));
+          endpoint.searchParams.set(kind, params.get(kind));
+        }
+        if (action === "conversation") {
+          const ids = request.searchParams.getAll("session");
+          const cursors = request.searchParams.getAll("cursor");
+          if (ids.length !== 1 || !ids[0] || cursors.length > 1 || request.searchParams.size !== ids.length + cursors.length) {
+            return reply(res, 400);
+          }
+          endpoint.searchParams.set("session", ids[0]);
+          if (cursors.length) endpoint.searchParams.set("cursor", cursors[0]);
+        }
+        const auth = await verify(session.cookie, ip, endpoint.pathname);
         if (auth.status === 401 || auth.status === 403 || (auth.ok && !auth.headers.get("remote-user"))) {
           sessions.delete(key);
           return reply(res, 401);
@@ -143,21 +170,68 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
 
         const hostAuth = req.headers.authorization;
         if (typeof hostAuth !== "string" || !/^Bearer [0-9a-fA-F]{64}$/.test(hostAuth)) return reply(res, 403);
-        const result = await fetch(projects, {
-          headers: { Authorization: hostAuth },
+        const headers = { Authorization: hostAuth };
+        let body;
+        if (writing && action === "deliver") {
+          const message = await readJSON(req, 56 * 1024 * 1024);
+          if (request.search || typeof message?.session !== "string" || typeof message.request !== "string") return reply(res, 400);
+          body = JSON.stringify(message);
+          headers["Content-Type"] = "application/json";
+        } else if (writing && action === "action") {
+          const operation = await readJSON(req, 2 * 1024 * 1024);
+          if (request.search || typeof operation?.kind !== "string") return reply(res, 400);
+          headers["Content-Type"] = "application/json";
+          body = JSON.stringify(operation);
+        } else if (writing) {
+          const prompt = await readJSON(req, 192_512);
+          if (typeof prompt?.session !== "string" || !prompt.session || request.search) return reply(res, 400);
+          if (action === "prompt" && (typeof prompt.text !== "string" ||
+              !prompt.text.trim() || Buffer.byteLength(prompt.text.trim()) > 32_000)) return reply(res, 400);
+          body = JSON.stringify(action === "cancel" ? { session: prompt.session } : { session: prompt.session, text: prompt.text });
+          headers["Content-Type"] = "application/json";
+        }
+        const result = await fetch(endpoint, {
+          method: req.method,
+          headers,
+          body,
           redirect: "manual",
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(action === "download" ? 900_000 : writing ? 198_000 : action === "conversation" ? 16_000 : 5000),
         });
-        if (!result.ok || result.status !== 200) {
+        if (writing && [400, 404, 409].includes(result.status)) {
+          const message = await result.text();
+          return reply(res, result.status, message);
+        }
+        if (writing && result.status === 204) {
+          if (sessions.get(key) === session && session.expires > now()) session.expires = now() + sessionMs;
+          return reply(res, 204);
+        }
+        const unchanged = action === "conversation" && result.status === 204;
+        if (!unchanged && result.status !== 200) {
           await result.body?.cancel();
           if (result.status === 401) return reply(res, 403);
-          return reply(res, result.status === 404 ? 404 : 502);
+          return reply(res, [400, 404, 429, 503].includes(result.status) ? result.status : 502);
         }
-        const body = await result.json();
+        if (action === "download") {
+          const accessedAt = now();
+          if (session.expires <= accessedAt || sessions.get(key) !== session) {
+            await result.body?.cancel();
+            return reply(res, 401);
+          }
+          if (result.headers.get("content-type") !== "application/octet-stream" || !result.body) {
+            await result.body?.cancel();
+            return reply(res, 502);
+          }
+          session.expires = accessedAt + sessionMs;
+          res.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
+            "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff" });
+          await pipeline(Readable.fromWeb(result.body), res);
+          return;
+        }
+        const payload = unchanged ? null : await result.json();
         const accessedAt = now();
         if (session.expires <= accessedAt || sessions.get(key) !== session) return reply(res, 401);
         session.expires = accessedAt + sessionMs;
-        return json(res, body);
+        return unchanged ? reply(res, 204) : json(res, payload);
       }
 
       return reply(res, 404);

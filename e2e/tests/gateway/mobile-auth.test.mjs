@@ -37,14 +37,46 @@ test("gateway handoff is single-use, host-scoped, expires and can be revoked", a
       res.writeHead(401, { "X-Tinyauth-Location": origin + "/login" }).end();
     }
   });
-  const backend = await listen(t, (req, res) => {
+  const backend = await listen(t, async (req, res) => {
     upstreamReads++;
-    assert.equal(req.url, host + "/__mobile/v1/projects");
+    const sessions = new URL(req.url, origin);
+    const sessionsRead = sessions.pathname === host + "/__mobile/v1/sessions";
+    const conversationRead = sessions.pathname === host + "/__mobile/v1/conversation";
+    const promptWrite = sessions.pathname === host + "/__mobile/v1/prompt";
     assert.equal(req.headers.cookie, undefined);
     assert.equal(req.headers["x-splash-gateway-session"], undefined);
     if (req.headers.authorization !== "Bearer " + hostToken) return res.writeHead(401).end();
+    if (["action", "deliver"].some((name) => sessions.pathname === host + "/__mobile/v1/" + name)) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks));
+      if (body.kind) return res.writeHead(200).end(JSON.stringify(body));
+      assert.equal(body.request, "fixture");
+      return res.writeHead(204).end();
+    }
+    if (sessions.pathname === host + "/__mobile/v1/download") {
+      assert.equal(sessions.searchParams.get("session"), "session");
+      assert.equal(sessions.searchParams.get("path"), "测试 + notes.bin");
+      return res.writeHead(200, { "Content-Type": "application/octet-stream" }).end(Buffer.from([0, 255, 1]));
+    }
+    if (conversationRead) {
+      assert.deepEqual([...sessions.searchParams], [["session", "session"], ["cursor", "fixture"]]);
+      return res.writeHead(204).end();
+    }
+    const cancel = sessions.pathname === host + "/__mobile/v1/cancel";
+    if (promptWrite || cancel) {
+      assert.equal(req.method, "POST");
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks)), cancel ? { session: "session" } : { session: "session", text: "Check the printout." });
+      return res.writeHead(204).end();
+    }
+    if (sessionsRead) assert.deepEqual([...sessions.searchParams], [["project", "test"]]);
+    else assert.equal(req.url, host + "/__mobile/v1/projects");
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ host: "Test Mac", projects: [{ id: "test", name: "Fixture Project" }] }));
+    res.end(JSON.stringify(sessionsRead
+      ? [{ id: "session", title: "Fixture Session", agent_id: "claude", status: "idle" }]
+      : { host: "Test Mac", projects: [{ id: "test", name: "Fixture Project" }] }));
   });
   const gateway = await listen(t, mobileAuth({
     origin, tinyauth, hosts: { [host]: backend, [other]: backend }, sessionMs: 1000, now: () => now,
@@ -97,6 +129,40 @@ test("gateway handoff is single-use, host-scoped, expires and can be revoked", a
   assert.equal(result.headers.get("cache-control"), "no-store");
   assert.equal((await result.json()).projects[0].name, "Fixture Project");
   assert.equal(upstreamReads, 2);
+  const sessionHeaders = { "X-Splash-Gateway-Session": session, Authorization: "Bearer " + hostToken };
+  assert.equal((await send("sessions?project=test")).status, 401);
+  assert.equal((await send("sessions?project=test", { scope: other, headers: sessionHeaders })).status, 401);
+  assert.equal((await send("sessions?project=test&project=other", { headers: sessionHeaders })).status, 400);
+  const listed = await send("sessions?project=test", { headers: sessionHeaders });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(await listed.json(), [{ id: "session", title: "Fixture Session", agent_id: "claude", status: "idle" }]);
+  const download = "download?" + new URLSearchParams({ session: "session", path: "测试 + notes.bin" });
+  assert.equal((await send(download, { scope: other, headers: sessionHeaders })).status, 401);
+  assert.equal((await send(download + "&attachment=x", { headers: sessionHeaders })).status, 400);
+  const binary = await send(download, { headers: sessionHeaders });
+  assert.equal(binary.headers.get("cache-control"), "no-store");
+  assert.deepEqual(Buffer.from(await binary.arrayBuffer()), Buffer.from([0, 255, 1]));
+  const read = "conversation?session=session&cursor=fixture";
+  assert.equal((await send(read, { scope: other, headers: sessionHeaders })).status, 401);
+  assert.equal((await send(read + "&cursor=extra", { headers: sessionHeaders })).status, 400);
+  assert.equal((await send(read, { headers: sessionHeaders })).status, 204);
+  for (const [route, body] of [
+    ["action", { kind: "rename", session: "session", title: "会话" }],
+    ["deliver", { session: "session", request: "fixture", text: "中文\n下一行" }],
+  ]) {
+    const request = { method: "POST", headers: { ...sessionHeaders, "Content-Type": "application/json" }, body: JSON.stringify(body) };
+    assert.equal((await send(route, { ...request, scope: other })).status, 401);
+    assert.equal((await send(route + "?other=1", request)).status, 400);
+    const reply = await send(route, request);
+    assert.equal(reply.status, route === "action" ? 200 : 204);
+    if (route === "action") assert.deepEqual(await reply.json(), body);
+  }
+  const cancel = { method: "POST", body: JSON.stringify({ session: "session" }) };
+  assert.equal((await send("cancel", cancel)).status, 401);
+  assert.equal((await send("cancel", { ...cancel, headers: { ...sessionHeaders, "Content-Type": "application/json" } })).status, 204);
+  const prompt = { method: "POST", body: JSON.stringify({ session: "session", text: "Check the printout." }) };
+  assert.equal((await send("prompt", { ...prompt, headers: { "Content-Type": "application/json" } })).status, 401);
+  assert.equal((await send("prompt", { ...prompt, headers: { ...sessionHeaders, "Content-Type": "application/json" } })).status, 204);
 
   now += 900;
   assert.equal((await projects(session)).status, 200);
