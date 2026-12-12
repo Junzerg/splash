@@ -149,14 +149,14 @@ server-build: frontend
 # Build the iPhone client with Xcode on macOS.
 [group('build')]
 [macos]
-ios-build:
+ios-build: _deps
     xcodebuild -project ios/Splash.xcodeproj -scheme Splash -destination 'generic/platform=iOS Simulator' -derivedDataPath target/ios build
 
 # Run native UI tests on a temporary headless iPhone simulator.
 [group('qa')]
 [macos]
 ios-test: frontend
-    cargo build --no-default-features --bin splash-server
+    cargo build --no-default-features --bin splash-server --bin fake-acp
     node --experimental-strip-types e2e/scripts/test-ios.ts
 
 # Drive one agent headless over ACP; --record NAME writes fixtures/<agent>/NAME.jsonl
