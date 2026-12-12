@@ -56,24 +56,81 @@ struct GatewayServer {
     }
 
     func projects(credentials: GatewayCredentials) async throws -> ProjectList {
-        guard let session = credentials.session else { throw ConnectionError.sessionExpired }
-        var projects = URLRequest(url: endpoint("projects"))
-        projects.setValue(session, forHTTPHeaderField: "X-Splash-Gateway-Session")
-        projects.setValue("Bearer \(credentials.hostToken)", forHTTPHeaderField: "Authorization")
-        let (body, status) = try await request(projects)
+        try await authorizedRead(endpoint("projects"), credentials: credentials, unavailable: .projectsUnavailable)
+    }
+
+    func sessions(project: String, credentials: GatewayCredentials) async throws -> [ProjectSession] {
+        let url = endpoint("sessions").appending(queryItems: [URLQueryItem(name: "project", value: project)])
+        return try await authorizedRead(url, credentials: credentials, unavailable: .sessionsUnavailable)
+    }
+
+    func conversation(session id: String, cursor: String?, credentials: GatewayCredentials) async throws -> ConversationUpdate? {
+        let url = endpoint("conversation").appending(queryItems: conversationQuery(session: id, cursor: cursor))
+        return try await authorizedRead(url, credentials: credentials, unavailable: .conversationUnavailable, allowsUnchanged: true)
+    }
+
+    func download(_ file: RemoteFile, credentials: GatewayCredentials) async throws -> LocalCopy {
+        var request = try file.request(endpoint("download"))
+        try authorize(&request, with: credentials)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForResource = 900
+        let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        return try await file.fetch(request, using: session)
+    }
+
+    func operation(_ body: Data, delivery: Bool, credentials: GatewayCredentials) async throws -> Data {
+        var write = operationRequest(endpoint(delivery ? "deliver" : "action"), body)
+        try authorize(&write, with: credentials)
+        let (data, status) = try await request(write, resourceTimeout: 210)
+        return try operationResult(data, status)
+    }
+
+    func cancel(session id: String, credentials: GatewayCredentials) async throws {
+        var write = try conversationCancel(endpoint("cancel"), session: id)
+        try authorize(&write, with: credentials)
+        let (body, status) = try await request(write, resourceTimeout: 20)
+        try checkPromptReply(body, status: status)
+    }
+
+    func prompt(session id: String, text: String, credentials: GatewayCredentials) async throws {
+        var write = try conversationPrompt(endpoint("prompt"), session: id, text: text)
+        try authorize(&write, with: credentials)
+        let (body, status) = try await request(write, resourceTimeout: 210)
+        try checkPromptReply(body, status: status)
+    }
+
+    private func authorizedRead<Value: Decodable>(
+        _ url: URL,
+        credentials: GatewayCredentials,
+        unavailable: ConnectionError,
+        allowsUnchanged: Bool = false
+    ) async throws -> Value {
+        var read = URLRequest(url: url, timeoutInterval: allowsUnchanged ? 22 : 15)
+        try authorize(&read, with: credentials)
+        let (body, status) = try await request(read)
         switch status {
+        case 204 where allowsUnchanged:
+            return try JSONDecoder().decode(Value.self, from: Data("null".utf8))
         case 200:
             do {
-                return try JSONDecoder().decode(ProjectList.self, from: body)
+                return try JSONDecoder().decode(Value.self, from: body)
             } catch {
                 throw ConnectionError.unexpectedResponse
             }
         case 401: throw ConnectionError.sessionExpired
         case 403: throw ConnectionError.tokenRejected
-        case 404: throw ConnectionError.projectsUnavailable
+        case 404: throw unavailable
         case 429: throw ConnectionError.throttled
         default: throw ConnectionError.unexpectedResponse
         }
+    }
+
+    private func authorize(_ request: inout URLRequest, with credentials: GatewayCredentials) throws {
+        guard let session = credentials.session else { throw ConnectionError.sessionExpired }
+        request.setValue(session, forHTTPHeaderField: "X-Splash-Gateway-Session")
+        request.setValue("Bearer \(credentials.hostToken)", forHTTPHeaderField: "Authorization")
     }
 
     func revoke(_ credentials: GatewayCredentials) async {
@@ -88,11 +145,11 @@ struct GatewayServer {
         url.appending(path: "__mobile/v1/auth").appending(component: action)
     }
 
-    private func request(_ request: URLRequest) async throws -> (Data, Int) {
+    private func request(_ request: URLRequest, resourceTimeout: TimeInterval = 25) async throws -> (Data, Int) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 25
+        configuration.timeoutIntervalForResource = resourceTimeout
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
@@ -165,16 +222,20 @@ struct GatewayCredentials: Codable {
     let session: String?
     let hostToken: String
 
-    private static func query(for server: GatewayServer) -> [String: Any] {
+    static func load(for server: GatewayServer) -> Self? { load(account: server.url.absoluteString) }
+    func save(for server: GatewayServer) throws { try save(account: server.url.absoluteString) }
+    static func remove(for server: GatewayServer) { remove(account: server.url.absoluteString) }
+
+    private static func query(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "no.helgesverre.splash.ios.gateway",
-            kSecAttrAccount as String: server.url.absoluteString,
+            kSecAttrAccount as String: account,
         ]
     }
 
-    static func load(for server: GatewayServer) -> Self? {
-        var query = query(for: server)
+    static func load(account: String) -> Self? {
+        var query = query(account: account)
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else {
@@ -183,8 +244,8 @@ struct GatewayCredentials: Codable {
         return try? JSONDecoder().decode(Self.self, from: data)
     }
 
-    func save(for server: GatewayServer) throws {
-        let query = Self.query(for: server)
+    func save(account: String) throws {
+        let query = Self.query(account: account)
         let attributes: [String: Any] = [
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             kSecValueData as String: try JSONEncoder().encode(self),
@@ -198,7 +259,7 @@ struct GatewayCredentials: Codable {
         }
     }
 
-    static func remove(for server: GatewayServer) {
-        SecItemDelete(query(for: server) as CFDictionary)
+    static func remove(account: String) {
+        SecItemDelete(query(account: account) as CFDictionary)
     }
 }
