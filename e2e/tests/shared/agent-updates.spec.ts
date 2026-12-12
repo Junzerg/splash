@@ -2,7 +2,6 @@ import { copyFileSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, unlin
 import { dirname, join } from "node:path";
 import { expect, test } from "../../fixtures.ts";
 import { capture } from "../../support/capture.ts";
-import { History } from "../../support/history.ts";
 import { E2E } from "../../support/paths.ts";
 import { Settings } from "../../support/settings.ts";
 import type { World } from "../../support/world.ts";
@@ -177,10 +176,7 @@ test("the managed Claude installer can check and update without registry metadat
   await expect(settings.updateDetail).toHaveAttribute("data-method", "claude_installer");
   await expect(settings.runUpdate).toHaveText("Check & update");
   await expect(settings.runUpdate).toBeDisabled();
-  await expect(settings.updateFeedback).toHaveAttribute("data-state", "connected");
-  await settings.close();
-  await new History(app).disconnect();
-  await settings.open("agent:claude");
+  await settings.disconnectAll("claude").click();
   await settings.runUpdate.click();
   await expect(settings.updateFeedback).toHaveText("Updated to v2.10.0.");
 });
@@ -199,14 +195,12 @@ test("updates agents from the overview, continuing the batch after a failure", a
   await settings.open("agents");
   await expect(settings.updateAll).toHaveCount(0);
   await settings.refreshAll.click();
-  await expect(settings.rowUpgradeFeedback("codex")).toHaveAttribute("data-state", "connected");
+  await expect(settings.disconnectAll("codex")).toHaveAttribute("data-count", "1");
   await expect(settings.rowUpdate("codex")).toBeDisabled();
   await expect(settings.rowUpdate("claude")).toBeEnabled();
   await expect(settings.updateAll).toHaveCount(0);
 
-  await settings.close();
-  await new History(app).disconnect();
-  await settings.open("agents");
+  await settings.disconnectAll("codex").click();
   await expect(settings.updateAll).toHaveAttribute("data-count", "2");
   await expect(settings.updateAll).toBeEnabled();
   await expect(settings.rowUpdate("claude")).toBeEnabled();
@@ -240,4 +234,43 @@ test("updates agents from the overview, continuing the batch after a failure", a
   await expect(settings.rowUpgradeFeedback("claude")).toHaveText("Updated to v2.10.0.");
   await expect(settings.agentUpdate("claude")).toHaveAttribute("data-status", "current");
   await expect(settings.rowUpgradeFeedback("codex")).toHaveText("Updated to v0.99.0.");
+});
+
+test("disconnect all waits for manual stop and only disconnects the selected agent", async ({ splash }) => {
+  const { app, harness, page, world } = splash;
+  const screenshots = harness === "desktop" && process.env.SPLASH_DOC_SCREENSHOTS === "1";
+  installClaudeNpm(world);
+  world.agents.flags("claude", "--hold-first-prompt", "../control/release-prompt");
+  const other = await app.newSession({ agent: "codex" });
+  await app.expectStatus("idle");
+  const idle = await app.newSession();
+  await app.expectStatus("idle");
+  const working = await app.newSession();
+  await app.send("Check the calculator tests");
+  await app.expectStatus("running");
+
+  const settings = new Settings(app);
+  await settings.open("agents");
+  await settings.refreshAll.click();
+  const disconnect = settings.disconnectAll("claude");
+  await expect(disconnect).toHaveAttribute("data-count", "2");
+  await expect(disconnect).toBeDisabled();
+  await expect(settings.busySession(working)).toHaveAttribute("data-status", "running");
+  await expect(settings.refreshAll).toBeEnabled();
+  if (screenshots) await capture(page, "settings/agent-busy-sessions", "disabled");
+  await settings.busySession(working).click();
+  await app.expectStatus("running");
+  await app.stopButton.click();
+  await app.expectStatus("idle");
+
+  await settings.open("agent:claude");
+  await expect(disconnect).toBeEnabled();
+  await expect(settings.runUpdate).toBeDisabled();
+  if (screenshots) await capture(page, "settings/agent-disconnect-all", "disabled");
+  await disconnect.click();
+  await expect(settings.runUpdate).toBeEnabled();
+  await settings.close();
+  await expect(app.sessionRowById(idle)).toHaveAttribute("data-status", "exited");
+  await expect(app.sessionRowById(working)).toHaveAttribute("data-status", "exited");
+  await expect(app.sessionRowById(other)).toHaveAttribute("data-status", "idle");
 });

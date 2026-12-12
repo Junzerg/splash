@@ -26,6 +26,7 @@ export const app = $state({
   agents: [] as AgentStatus[],
   agentsLoading: false,
   agentUpdates: [] as AgentUpdate[],
+  disconnecting: {} as Record<string, boolean>,
   agentUpgrades: {} as Record<string, AgentUpgrade>,
   agentUpgradeProgress: null as { current: number; total: number } | null,
   view: { kind: "welcome" } as View,
@@ -139,8 +140,26 @@ export async function refreshAgent(id: string) {
   }
 }
 
-export function agentHasConnectedSessions(id: string) {
-  return app.sessions.some((s) => s.agent_id === id && s.status !== "error" && s.status !== "exited");
+export function connectedSessions(id: string) {
+  return app.sessions.filter((s) => s.agent_id === id && s.status !== "error" && s.status !== "exited");
+}
+
+export async function disconnectAgentSessions(id: string) {
+  const sessions = connectedSessions(id);
+  if (app.disconnecting[id] || serverUnavailable() || sessions.some((s) => s.status !== "idle")) return;
+  app.disconnecting[id] = true;
+  delete app.agentUpgrades[id];
+  try {
+    // Only disconnect the original selection. The host checks for active turns
+    // again under its session locks before stopping each connection.
+    for (const session of sessions) {
+      await api.disconnect_session(session.id);
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    delete app.disconnecting[id];
+  }
 }
 
 export function agentUpgradeTarget(agent: AgentStatus): AgentUpgradeTarget | null {
@@ -161,7 +180,7 @@ export async function upgradeAgents(targets: AgentUpgradeTarget[]) {
     // before each install in case either changed while this agent was queued.
     for (const { id, method, version } of targets) {
       app.agentUpgradeProgress.current++;
-      if (serverUnavailable() || agentHasConnectedSessions(id)) {
+      if (serverUnavailable() || connectedSessions(id).length) {
         app.agentUpgrades[id] = {
           state: "skipped",
           message: serverUnavailable() ? "Update skipped. The agent host is unavailable." : "Update skipped. Disconnect this agent's Splash sessions and retry.",

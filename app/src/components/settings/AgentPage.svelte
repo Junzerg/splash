@@ -6,9 +6,10 @@
   import EmptyState from "../ui/EmptyState.svelte";
   import Disclosure from "../ui/Disclosure.svelte";
   import PageHeader from "./PageHeader.svelte";
+  import AgentConnections from "./AgentConnections.svelte";
   import SettingsGroup from "./SettingsGroup.svelte";
   import SettingsRow from "./SettingsRow.svelte";
-  import { app, agentById, agentUpdate, agentUpgradeTarget, agentHasConnectedSessions, refreshAgent, upgradeAgents } from "../../lib/sessions.svelte";
+  import { app, agentById, agentUpdate, agentUpgradeTarget, connectedSessions, refreshAgent, upgradeAgents } from "../../lib/sessions.svelte";
   import { agentPages } from "../../lib/customize.svelte";
   import { openExternal, showError } from "../../lib/system";
   import { handshakeFailure, readinessBadge, transportLabel } from "../../lib/agents";
@@ -24,7 +25,7 @@
   const update = $derived(a ? agentUpdate(a) : undefined);
   const upgrade = $derived(app.agentUpgrades[id]);
   const target = $derived(a ? agentUpgradeTarget(a) : null);
-  const connected = $derived(agentHasConnectedSessions(id));
+  const connected = $derived(connectedSessions(id).length > 0);
   const method = $derived(update?.method ?? null);
   const methodLabel = $derived(method === "npm" ? "npm" : method === "homebrew" ? "Homebrew" : method === "claude_installer" ? "Claude Code installer" : "");
   const available = $derived(update?.status === "available");
@@ -89,11 +90,13 @@
               {/if}
             </SettingsRow>
           {/if}
-          {#if upgrade || (target && connected)}
+          {#if target && connected}
+            <AgentConnections agent={a} />
+          {:else if upgrade}
             <div class="update-feedback" data-testid="settings-agent-update-feedback"
-              data-state={upgrade?.state ?? "connected"}
+              data-state={upgrade.state}
               role="status">
-              {upgrade?.message ?? "Disconnect this agent's Splash sessions before updating."}
+              {upgrade.message}
             </div>
           {/if}
           {#if !update && !upgrade}

@@ -163,6 +163,12 @@ export class Settings {
   agentRow(agent: string) {
     return testId(this.current, "settings-agent", { agent });
   }
+  disconnectAll(agent: string) {
+    return testId(testId(this.current, "settings-agent-connections", { agent }), "settings-agent-disconnect");
+  }
+  busySession(id: string) {
+    return testId(this.current, "settings-agent-busy-session", { "session-id": id });
+  }
   agentUpdate(agent: string) {
     return testId(this.agentRow(agent), "settings-agent-update");
   }

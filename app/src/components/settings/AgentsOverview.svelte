@@ -5,9 +5,10 @@
   import Tag from "../ui/Tag.svelte";
   import Chevron from "../ui/Chevron.svelte";
   import PageHeader from "./PageHeader.svelte";
+  import AgentConnections from "./AgentConnections.svelte";
   import SettingsGroup from "./SettingsGroup.svelte";
   import SettingsRow from "./SettingsRow.svelte";
-  import { agentUpdate, agentUpgradeTarget, agentHasConnectedSessions, app, refreshAllAgents, upgradeAgents } from "../../lib/sessions.svelte";
+  import { agentUpdate, agentUpgradeTarget, connectedSessions, app, refreshAllAgents, upgradeAgents } from "../../lib/sessions.svelte";
   import { readinessBadge, transportLabel } from "../../lib/agents";
   import type { AgentStatus } from "../../bindings";
   import { serverUnavailable } from "../../lib/server.svelte";
@@ -16,7 +17,7 @@
   const uninstalled = $derived(app.agents.filter((a) => !a.installed));
   const batchTargets = $derived(installed.flatMap((agent) => {
     const target = agentUpgradeTarget(agent);
-    return target && agentUpdate(agent)?.status === "available" && !agentHasConnectedSessions(agent.id) ? [target] : [];
+    return target && agentUpdate(agent)?.status === "available" && !connectedSessions(agent.id).length ? [target] : [];
   }));
   const progress = $derived(app.agentUpgradeProgress);
   const busy = $derived(app.agentsLoading || !!progress || serverUnavailable());
@@ -29,7 +30,7 @@
     {@const update = agentUpdate(a)}
     {@const target = agentUpgradeTarget(a)}
     {@const upgrade = app.agentUpgrades[a.id]}
-    {@const connected = !!target && agentHasConnectedSessions(a.id)}
+    {@const connected = !!target && connectedSessions(a.id).length > 0}
     <SettingsRow data-testid="settings-agent" data-agent={a.id} onclick={() => (app.settings = `agent:${a.id}`)}>
       {#snippet lead()}<AgentIcon id={a.id} size={20} />{/snippet}
       {#snippet label()}{a.name} {#if a.experimental}<Tag tone="warn">experimental</Tag>{/if}{/snippet}
@@ -40,9 +41,9 @@
             · {update.status === "available" ? (update.latest_version ? `v${update.latest_version} available` : "Update available") : update.status === "current" ? "Up to date" : update.method === "claude_installer" ? "Installer-managed updates" : "Update check unavailable"}
           </span>
         {/if}
-        {#if upgrade || connected}
-          <span class="upgrade-feedback" role="status" data-testid="settings-agent-row-upgrade-feedback" data-state={upgrade?.state ?? "connected"}>
-            {upgrade?.message ?? "Disconnect this agent's Splash sessions before updating."}
+        {#if upgrade && !connected}
+          <span class="upgrade-feedback" role="status" data-testid="settings-agent-row-upgrade-feedback" data-state={upgrade.state}>
+            {upgrade.message}
           </span>
         {/if}
       {/snippet}
@@ -55,6 +56,7 @@
         </button>
       {/if}
     </SettingsRow>
+    {#if connected}<AgentConnections agent={a} />{/if}
   {/each}
 {/snippet}
 

@@ -373,6 +373,18 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <strong>Review active sessions before updating</strong><br>
+      <a href="screenshots/settings/agent-busy-sessions.jpg"><img src="screenshots/settings/agent-busy-sessions.jpg" alt="Agents overview with a link to a working Claude Code session and Disconnect all disabled" width="100%"></a>
+      <br>Open a busy session to stop it manually, or wait for it to finish.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Disconnect one agent’s sessions</strong><br>
+      <a href="screenshots/settings/agent-disconnect-all.jpg"><img src="screenshots/settings/agent-disconnect-all.jpg" alt="Claude Code details with Disconnect all enabled for two idle sessions" width="100%"></a>
+      <br>Disconnect all preserves chat history and leaves other agents connected. Then choose Update. Both desktop UI captures use fixture agents and synthetic conversations.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <strong>Update agents from the overview</strong><br>
       <a href="screenshots/settings/settings-agent-overview-updates.jpg"><img src="screenshots/settings/settings-agent-overview-updates.jpg" alt="Agents overview with an Update button for each eligible agent and an Update all button" width="100%"></a>
       <br><a href="screenshots/settings/settings-agent-overview-updating.jpg">Batch progress</a> · <a href="screenshots/settings/settings-agent-overview-update-results.jpg">Batch results and retry</a> · <a href="screenshots/settings/settings-agent-overview-mobile.jpg">Web version in a narrow viewport</a> · <a href="screenshots/settings/settings-codex-registry-update.jpg">Codex update from registry tags</a>
