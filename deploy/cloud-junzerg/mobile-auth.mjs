@@ -36,9 +36,9 @@ async function readJSON(req, limit) {
   }
 }
 
-export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 * 60 * 1000, now = Date.now }) {
+export function mobileAuth({ origin, tinyauth, hosts, identities, sessionMs = 30 * 24 * 60 * 60 * 1000, now = Date.now }) {
   const publicURL = new URL(origin);
-  const verifyURL = new URL("/api/auth/nginx", tinyauth);
+  const verifyURL = identities ? null : new URL("/api/auth/nginx", tinyauth);
   // Tinyauth v5 namespaces the session cookie with the first eight digits
   // of the URL-namespace UUIDv5 for its configured hostname.
   const id = createHash("sha1").update(Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex"))
@@ -68,6 +68,7 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    let grant;
     try {
       const request = new URL(req.url, publicURL);
       const split = request.pathname.lastIndexOf("/");
@@ -75,37 +76,51 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
       const action = request.pathname.slice(split + 1);
       const upstream = routes.get(scope);
       if (!upstream || request.origin !== publicURL.origin) return reply(res, 404);
+      const identity = identities?.get(scope);
+      if (identities && !identity) return reply(res, 404);
       const ip = req.headers["x-real-ip"];
       if (typeof ip !== "string" || !isIP(ip)) return reply(res, 400);
 
       const time = now();
       for (const records of [pending, sessions]) {
         for (const [id, record] of records) {
-          if (record.expires <= time) records.delete(id);
+          if (record.expires <= time) {
+            records.delete(id);
+            record.revoked?.abort();
+          }
         }
       }
 
       if (action === "authorize" && req.method === "GET") {
         const challenge = request.searchParams.get("challenge");
         const state = request.searchParams.get("state");
-        if (!validSecret(challenge) || !validSecret(state)) return reply(res, 400);
+        if (request.searchParams.size !== 2 || !validSecret(challenge) || !validSecret(state)) return reply(res, 400);
 
-        const cookies = (req.headers.cookie ?? "").split(";").map((part) => part.trim());
-        const cookie = cookies.find((part) => sessionCookie.test(part)) ?? "";
-        const auth = await verify(cookie, ip, request.pathname + request.search);
-        if (auth.status === 401) {
-          const location = new URL(auth.headers.get("x-tinyauth-location") ?? "/", publicURL);
-          if (location.origin !== publicURL.origin || !["/login", "/totp", "/continue"].includes(location.pathname)) {
-            return reply(res, 502, "The gateway did not provide a sign-in page.");
+        let cookie;
+        if (identity) {
+          cookie = identity.read(req);
+          const status = await identity.verify(cookie);
+          if (status === 401) return await identity.start(res, request.pathname + request.search);
+          if (status !== 204) return reply(res, status);
+        } else {
+          const cookies = (req.headers.cookie ?? "").split(";").map((part) => part.trim());
+          cookie = cookies.find((part) => sessionCookie.test(part)) ?? "";
+          const auth = await verify(cookie, ip, request.pathname + request.search);
+          if (auth.status === 401) {
+            const location = new URL(auth.headers.get("x-tinyauth-location") ?? "/", publicURL);
+            if (location.origin !== publicURL.origin || !["/login", "/totp", "/continue"].includes(location.pathname)) {
+              return reply(res, 502, "The gateway did not provide a sign-in page.");
+            }
+            return res.writeHead(302, { Location: location.href }).end();
           }
-          return res.writeHead(302, { Location: location.href }).end();
+          if (![200, 403].includes(auth.status)) return reply(res, 502);
+          if (!auth.ok || !cookie || !auth.headers.get("remote-user")) return reply(res, 403);
         }
-        if (![200, 403].includes(auth.status)) return reply(res, 502);
-        if (!auth.ok || !cookie || !auth.headers.get("remote-user")) return reply(res, 403);
         if (pending.size >= 1024) return reply(res, 429);
 
         const code = randomSecret();
-        pending.set(digest(code), { challenge, scope, cookie, expires: now() + 90_000 });
+        const until = identity ? identity.expiresAt(cookie) : Infinity;
+        pending.set(digest(code), { challenge, scope, cookie, until, expires: Math.min(until, now() + 90_000) });
         const callback = new URL(callbackURL);
         callback.search = new URLSearchParams({ code, state }).toString();
         return res.writeHead(302, { Location: callback.href }).end();
@@ -123,7 +138,10 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
         if (sessions.size >= 4096) return reply(res, 429);
         pending.delete(key);
         const token = randomSecret();
-        sessions.set(digest(token), { scope, cookie: code.cookie, expires: now() + sessionMs });
+        sessions.set(digest(token), {
+          scope, cookie: code.cookie, until: code.until, expires: Math.min(code.until, now() + sessionMs),
+          revoked: new AbortController(),
+        });
         return json(res, { token });
       }
 
@@ -135,6 +153,7 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
         if (!session || session.scope !== scope) return reply(res, 401);
         if (action === "session") {
           sessions.delete(key);
+          session.revoked.abort();
           return reply(res, 204);
         }
 
@@ -160,12 +179,19 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
           endpoint.searchParams.set("session", ids[0]);
           if (cursors.length) endpoint.searchParams.set("cursor", cursors[0]);
         }
-        const auth = await verify(session.cookie, ip, endpoint.pathname);
-        if (auth.status === 401 || auth.status === 403 || (auth.ok && !auth.headers.get("remote-user"))) {
+        let status;
+        if (identity) {
+          status = await identity.verify(session.cookie);
+        } else {
+          const auth = await verify(session.cookie, ip, endpoint.pathname);
+          status = auth.ok && !auth.headers.get("remote-user") ? 401 : auth.status;
+        }
+        if (status === 401 || status === 403) {
           sessions.delete(key);
+          session.revoked.abort();
           return reply(res, 401);
         }
-        if (!auth.ok) return reply(res, 502);
+        if (status < 200 || status >= 300) return reply(res, identity ? 503 : 502);
         if (session.expires <= now() || sessions.get(key) !== session) return reply(res, 401);
 
         const hostAuth = req.headers.authorization;
@@ -190,19 +216,24 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
           body = JSON.stringify(action === "cancel" ? { session: prompt.session } : { session: prompt.session, text: prompt.text });
           headers["Content-Type"] = "application/json";
         }
+        // A slow body, long poll or streamed download cannot extend the identity grant.
+        grant = session;
+        const remaining = Math.min(session.until, session.expires) - now();
+        if (remaining <= 0 || session.revoked.signal.aborted) return reply(res, 401);
+        const timeout = action === "download" ? 900_000 : writing ? 198_000 : action === "conversation" ? 16_000 : 5000;
         const result = await fetch(endpoint, {
           method: req.method,
           headers,
           body,
           redirect: "manual",
-          signal: AbortSignal.timeout(action === "download" ? 900_000 : writing ? 198_000 : action === "conversation" ? 16_000 : 5000),
+          signal: AbortSignal.any([session.revoked.signal, AbortSignal.timeout(Math.min(timeout, remaining))]),
         });
         if (writing && [400, 404, 409].includes(result.status)) {
           const message = await result.text();
           return reply(res, result.status, message);
         }
         if (writing && result.status === 204) {
-          if (sessions.get(key) === session && session.expires > now()) session.expires = now() + sessionMs;
+          if (sessions.get(key) === session && session.expires > now()) session.expires = Math.min(session.until, now() + sessionMs);
           return reply(res, 204);
         }
         const unchanged = action === "conversation" && result.status === 204;
@@ -221,7 +252,7 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
             await result.body?.cancel();
             return reply(res, 502);
           }
-          session.expires = accessedAt + sessionMs;
+          session.expires = Math.min(session.until, accessedAt + sessionMs);
           res.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
             "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff" });
           await pipeline(Readable.fromWeb(result.body), res);
@@ -230,13 +261,16 @@ export function mobileAuth({ origin, tinyauth, hosts, sessionMs = 30 * 24 * 60 *
         const payload = unchanged ? null : await result.json();
         const accessedAt = now();
         if (session.expires <= accessedAt || sessions.get(key) !== session) return reply(res, 401);
-        session.expires = accessedAt + sessionMs;
+        session.expires = Math.min(session.until, accessedAt + sessionMs);
         return unchanged ? reply(res, 204) : json(res, payload);
       }
 
       return reply(res, 404);
     } catch {
-      if (!res.headersSent && !res.destroyed) reply(res, 502);
+      if (!res.headersSent && !res.destroyed) {
+        const expired = grant && (grant.expires <= now() || grant.revoked.signal.aborted);
+        reply(res, expired ? 401 : 502);
+      }
     }
   };
 }

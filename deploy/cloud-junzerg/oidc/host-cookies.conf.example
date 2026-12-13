@@ -1,0 +1,8 @@
+# Private http-level include. Replace placeholders with distinct 12-hex prefixes
+# from the corresponding host. Never commit the rendered file or log its values.
+map "$target:$http_cookie" $host_cookie {
+    default "";
+    "~:.*splash_auth_[0-9A-Fa-f]+=.*;.*splash_auth_[0-9A-Fa-f]+=" "";
+    "~^splash_mac:(?:[^;]*;\s*)*(splash_auth_MAC_PREFIX=MAC_PREFIX[0-9a-fA-F]{52})(?:;|$)" $1;
+    "~^splash_nuc:(?:[^;]*;\s*)*(splash_auth_NUC_PREFIX=NUC_PREFIX[0-9a-fA-F]{52})(?:;|$)" $1;
+}

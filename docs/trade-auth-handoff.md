@@ -15,3 +15,33 @@
 在仓库根运行 `node --test e2e/tests/gateway/mobile-auth.test.mjs`。交接时原有同源模拟用例通过。新增用例应覆盖跨域回跳、取消与重放、失效和撤销、认证服务中断、Mac 与 NUC 路由互用凭证被拒。保留直连与 Web 登录回归。使用独立 `SPLASH_DATA_DIR` 和合成数据。涉及原生路径时在 Mac 按项目规范运行 `just ios-test` 并更新 iPhone 交接，区分模拟器和真机证据。
 
 本页不授权接触真实会话、生产账户、部署、重启服务、真机安装、签名发布或 TestFlight 上传。NUC 上既有的两个发布脚本工作区改动未纳入本次交接。
+
+## 2026-12-13 Mac · B2 隔离候选
+
+从 dev/junzerg 的 90c1304 快进接手，配套 Alpha-Climber main 的 289cb24d。保留另一会话正在更新的冻结验收文档、截图和 ConnectTests.swift，不将其纳入认证迭代。认证 QA 用已提交的 iPhone 源码，生产 App、回调 scheme、Keychain、主机令牌和旧入口均不切换。
+
+实测 [Tinyauth v5.2.0](https://github.com/tinyauthapp/tinyauth/tree/v5.2.0) 用用户名与客户端 ID 生成不同 sub，每次完成授权会替换同一 sub 的旧授权。统一入口退出后，之前的 UserInfo 仍返回成功。用户接受分别退出和短时残留。候选网关当前上限 300 秒，iOS 测试缩短为 15 秒。正式时长未决定。禁止自动续期或把用户重名、重建账号当作安全的新身份。临时人员离开时，先撤应用 allowlist、清本站会话并处理各主机授权，再撤身份服务账号。不能仅删除用户文件。移除 allowlist 后需重启对应进程令内存状态失效。
+
+- 采用 [独立进程](../deploy/cloud-junzerg/oidc/splash.mjs) 和 [专属入口](../deploy/cloud-junzerg/oidc/nginx.conf.example)。按 [配置样例](../deploy/cloud-junzerg/oidc/config.json.example) 给 Web、/hosts/mac 和 /hosts/nuc 原生网关各注册一个客户端。分别登记精确回调 /oidc/callback/splash、/oidc/callback/splash-mac、/oidc/callback/splash-nuc。密钥和允许的 sub 仅保存在仓库外、本站进程可读的文件。测试身份的固定 sub 只在 QA 使用。
+- 运行目录为 deploy/cloud-junzerg/oidc，Node 24，npm ci 后用 `node splash.mjs /path/to/private-config.json` 绑定回环 4792。Nginx 在 http 块定义 splash_identity、splash_mac、splash_nuc 三个私有 upstream，按现场核准端口、静态根目录、限流、日志脱敏和 TLS。Web 根目录必须包含 host-shell 和已校验的 hosts.json。保留主机各自的 Splash 登录。/oidc/logout 仅退出工作台 Web 外层会话；各主机的退出、原生 Forget 和统一入口退出各有作用域。
+- 旧入口仍用 mobile-auth.mjs 及原同源配置。新入口使用独立的会话对象，网关先完成服务端 OIDC，再回到已绑定的主机授权请求，最后用现有 scheme 交给 App。授权码只消费一次，最长 90 秒且不得超过身份期限。主机令牌独立校验。验证身份服务失败时拒绝请求，已提交的写操作结果不明时不要自动重试。
+- Web 主机长轮询在入口按请求验证。已经放行的响应能否在期限内停传仍是现场前阻断项。移动网关额外限制在途下载和读取。候选模板不能直接覆盖当前站点，切换前复核限流、下载、原路由和旧 Cookie。切换后旧入口只能留作不可公开绕行的回退副本。回退时恢复旧 Nginx 路由、同源 Tinyauth 和原网关版本，重登并复核两主机及 Web，不停用 Trade 和公共身份服务。
+
+### 本地复验
+
+```sh
+npm ci --prefix deploy/cloud-junzerg/oidc
+node --test e2e/tests/gateway/mobile-auth.test.mjs
+npm run check --prefix e2e
+# 本机已装好 app、e2e 依赖和可执行的 v5.2.0，先跑旧基线并构建隔离用服务
+SPLASH_IOS_RUNTIME=26.5 SPLASH_IOS_TINYAUTH="$TINYAUTH_BIN" just ios-test
+SPLASH_IOS_RUNTIME=26.5 SPLASH_IOS_TINYAUTH="$TINYAUTH_BIN" e2e/scripts/test-ios-oidc.sh
+```
+
+[QA 脚本](../e2e/scripts/test-ios-oidc.sh) 只在临时副本给 XCTest 增加首次授权确认，模拟器单独信任临时 CA。不能只跑网关用例，末尾会检查直连用例留下的另一主机。初次单跑登录和重启通过，缺少第二台主机导致断言失败。随后 Xcode 27.2、iOS 26.5 后台模拟器原同源 run-l7TObD 与跨域 run-D9WWvZ 均为 5/5，覆盖直连、系统浏览器 TOTP、真实合成项目、Keychain 重启、后台过期、重登和 Forget。跨域使用 Mac 路径。NUC 路径另经协议联调，不等于真机或现场验证。双仓联合脚本由 Alpha-Climber 的 web/trade/README.md 说明，只在测试时导入两个独立进程模块。
+
+### 复核后补测
+
+- 需要在 http 块加载 [主机 Cookie 映射](../deploy/cloud-junzerg/oidc/host-cookies.conf.example) 的私有渲染件。名称取自主机 token 的前 12 位，按主机分别匹配名称和值，重复或不匹配时不转发。主机 token 轮换需同步更新私有映射。模板不含实际前缀。非浏览器导航未登录返回 401。只在顶层页面开始登录，避免后台自动刷新不断换发授权。退出与换码并发时，已取消流程不能重建会话。移动转发取移动会话与 OIDC 期限中较早者，撤销中断在途请求。
+- Mac 的 4 项网关测试、e2e 的 npm run check（8 项）、just e2e 选取的 Web connection、server、host-shell-theme（15 项）通过。just check 初跑在 hub 的 worktree hook 超时，单跑复现。仅对测试进程设置 GIT_CONFIG_GLOBAL=/dev/null 和合成 Git 作者及提交者身份后，单测和 just check 均通过，未修改全局配置。跨域 QA 脚本 run-UrxA3F 为 5/5，设备已删除。其后收紧的退出竞态、主机 Cookie 与超时处理用联合和 Node 用例复验，未重新跑整套模拟器。
+- 双仓脚本用独立旧同源 Tinyauth、Nginx 路由与新身份服务验证旧 → 新 → 旧。两次旧站登录以及新站访问均通过，Trade 原会话可用。按仓库原 10 次/分钟限流快速连续测试时，旧站 TOTP 出现 503。测试副本将登录速率改为每分钟 600 次后完成回切。此参数只供重复跑测试，不是部署建议。切换前复核限流作用范围和告警，真实旧入口回退尚未验收。

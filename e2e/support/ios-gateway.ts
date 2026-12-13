@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { request } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -17,6 +18,7 @@ const totpBase32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 const sessionSeconds = 15;
 
 export async function startIOSGateway(binary: string, world: World, project: string) {
+  const oidc = process.env.SPLASH_IOS_OIDC === "1";
   const certificate = join(world.root, "gateway.crt");
   const key = join(world.root, "gateway.key");
   const openssl = (args: string[]) => execFileSync("openssl", args, { cwd: world.root, stdio: "pipe" });
@@ -24,7 +26,7 @@ export async function startIOSGateway(binary: string, world: World, project: str
   const caKey = join(world.root, "gateway-ca.key");
   const csr = join(world.root, "gateway.csr");
   const extensions = join(world.root, "gateway.ext");
-  writeFileSync(extensions, "subjectAltName=DNS:splash.localhost\nextendedKeyUsage=serverAuth\n");
+  writeFileSync(extensions, `subjectAltName=DNS:splash.localhost${oidc ? ",DNS:auth.localhost" : ""}\nextendedKeyUsage=serverAuth\n`);
   openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
     "-subj", "/CN=Splash iOS Test CA", "-addext", "basicConstraints=critical,CA:TRUE",
     "-keyout", caKey, "-out", ca]);
@@ -70,11 +72,25 @@ export async function startIOSGateway(binary: string, world: World, project: str
     // Close-over the chosen port so redirects, TLS and Tinyauth all use one origin.
     const port = (edge.address() as AddressInfo).port;
     const origin = `https://splash.localhost:${port}`;
+    const issuer = oidc ? `https://auth.localhost:${port}` : origin;
+    const client = (clientId: string, sub: string) => ({
+      clientId, clientSecret: randomBytes(32).toString("hex"), subjects: [sub],
+    });
+    // UUIDv5(URL, "splashdemo:<clientId>") in Tinyauth v5.2.0.
+    const web = client("splash", "b7b6787f-ba46-57bf-8ea8-4cc1c311355f");
+    const mac = client("splash-mac", "f403fb1e-07c5-5cf8-b13b-21ff39deb1e0");
+    let companion: import("node:http").Server | undefined;
     const mobile = mobileAuth({ origin, tinyauth, hosts: { [path]: backend.url }, sessionMs: sessionSeconds * 1000 });
     edge.on("request", (req, res) => {
       const url = new URL(req.url!, origin);
       req.headers["x-real-ip"] = "127.0.0.1";
-      if (url.pathname.startsWith(path + "/__mobile/v1/auth/")) {
+      if (oidc && req.headers.host === new URL(origin).host) {
+        if (!companion) return res.writeHead(503).end();
+        companion.emit("request", req, res);
+        return;
+      }
+      if (req.headers.host !== new URL(issuer).host) return res.writeHead(404).end();
+      if (!oidc && url.pathname.startsWith(path + "/__mobile/v1/auth/")) {
         void mobile(req, res);
         return;
       }
@@ -82,7 +98,7 @@ export async function startIOSGateway(binary: string, world: World, project: str
         method: req.method,
         headers: {
           ...req.headers,
-          "x-forwarded-host": new URL(origin).host,
+          "x-forwarded-host": new URL(issuer).host,
           "x-forwarded-proto": "https",
           "x-forwarded-for": "127.0.0.1",
         },
@@ -97,8 +113,19 @@ export async function startIOSGateway(binary: string, world: World, project: str
     const record = execFileSync("htpasswd", ["-bnBC", "4", user, password], { encoding: "utf8" });
     const users = join(world.root, "gateway-users");
     writeFileSync(users, record.trim() + ":" + totpBase32 + "\n", { mode: 0o600 });
-    authProcess = spawn(binary, [
-      `--appurl=${origin}`,
+    const config = join(world.root, "oidc.yml");
+    if (oidc) {
+      const clients = Object.fromEntries([web, mac].map(({ clientId, clientSecret }) => [clientId, {
+        clientId, clientSecret, trustedRedirectUris: [origin + "/oidc/callback/" + clientId],
+      }]));
+      writeFileSync(config, JSON.stringify({
+        appUrl: issuer, oidc: { clients }, labelProvider: "none", analytics: { enabled: false },
+        server: { port: authPort, address: "127.0.0.1" },
+        auth: { usersFile: users, subdomainsEnabled: false, secureCookie: true, trustedProxies: ["127.0.0.1/32"] },
+      }), { mode: 0o600 });
+    }
+    authProcess = spawn(binary, oidc ? [] : [
+      `--appurl=${issuer}`,
       `--server.port=${authPort}`,
       "--server.address=127.0.0.1",
       `--auth.usersfile=${users}`,
@@ -106,7 +133,7 @@ export async function startIOSGateway(binary: string, world: World, project: str
       "--auth.securecookie=true",
       "--auth.trustedproxies=127.0.0.1/32",
       "--analytics.enabled=false",
-    ], { cwd: world.root, env: world.env(), stdio: ["ignore", "pipe", "pipe"] });
+    ], { cwd: world.root, env: { ...world.env(), ...(oidc ? { TINYAUTH_CONFIGFILE: config } : {}) }, stdio: ["ignore", "pipe", "pipe"] });
     const child = authProcess;
     let output = "";
     child.stdout?.on("data", (data) => { output = (output + data).slice(-3000); });
@@ -124,6 +151,14 @@ export async function startIOSGateway(binary: string, world: World, project: str
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
 
+    if (oidc) {
+      const tls = await import("node:tls");
+      tls.setDefaultCACertificates([readFileSync(ca, "utf8")]);
+      const { splashIdentity } = await import("../../deploy/cloud-junzerg/oidc/splash.mjs");
+      companion = await splashIdentity({
+        origin, issuer, lifetime: sessionSeconds, web, hosts: { [path]: { ...mac, upstream: backend.url } },
+      });
+    }
     return {
       certificate: ca,
       environment: {

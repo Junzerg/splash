@@ -1,0 +1,61 @@
+# Candidate include inside the Splash HTTPS server only. Preserve the legacy vhost separately.
+if ($host != splash.junzerg.cn) { return 404; }
+add_header Cache-Control no-store always;
+add_header Referrer-Policy no-referrer always;
+absolute_redirect off;
+location = /_verify {
+    internal;
+    proxy_pass http://splash_identity/verify;
+    proxy_pass_request_headers off;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Cookie $http_cookie;
+}
+location ^~ /oidc/ {
+    access_log off;
+    proxy_pass http://splash_identity;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_redirect off;
+}
+location ~ ^/hosts/(mac|nuc)/__mobile/v1/auth/ {
+    access_log off;
+    client_max_body_size 56m;
+    proxy_read_timeout 205s;
+    proxy_pass http://splash_identity;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_redirect off;
+}
+location ~ ^/(index\.html|shell\.css|shell\.js|hosts\.json|download/|download/index\.html|download/Splash-Mini\.dmg)?$ {
+    auth_request /_verify;
+    error_page 401 = @login;
+    error_page 500 = @offline;
+    try_files $uri $uri/ =404;
+}
+location ~ ^/hosts/(mac|nuc)/ {
+    set $target splash_$1;
+    auth_request /_verify;
+    error_page 401 = @login;
+    error_page 500 = @offline;
+    proxy_set_header Cookie $host_cookie;
+    proxy_set_header Authorization "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Splash-Gateway-Session "";
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    client_max_body_size 16m;
+    proxy_pass http://$target;
+}
+location = /hosts/mac { return 308 /hosts/mac/; }
+location = /hosts/nuc { return 308 /hosts/nuc/; }
+location = /download { return 308 /download/; }
+location @login {
+    if ($http_sec_fetch_mode != navigate) { return 401; }
+    if ($http_sec_fetch_dest != document) { return 401; }
+    return 302 /oidc/login;
+}
+location @offline { return 503; }
+location / { return 404; }

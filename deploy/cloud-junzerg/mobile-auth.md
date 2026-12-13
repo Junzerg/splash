@@ -76,3 +76,14 @@ trust store. Set `SPLASH_IOS_RUNTIME` to an installed runtime version such as
 The selected host advertises optional capabilities on the projects response. Clients hide unsupported operations. Terminal access grants the same shell privileges as the Web client. Each shell instance has a distinct token. Reads use a byte offset into bounded scrollback. Resizing, writing and closing require the current token and the correct session. Clients must never automatically replay uncertain input. The terminal stays open on dismissal until the session ends, the process exits or a client explicitly ends it.
 
 The diagnostics operation exports allowlisted event metadata only. It does not return raw RPC payloads. The GitHub operations reuse the host's GitHub CLI identity and project links. Publishing an issue writes to the selected repository. No GitHub credentials are stored on the phone by these operations.
+
+## Separate-origin OIDC candidate (local only)
+
+The instructions above describe the legacy same-origin service. The current
+iPhone client has a MacBook preset and a custom gateway field. A NUC route in
+a template does not imply a deployed preset. The isolated [OIDC companion](oidc/splash.mjs)
+uses a separate confidential client per host and another for Web. The app
+receives only its existing one-time code and host-scoped session. The hard
+OIDC deadline also limits code exchange, long reads and downloads. A new login
+on the same client can invalidate the previous grant. See the [handoff](../../docs/trade-auth-handoff.md)
+for test commands, pending limits, sign-out scopes and rollback.

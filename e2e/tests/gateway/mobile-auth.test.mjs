@@ -186,3 +186,104 @@ test("gateway handoff is single-use, host-scoped, expires and can be revoked", a
   now += 90_000;
   assert.equal((await exchange(expiringCode)).status, 401);
 });
+
+test("legacy login rejects a separate identity origin and fails closed during an outage", async (t) => {
+  let status = 401;
+  const tinyauth = await listen(t, (req, res) => {
+    assert.equal(req.headers.cookie, "");
+    res.writeHead(status, { "X-Tinyauth-Location": "https://auth.example.test/login" }).end();
+  });
+  const gateway = await listen(t, mobileAuth({ origin, tinyauth, hosts: { [host]: origin } }));
+  const attempt = () => fetch(gateway + host + "/__mobile/v1/auth/authorize?challenge=" + challenge + "&state=" + state, {
+    redirect: "manual", headers: { "X-Real-IP": "127.0.0.1", Cookie: "__Host-trade=fixture" },
+  });
+  for (status of [401, 503, 401]) {
+    const result = await attempt();
+    assert.equal(result.status, 502);
+    assert.equal(result.headers.get("location"), null);
+  }
+});
+
+test("Mac and NUC require their own gateway session and host token", async (t) => {
+  let status = 200;
+  const tinyauth = await listen(t, (req, res) => {
+    assert.equal(req.headers.cookie, sessionCookie);
+    res.writeHead(status, { "Remote-User": "fixture" }).end();
+  });
+  const hosts = {};
+  const tokens = { [host]: hostToken, [other]: "b".repeat(64) };
+  for (const scope of [host, other]) {
+    hosts[scope] = await listen(t, (req, res) => {
+      assert.equal(req.url, scope + "/__mobile/v1/projects");
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers["x-splash-gateway-session"], undefined);
+      if (req.headers.authorization !== "Bearer " + tokens[scope]) return res.writeHead(401).end();
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ host: scope, projects: [] }));
+    });
+  }
+  const gateway = await listen(t, mobileAuth({ origin, tinyauth, hosts }));
+  const headers = { "X-Real-IP": "127.0.0.1" };
+  for (const scope of [host, other]) {
+    const url = gateway + scope + "/__mobile/v1/auth/";
+    const login = await fetch(url + "authorize?challenge=" + challenge + "&state=" + state, {
+      headers: { ...headers, Cookie: sessionCookie }, redirect: "manual",
+    });
+    const code = new URL(login.headers.get("location")).searchParams.get("code");
+    const exchange = await fetch(url + "exchange", { method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ code, verifier }) });
+    const { token } = await exchange.json();
+    const read = (route, credential) => fetch(gateway + route + "/__mobile/v1/auth/projects", {
+      headers: { ...headers, "X-Splash-Gateway-Session": token, Authorization: "Bearer " + credential },
+    });
+    const opposite = scope === host ? other : host;
+    assert.equal((await read(opposite, tokens[opposite])).status, 401);
+    assert.equal((await read(scope, tokens[opposite])).status, 403);
+    status = 503;
+    assert.equal((await read(scope, tokens[scope])).status, 502);
+    status = 200;
+    assert.equal((await (await read(scope, tokens[scope])).json()).host, scope);
+  }
+});
+
+test("OIDC hard expiry caps a pending exchange and interrupts outstanding reads", async (t) => {
+  let now = 1000;
+  let until = 1100;
+  let started;
+  const backend = await listen(t, (_req, res) => {
+    started();
+    const fallback = setTimeout(() => res.writeHead(200).end("{}"), 2000);
+    res.on("close", () => clearTimeout(fallback));
+  });
+  const identity = { read: () => "fixture", verify: async () => 204, expiresAt: () => until };
+  const gateway = await listen(t, mobileAuth({
+    origin, identities: new Map([[host + "/__mobile/v1/auth", identity]]),
+    hosts: { [host]: backend }, now: () => now,
+  }));
+  const base = gateway + host + "/__mobile/v1/auth/";
+  const headers = { "X-Real-IP": "127.0.0.1" };
+  const begin = async () => {
+    const result = await fetch(base + "authorize?challenge=" + challenge + "&state=" + state,
+      { headers, redirect: "manual" });
+    return new URL(result.headers.get("location")).searchParams.get("code");
+  };
+  const exchange = (code) => fetch(base + "exchange", {
+    method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ code, verifier }),
+  });
+  const pending = await begin();
+  now = until;
+  assert.equal((await exchange(pending)).status, 401);
+  for (const revoke of [false, true]) {
+    until = now + (revoke ? 10000 : 150);
+    const { token } = await (await exchange(await begin())).json();
+    const auth = { ...headers, "X-Splash-Gateway-Session": token, Authorization: "Bearer " + hostToken };
+    const ready = new Promise(resolve => { started = resolve; });
+    const read = fetch(base + "projects", { headers: auth });
+    await ready;
+    if (revoke) {
+      assert.equal((await fetch(base + "session", { headers: auth, method: "DELETE" })).status, 204);
+    } else now = until;
+    assert.equal((await read).status, 401);
+    assert.equal((await fetch(base + "projects", { headers: auth })).status, 401);
+  }
+});
