@@ -20,6 +20,61 @@
 
 **非阻塞差异**包括 Windows 专项、桌面多标签与快捷键的逐一复刻、协议日志原始载荷、全量高级搜索组合、GitHub Actions 大规模分页与账号异常组合、每个提供方的所有权限和模型组合、真实 CLI 升级及生产 APNs 轮换。见[交接](iphone-app-handoff.md#freeze)。原始敏感协议字段继续隐藏。Alpha-Climber 仅属未来规划。
 
+<a id="device-20261213"></a>
+## 2026-12-13 冻结版 iPhone 15 Pro 验收
+
+代码为 `21a5ed8`，新 Mac 的 `2ecede5` 仅增加换机说明。Xcode 27.2，iOS 27.2.1。按机主最后指示，只计入手机与 Mac 间控制和数据均经 USB 的结果。先前的无线及混合链路测试仅用于排错。直接访问调试隧道 IPv6 地址时 HTTPS 握手失败。最终使用以下方式验证数据路径。
+
+- 用 `devicectl` 确认目标为有线连接的 iPhone 15 Pro。XCTest 通过该设备运行，使用同一次签名的独立 QA 和 Runner。
+- QA 仅向手机回环地址发出 HTTPS 请求。临时 QA 内的 TCP 转发器将请求配对到 Mac 经 `iproxy -l` 建立的 USB 连接。限定当前设备，Mac 侧入口、TLS 服务及测试服务器均绑定 `127.0.0.1`。不使用无线回退。证书在 QA 中固定，未向系统安装根证书。
+- 逐轮检查 USB 数据通道、TLS 握手、登录拒绝与成功、项目和会话读取。Mac 到 Linux NUC 仍用独立 SSH 本地转发，实际 Agent 在各自主机上运行。
+
+独立 QA 使用单独的包名、URL scheme、钥匙串服务和临时证书。只在测试副本中为指定主机固定证书、重置测试偏好和切换自动化入口，保留正式工程的 TLS 与签名配置。登录先提交错误令牌并检查拒绝，再连接对应的隔离服务。两台主机各有三个新 Git 项目，六组都由移动 API 创建会话并发送两次请求。每个 Agent 都用工具读取了独有的随机值，然后把 `result.py` 从 `result = 0` 改成 `result = 42`。逐组检查了回复、已完成工具、两条用户消息、原文件和 Diff，Git 只有该文件变化。
+
+Mac Codex 首次下载适配器超时。先查会话和投递记录，确认没有用户消息或已接收请求，再在隔离缓存准备 codex-acp 2.14.0 并重启测试服务。Mac Antigravity 的编辑需单次批准，核对目标文件和替换内容后通过移动 API 授予一次。未更改账号权限。
+
+### 真机六组复测
+
+每组在 iPhone 上打开已有会话，检查回复、展开工具、核对 Diff 的新旧两行、从会话管理重连并打开输入设置。配置项数来自重连后的移动 API。截图只选取不含私人路径或账号信息的合成项目画面。
+
+|主机|Agent|配置项数|iPhone 15 Pro 实录|
+|---|---|---:|---|
+|Mac|Codex|5|[Git Diff](../screenshots/ios/ios-15pro-mac-codex-diff.png)|
+|Mac|Antigravity|3|[编辑和单次批准记录](../screenshots/ios/ios-15pro-mac-antigravity-loaded.png)|
+|Mac|Claude Code|4|[输入设置](../screenshots/ios/ios-15pro-mac-claude-settings.png)|
+|Linux NUC|Codex|5|[Git Diff](../screenshots/ios/ios-15pro-nuc-codex-diff.png)|
+|Linux NUC|Antigravity|3|[输入设置](../screenshots/ios/ios-15pro-nuc-antigravity-settings.png)|
+|Linux NUC|Claude Code|4|[工具和回复](../screenshots/ios/ios-15pro-nuc-claude-loaded.png)|
+
+Mac 重连组用时 197.371 秒，NUC 重连组用时 154.762 秒。Mac 复用了本轮创建的三份隔离历史，NUC 在切换到纯 USB 后重新创建三份项目和真实会话。最初 NUC 转发的目标误指向已关闭的 Mac 服务，登录前失败。修正到独立 SSH 转发端口后从头通过。两轮分别记录到八条 USB 数据连接。重连后逐组复核两条用户消息、完成的工具、随机值、文件与配置，再断开测试会话并关闭服务。NUC 临时目录和 SSH 转发均已清理。
+
+### 隔离 fixture 与原生交互
+
+真机使用临时工程中的 `ConnectTests`，用仓库的 fake-acp、测试服务和恢复代理生成合成数据。每轮使用单独的服务地址。Mac 从 XCTest 日志读取预定义的测试步骤并调用本机控制端，Runner 不访问网络控制端。故障注入和另一端操作由 Mac 执行，应用本身的读写和 UI 断言在 iPhone 上完成。
+
+|范围|结果|
+|---|---|
+|多主机|真机 92.539 秒。两个服务的会话 ID 相同，交替进入后分别保留不同草稿。首次切换时系统点击坐标无效，改用可见区域并在仍停留于项目页时重试导航。|
+|完整对话|真机 199.783 秒。浏览文件、变更与工具输出，输入多行消息，核对键盘与发送按钮位置。流式输出中向上滚动后阅读位置保持稳定，可回到最新消息。打开队列编辑后取消、移除消息、停止生成，再新建会话，完成问答、审批和历史恢复。|
+|问答与审批|单独复测 102.822 秒，在[提问](../screenshots/ios/ios-15pro-question.png)中选择 Markdown、摘要和示例后提交。新会话选择 High，单次批准读取，核对[编辑前后差异](../screenshots/ios/ios-15pro-edit-request.png)后拒绝修改。|
+|转向、队列与停止|真机专项 72.409 秒。任务运行期间执行转向，核实 fake-acp 仅收到一次请求。随后[打开消息菜单](../screenshots/ios/ios-15pro-pending-menu.png)、进入编辑、取消编辑、[移除消息](../screenshots/ios/ios-15pro-queue.png)并停止任务。|
+|恢复与并发审批|真机 58.881 秒。先[拒绝并保留草稿](../screenshots/ios/ios-15pro-message-rejected.png)，再丢失确认，由另一端同意读取、拒绝编辑。[状态未知](../screenshots/ios/ios-15pro-delivery-unknown.png)时通过显式重试恢复。服务重启前后都验证只投递一次、两项审批结果保留。|
+|断线与长历史|真机 53.841 秒。在键盘展开时关闭隔离服务，[草稿和历史仍显示](../screenshots/ios/ios-15pro-conversation-reconnecting.png)，发送禁用。重启服务后原草稿可发送并收到回复。另用 48.732 秒验证 400 轮记录的滚动和返回最新位置。|
+|会话管理|真机 78.387 秒。首轮启动报开发者证书不受信任，后续有系统弹窗和锁屏阻挡。解锁后复用原签名包通过。另一端先重连，手机[拒绝过期的历史刷新](../screenshots/ios/ios-15pro-history-conflict.png)。重新加载并断开后，可创建[复核分支并保留未发送草稿](../screenshots/ios/ios-15pro-review-fork.png)。|
+|目标与计划|真机 92.212 秒。查看运行中的计划步骤和用量，暂停后由另一端修改目标。[冲突时本地草稿保留](../screenshots/ios/ios-15pro-goal-conflict.png)，旧稿不能直接保存。加载最新内容后重新编辑并保存，恢复目标后清除，最后停止任务。|
+|后台原生回归|iPhone 17 Pro 模拟器、iOS 27。默认 `just ios-test` 直连与三个 Diff 用例通过，Tinyauth 未配置而跳过。另跑双主机、队列竞争、深色大字、400 轮历史、320 行工具与命令全文复制。|
+|附件与中文输入|后台模拟器在 iOS 27 系统菜单中丢失照片按钮标识，XCTest 增加可点击的菜单项回退。复测照片草稿重启恢复、拼音输入、携带附件重试、错误下载后预览和返回均通过。未操作机主相册或相机。真机点击复制代码并核对 Copied 状态，合成示例代码会写入系统剪贴板。320 行全文比对仅在模拟器进行。|
+
+### 推送边界
+
+独立 QA 签名和通配符描述文件均无推送能力。新机未配置 QA 专用 APNs 凭据，离线签名预检按预期拒绝该包。`python3 scripts/test_check_ios_push.py` 通过 4 项，`node --test e2e/tests/gateway/apns.test.mjs` 通过 2 项。后台 iOS 27 模拟器注入通知，冷启动和同会话 ID 跨主机路由通过。未向 Apple 发送通知，真机完成、提问、审批、退订与令牌轮换仍未实测。
+
+### 复核与清理
+
+两组主机测试和九组隔离场景均通过 XCTest。每轮都记录到 USB 转发、TLS、错误令牌返回 401、正确登录返回 204，以及项目和会话读取成功。16 张真机截图逐张与通过的测试附件做了字节比对。补充验证包括 e2e 目录的 `npm run check`、移动 API 专项和 `git diff --check`。本次只调整 XCTest、截图和文档，未改正式客户端或服务端，未跑完整桌面端套件。
+
+卸载前核对签名和应用清单，只移除本次新增的 QA 与 Runner。卸载后只剩原有 Splash 0.1.0（构建 1），版本、构建号和安装 URL 与测试前相同。未启动正式 App 检查私人数据。13 台临时模拟器均已删除，Mac 与 NUC 的隔离服务和转发已关闭。未推送、部署、上传 TestFlight 或发布。
+
 <a id="web-parity"></a>
 ## 冻结前的 Web 对照记录
 

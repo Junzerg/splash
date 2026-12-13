@@ -135,6 +135,35 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
 <details>
 <summary>Live iPhone agent checks on Mac and Linux NUC</summary>
 
+**iPhone 15 Pro · December 13, 2026** · Both XCTest and the QA app used USB. A USB-only relay carried the app’s certificate-pinned HTTPS connection between loopback endpoints on the iPhone and Mac. The Mac forwarded the Linux NUC connection over SSH. Each real agent read a unique test value and edited one file in an isolated Git project. See the [device test record](docs/iphone-acceptance.md#device-20261213).
+
+**Mac** · Codex, Antigravity and Claude Code
+
+<a href="screenshots/ios/ios-15pro-mac-codex-diff.png"><img src="screenshots/ios/ios-15pro-mac-codex-diff.png" width="154" alt="Mac · Codex diff on iPhone 15 Pro"></a>
+<a href="screenshots/ios/ios-15pro-mac-antigravity-loaded.png"><img src="screenshots/ios/ios-15pro-mac-antigravity-loaded.png" width="154" alt="Mac · Antigravity edit and its one-time approval in the conversation history on iPhone 15 Pro"></a>
+<a href="screenshots/ios/ios-15pro-mac-claude-settings.png"><img src="screenshots/ios/ios-15pro-mac-claude-settings.png" width="154" alt="Mac · Claude Code input settings after reconnecting on iPhone 15 Pro"></a>
+
+**Linux NUC** · Codex, Antigravity and Claude Code
+
+<a href="screenshots/ios/ios-15pro-nuc-codex-diff.png"><img src="screenshots/ios/ios-15pro-nuc-codex-diff.png" width="154" alt="Linux NUC · Codex change from 0 to 42 in result.py on iPhone 15 Pro"></a>
+<a href="screenshots/ios/ios-15pro-nuc-antigravity-settings.png"><img src="screenshots/ios/ios-15pro-nuc-antigravity-settings.png" width="154" alt="Linux NUC · Antigravity model, mode and thinking level on iPhone 15 Pro"></a>
+<a href="screenshots/ios/ios-15pro-nuc-claude-loaded.png"><img src="screenshots/ios/ios-15pro-nuc-claude-loaded.png" width="154" alt="Linux NUC · Claude Code tool calls and completed edit on iPhone 15 Pro"></a>
+
+**iPhone 15 Pro · Fixture sessions** · A scripted agent and a local proxy exercise the queue and simulate rejected messages and lost acknowledgements.
+
+<a href="screenshots/ios/ios-15pro-pending-menu.png"><img src="screenshots/ios/ios-15pro-pending-menu.png" width="154" alt="Available actions for a pending message"></a>
+<a href="screenshots/ios/ios-15pro-queue.png"><img src="screenshots/ios/ios-15pro-queue.png" width="154" alt="Queue with edit, steer and remove controls"></a>
+<a href="screenshots/ios/ios-15pro-message-rejected.png"><img src="screenshots/ios/ios-15pro-message-rejected.png" width="154" alt="Rejected message retained as a draft"></a>
+<a href="screenshots/ios/ios-15pro-delivery-unknown.png"><img src="screenshots/ios/ios-15pro-delivery-unknown.png" width="154" alt="Unconfirmed delivery after another client responded to two permission requests"></a>
+<a href="screenshots/ios/ios-15pro-conversation-reconnecting.png"><img src="screenshots/ios/ios-15pro-conversation-reconnecting.png" width="154" alt="Disconnected conversation with the unsent draft and disabled send button"></a>
+<a href="screenshots/ios/ios-15pro-goal-conflict.png"><img src="screenshots/ios/ios-15pro-goal-conflict.png" width="154" alt="Local objective preserved after the goal changed on another client"></a>
+<a href="screenshots/ios/ios-15pro-history-conflict.png"><img src="screenshots/ios/ios-15pro-history-conflict.png" width="154" alt="Refresh refused after another client reconnected the session"></a>
+<a href="screenshots/ios/ios-15pro-review-fork.png"><img src="screenshots/ios/ios-15pro-review-fork.png" width="154" alt="Unsent review instructions in a new session forked from a synthetic conversation"></a>
+<a href="screenshots/ios/ios-15pro-question.png"><img src="screenshots/ios/ios-15pro-question.png" width="154" alt="Markdown, summary and examples selected in a fixture question"></a>
+<a href="screenshots/ios/ios-15pro-edit-request.png"><img src="screenshots/ios/ios-15pro-edit-request.png" width="154" alt="One-time read approval and a proposed file edit awaiting review"></a>
+
+**Earlier simulator checks**
+
 **Input settings on Mac** · Reconnected sessions from three isolated projects after restarting the test server.
 
 <a href="screenshots/ios/ios-mac-current-codex.png"><img src="screenshots/ios/ios-mac-current-codex.png" width="154" alt="Codex options after reconnecting to the isolated Mac host"></a> <a href="screenshots/ios/ios-mac-current-antigravity.png"><img src="screenshots/ios/ios-mac-current-antigravity.png" width="154" alt="Antigravity options after reconnecting to the isolated Mac host"></a> <a href="screenshots/ios/ios-mac-current-claude.png"><img src="screenshots/ios/ios-mac-current-claude.png" width="154" alt="Claude Code options after reconnecting to the isolated Mac host"></a>

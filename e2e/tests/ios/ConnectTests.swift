@@ -1284,7 +1284,9 @@ final class ConnectTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.88)).tap()
         field.typeText(" and zero")
-        save.tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        tapVisible(save, in: app, horizontal: 0.25)
         XCTAssertTrue(save.waitForNonExistence(timeout: 10))
         XCTAssertTrue(bar.label.contains("and zero"))
         bar.tap()
@@ -1316,7 +1318,7 @@ final class ConnectTests: XCTestCase {
             let project = app.buttons.matching(identifier: "ios-secondary-project")
                 .matching(NSPredicate(format: "label == %@", name)).firstMatch
             XCTAssertTrue(project.waitForExistence(timeout: 12))
-            project.tap()
+            tapVisible(project, in: app, horizontal: 0.32)
             let row = app.staticTexts[title]
             XCTAssertTrue(row.waitForExistence(timeout: 12))
             row.tap()
@@ -1340,8 +1342,15 @@ final class ConnectTests: XCTestCase {
             .matching(NSPredicate(format: "label == %@", "Second Calculator")).firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 15))
         if app.sheets["Save Password?"].waitForExistence(timeout: 5) { dismissPasswordPrompt(in: app) }
-        second.tap()
         let other = app.staticTexts["Second host calculation"]
+        // A delayed system prompt can swallow the tap after sign-in. Retry only
+        // navigation while the same project and its toolbar are still visible.
+        for _ in 0..<3 {
+            dismissPasswordPrompt(in: app)
+            guard second.exists && app.buttons["ios-project-server"].exists else { break }
+            tapVisible(second, in: app, horizontal: 0.32)
+            if other.waitForExistence(timeout: 3) { break }
+        }
         XCTAssertTrue(other.waitForExistence(timeout: 10))
         other.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 10))
@@ -1362,7 +1371,7 @@ final class ConnectTests: XCTestCase {
         let attachment = app.buttons["ios-remove-file"]
         if media {
             app.buttons["ios-composer-options"].tap()
-            app.buttons["ios-photo-library"].tap()
+            openPhotoLibrary(in: app)
             let photo = app.images["PXGGridLayout-Info"].firstMatch
             XCTAssertTrue(photo.waitForExistence(timeout: 12))
             tapVisible(photo, in: app)
@@ -1436,13 +1445,21 @@ final class ConnectTests: XCTestCase {
         }
     }
 
+    private func openPhotoLibrary(in app: XCUIApplication) {
+        // iOS 27 can drop the identifier when SwiftUI presents a system menu.
+        let item = app.buttons["ios-photo-library"]
+        let choice = item.waitForExistence(timeout: 2) ? item : app.buttons["Photo library"]
+        XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        choice.tap()
+    }
+
     private func exerciseInput(_ app: XCUIApplication, project: XCUIElement) async throws {
         let options = app.buttons["ios-composer-options"]
         let draft = app.textFields["ios-conversation-draft"]
         XCTAssertTrue(options.waitForExistence(timeout: 8))
         options.tap()
         capture("ios-composer-options", in: app)
-        app.buttons["ios-photo-library"].tap()
+        openPhotoLibrary(in: app)
         let photo = app.images["PXGGridLayout-Info"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
         tapVisible(photo, in: app)
