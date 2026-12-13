@@ -12,6 +12,10 @@
     "/hosts/nuc": {
       "clientId": "splash-nuc", "clientSecret": "", "subjects": [],
       "upstream": "http://127.0.0.1:4781"
+    },
+    "/hosts/go-rich-2": {
+      "clientId": "splash-go-rich-2", "clientSecret": "", "subjects": [],
+      "upstream": "http://127.0.0.1:4783"
     }
   }
 }

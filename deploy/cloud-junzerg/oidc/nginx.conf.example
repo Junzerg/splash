@@ -1,4 +1,6 @@
-# Candidate include inside the Splash HTTPS server only. Preserve the legacy vhost separately.
+# Replace the legacy HTTPS routes together. Keep a rollback copy outside active includes.
+# In http define splash_identity (127.0.0.1:4792), the host-cookie map and one
+# limit_req_zone $binary_remote_addr zone=splash_mobile_limit:10m rate=5r/s;
 if ($host != splash.junzerg.cn) { return 404; }
 add_header Cache-Control no-store always;
 add_header Referrer-Policy no-referrer always;
@@ -14,7 +16,9 @@ location ^~ /oidc/ {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Splash-Host-Cookie "";
 }
-location ~ ^/hosts/(mac|nuc)/__mobile/v1/auth/ {
+location ~ ^/hosts/(mac|nuc|go-rich-2)/__mobile/v1/auth/(authorize|exchange|projects|sessions|conversation|download|prompt|cancel|action|deliver|session)$ {
+    limit_req zone=splash_mobile_limit burst=20 nodelay;
+    limit_req_status 429;
     client_max_body_size 56m;
     proxy_read_timeout 205s;
     proxy_pass http://splash_identity;
@@ -26,7 +30,8 @@ location ~ ^/(index\.html|shell\.css|shell\.js|hosts\.json|download/|download/in
     proxy_set_header X-Splash-Host-Cookie "";
     proxy_pass http://splash_identity;
 }
-location ~ ^/hosts/(mac|nuc)/ {
+location ~ ^/hosts/[^/]+/__mobile/v1/auth(/|$) { return 404; }
+location ~ ^/hosts/(mac|nuc|go-rich-2)/ {
     set $target splash_$1;
     proxy_set_header X-Splash-Host-Cookie $host_cookie;
     proxy_set_header Authorization "";
@@ -39,6 +44,7 @@ location ~ ^/hosts/(mac|nuc)/ {
 }
 location = /hosts/mac { return 308 /hosts/mac/; }
 location = /hosts/nuc { return 308 /hosts/nuc/; }
+location = /hosts/go-rich-2 { return 308 /hosts/go-rich-2/; }
 location = /download { return 308 /download/; }
 location @offline { return 503; }
 location / { return 404; }

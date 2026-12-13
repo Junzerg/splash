@@ -80,9 +80,9 @@ The diagnostics operation exports allowlisted event metadata only. It does not r
 
 ## Separate-origin OIDC candidate (local only)
 
-The instructions above describe the legacy same-origin service. The current
-iPhone client has a MacBook preset and a custom gateway field. A NUC route in
-a template does not imply a deployed preset. The isolated [OIDC companion](oidc/splash.mjs)
+The instructions above describe the legacy same-origin service. The candidate
+keeps all three presets from [internal build 3](../../docs/iphone-app-handoff.md#internal-3)
+and the same host paths. The isolated [OIDC companion](oidc/splash.mjs)
 uses a separate confidential client per host and another for Web. The app
 receives only its existing one-time code and host-scoped session. The hard
 OIDC deadline also limits code exchange, long reads and downloads. A new login

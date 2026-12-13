@@ -1,5 +1,14 @@
 # Splash 与 Trade 统一认证交接 · 2026-12-13 SGT
 
+## Mac 发布接力 · 单次切换候选，尚未上线
+
+以 Alpha-Climber `main` 的 `docs/v3/P1.0-CUTOVER.md` 为准，取代下方早期的双实例安排。一次维护窗口只运行一个 Tinyauth，沿用现有用户文件、原密码和 TOTP。切换和回退各用全新的会话库，停机备份原库并保留。隔离实测复制原库会让旧会话值换名后仍然有效。首次验收 300 秒，切换后需重登。授权不会随交接转移。
+
+- [内测 0.1.0 (3)](iphone-app-handoff.md#internal-3) 已有 MacBook、NUC、Go Rich 2。保持各自主机路径和令牌。[候选配置](../deploy/cloud-junzerg/oidc/config.json.example)共四个客户端，Web 和三台手机目标分别核对签发方、回调和允许的 sub。无需为本轮网关切换重发 App，仍需机主真机验收。
+- 保持上级 `mobile-auth.mjs` 的相对路径，安装 `npm ci --omit=dev --prefix deploy/cloud-junzerg/oidc`，使用独立 Node 24 启动 `node deploy/cloud-junzerg/oidc/splash.mjs /绝对路径/私有配置.json`。核对静态文件白名单和三个主机各自的 [Cookie 映射](../deploy/cloud-junzerg/oidc/host-cookies.conf.example)。保密文件仅在服务器上渲染。
+- 现网有 33 条精确移动路由和 `^~` 主机前缀。维护期间将原业务、旧登录和移动路由整体换为 [OIDC 入口](../deploy/cloud-junzerg/oidc/nginx.conf.example)，保留 HTTPS 与证书验证配置。移除活动配置中指向 4790 或直达主机的旁路。回退恢复原路由、旧网关及同源身份服务，先核对重新登录和三主机访问再解除维护。
+- NUC 隔离联调覆盖三台模拟主机、每台 11 条移动路由、跨主机拒绝、退出与在途传输。写请求仅检查匿名拒绝。没有访问真实主机业务、上传或操作真机。按上面发布文档和下方原生测试命令复验。真实公网、机主 TOTP、证书续期和回退尚未验收。
+
 ## NUC Linux 独立复验 · 2026-12-13 SGT
 
 基线为 Splash `6acb3d1` 和 Alpha-Climber `b971d2ee`。原有发布脚本改动未动。Linux 上用 Node 24 运行 `npm run check --prefix e2e` 共 8 项通过，移动端新增较短空闲期限的断言，验证会在上游完成响应前中断读取。34 项 `node --experimental-strip-types --test app/tests/*.test.ts` 和隔离的 `scripts/test-server-http.py` 通过。重新构建前端、`fake-acp` 及无桌面功能的 `splash-server` 后，从 e2e 目录运行下列用例，15 项通过。
@@ -16,7 +25,7 @@ npx --no-install playwright test --project=web --workers=3 tests/web/{connection
 
 - Nginx 继续按主机筛选 Cookie，覆盖浏览器自报的内部头，关闭响应缓冲与上游重试。[Web 转发](../deploy/cloud-junzerg/oidc/web.mjs)逐次复核身份，只向固定主机传递所选主机 Cookie 和必要的 HTTP 头。主机仍独立校验登录和来源。静态资源只允许已列出的工作台和下载文件，支持分段读取。
 - [会话](../deploy/cloud-junzerg/oidc/session.mjs)到期、本站退出或发现授权已撤销时，网关关闭该会话的在途传输。未发响应头时返回 401，已经发送首段的连接直接截断。主机退出成功只中断同一 Web 会话在该主机上的请求。已到达浏览器或网络缓冲区的数据无法追回。中断传输不等于撤销已提交命令，结果不明先核对状态，禁止自动重试。
-- 新候选使用单个回环网关进程，内存会话不可跨进程。启动前用锁文件重新安装依赖，配置绝对路径 `webRoot`，只存放 `index.html`、`shell.js`、`shell.css`、`hosts.json` 和可选的 `download/index.html`、`download/Splash-Mini.dmg`。两个主机地址取自 `hosts` 的固定私有上游。Nginx 只需 `splash_identity` 和私有主机 Cookie 映射。配置、依赖、进程和 Nginx 片段必须整套切换或恢复，禁止继续从旧 location 直连主机。
+- 新候选使用单个回环网关进程，内存会话不可跨进程。启动前用锁文件重新安装依赖，配置绝对路径 `webRoot`，只存放 `index.html`、`shell.js`、`shell.css`、`hosts.json` 和可选的 `download/index.html`、`download/Splash-Mini.dmg`。主机地址取自 `hosts` 的固定私有上游。配置、依赖、进程和 Nginx 片段必须整套切换或恢复，禁止继续从旧 location 直连主机。
 
 在仓库根执行以下隔离检查。Web 专项使用临时目录中的真实无桌面版服务与合成身份。双仓 HTTPS 登录、主机退出、本站退出、真实期限及回切用 Alpha-Climber 的 `web/trade/README.md` 命令复验。
 

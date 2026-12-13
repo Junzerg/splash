@@ -5,4 +5,5 @@ map "$target:$http_cookie" $host_cookie {
     "~:.*splash_auth_[0-9A-Fa-f]+=.*;.*splash_auth_[0-9A-Fa-f]+=" "";
     "~^splash_mac:(?:[^;]*;\s*)*(splash_auth_MAC_PREFIX=MAC_PREFIX[0-9a-fA-F]{52})(?:;|$)" $1;
     "~^splash_nuc:(?:[^;]*;\s*)*(splash_auth_NUC_PREFIX=NUC_PREFIX[0-9a-fA-F]{52})(?:;|$)" $1;
+    "~^splash_go-rich-2:(?:[^;]*;\s*)*(splash_auth_GO_RICH_2_PREFIX=GO_RICH_2_PREFIX[0-9a-fA-F]{52})(?:;|$)" $1;
 }
