@@ -1,4 +1,5 @@
 [
   { "id": "nuc", "label": "peng-nuc", "tag": "Linux", "path": "/hosts/nuc/" },
-  { "id": "mac", "label": "MacBook", "tag": "macOS", "path": "/hosts/mac/" }
+  { "id": "mac", "label": "MacBook", "tag": "macOS", "path": "/hosts/mac/" },
+  { "id": "go-rich-2", "label": "Go Rich 2", "tag": "Linux", "path": "/hosts/go-rich-2/" }
 ]

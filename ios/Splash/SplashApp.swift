@@ -266,7 +266,14 @@ private struct WorkspaceView: View {
                         manageHosts = false
                         clearConnection()
                         directAddress = ""
-                        useGateway = false
+                        // Avoid restoring the current session when adding another host.
+                        let saved = Set(hosts.filter { $0.gateway != nil }.map(\.url))
+                        selectedHost = GatewayHost.allCases.first { host in
+                            guard let url = host.server?.url else { return false }
+                            return !saved.contains(url)
+                        } ?? .custom
+                        if selectedHost == .custom { customGateway = "" }
+                        useGateway = true
                     }.accessibilityIdentifier("ios-add-host")
                 }
                 .padding()
@@ -1084,6 +1091,8 @@ private struct ProjectSessionsView: View {
 
 private enum GatewayHost: String, CaseIterable, Identifiable {
     case mac
+    case nuc
+    case goRich2 = "go-rich-2"
     case custom
 
     var id: String { rawValue }
@@ -1091,6 +1100,8 @@ private enum GatewayHost: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .mac: "MacBook"
+        case .nuc: "NUC"
+        case .goRich2: "Go Rich 2"
         case .custom: "Custom gateway"
         }
     }
@@ -1098,15 +1109,17 @@ private enum GatewayHost: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .mac: "laptopcomputer"
+        case .nuc: "desktopcomputer"
+        case .goRich2: "server.rack"
         case .custom: "network"
         }
     }
 
 
     var server: GatewayServer? {
-        guard self == .mac else { return nil }
+        guard self != .custom else { return nil }
         #if DEBUG && targetEnvironment(simulator)
-        if let fixture = ProcessInfo.processInfo.environment["SPLASH_IOS_GATEWAY"] {
+        if self == .mac, let fixture = ProcessInfo.processInfo.environment["SPLASH_IOS_GATEWAY"] {
             return GatewayServer(fixture)
         }
         #endif

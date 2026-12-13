@@ -7,6 +7,7 @@ import { mobileAuth } from "../../../deploy/cloud-junzerg/mobile-auth.mjs";
 const origin = "https://splash.example.test";
 const host = "/hosts/mac";
 const other = "/hosts/nuc";
+const goRich = "/hosts/go-rich-2";
 const sessionCookie = "tinyauth-session-6aaae083=0f549a36-6d16-4e29-aa77-4543d5ed0139";
 const hostToken = "a".repeat(64);
 const verifier = randomBytes(32).toString("base64url");
@@ -79,7 +80,7 @@ test("gateway handoff is single-use, host-scoped, expires and can be revoked", a
       : { host: "Test Mac", projects: [{ id: "test", name: "Fixture Project" }] }));
   });
   const gateway = await listen(t, mobileAuth({
-    origin, tinyauth, hosts: { [host]: backend, [other]: backend }, sessionMs: 1000, now: () => now,
+    origin, tinyauth, hosts: { [host]: backend, [other]: backend, [goRich]: backend }, sessionMs: 1000, now: () => now,
   }));
 
   const send = (route, { scope = host, headers, ...options } = {}) => fetch(
@@ -119,10 +120,12 @@ test("gateway handoff is single-use, host-scoped, expires and can be revoked", a
   const code = await getCode();
   assert.equal((await exchange(code, { proof: "b".repeat(43) })).status, 401);
   assert.equal((await exchange(code, { scope: other })).status, 401);
+  assert.equal((await exchange(code, { scope: goRich })).status, 401);
   const issued = await Promise.all([exchange(code), exchange(code)]);
   assert.deepEqual(issued.map((res) => res.status).sort(), [200, 401]);
   const { token: session } = await issued.find((res) => res.ok).json();
   assert.equal((await projects(session, { scope: other })).status, 401);
+  assert.equal((await projects(session, { scope: goRich })).status, 401);
   assert.equal((await projects(session, { token: "b".repeat(64) })).status, 403);
   const result = await projects(session);
   assert.equal(result.status, 200);
