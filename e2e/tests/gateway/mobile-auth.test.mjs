@@ -245,19 +245,24 @@ test("Mac and NUC require their own gateway session and host token", async (t) =
   }
 });
 
-test("OIDC hard expiry caps a pending exchange and interrupts outstanding reads", async (t) => {
+test("OIDC caps exchange lifetime and the earlier mobile or OIDC deadline interrupts reads", async (t) => {
   let now = 1000;
   let until = 1100;
   let started;
+  let replied = false;
+  const sessionMs = 350;
   const backend = await listen(t, (_req, res) => {
     started();
-    const fallback = setTimeout(() => res.writeHead(200).end("{}"), 2000);
+    const fallback = setTimeout(() => {
+      replied = true;
+      res.writeHead(200).end("{}");
+    }, 2000);
     res.on("close", () => clearTimeout(fallback));
   });
   const identity = { read: () => "fixture", verify: async () => 204, expiresAt: () => until };
   const gateway = await listen(t, mobileAuth({
     origin, identities: new Map([[host + "/__mobile/v1/auth", identity]]),
-    hosts: { [host]: backend }, now: () => now,
+    hosts: { [host]: backend }, sessionMs, now: () => now,
   }));
   const base = gateway + host + "/__mobile/v1/auth/";
   const headers = { "X-Real-IP": "127.0.0.1" };
@@ -273,17 +278,18 @@ test("OIDC hard expiry caps a pending exchange and interrupts outstanding reads"
   const pending = await begin();
   now = until;
   assert.equal((await exchange(pending)).status, 401);
-  for (const revoke of [false, true]) {
-    until = now + (revoke ? 10000 : 150);
+  for (const reason of ["oidc", "mobile", "revoke"]) {
+    until = now + (reason === "oidc" ? 150 : 10000);
     const { token } = await (await exchange(await begin())).json();
     const auth = { ...headers, "X-Splash-Gateway-Session": token, Authorization: "Bearer " + hostToken };
     const ready = new Promise(resolve => { started = resolve; });
     const read = fetch(base + "projects", { headers: auth });
     await ready;
-    if (revoke) {
+    if (reason === "revoke") {
       assert.equal((await fetch(base + "session", { headers: auth, method: "DELETE" })).status, 204);
-    } else now = until;
+    } else now = Math.min(now + sessionMs, until);
     assert.equal((await read).status, 401);
+    assert.equal(replied, false, reason + " must interrupt the upstream read before it finishes");
     assert.equal((await fetch(base + "projects", { headers: auth })).status, 401);
   }
 });

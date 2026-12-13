@@ -1,5 +1,19 @@
 # Splash 与 Trade 统一认证交接 · 2026-12-13 SGT
 
+## NUC Linux 独立复验 · 2026-12-13 SGT
+
+基线为 Splash `6acb3d1` 和 Alpha-Climber `b971d2ee`。原有发布脚本改动未动。Linux 上用 Node 24 运行 `npm run check --prefix e2e` 共 8 项通过，移动端新增较短空闲期限的断言，验证会在上游完成响应前中断读取。34 项 `node --experimental-strip-types --test app/tests/*.test.ts` 和隔离的 `scripts/test-server-http.py` 通过。重新构建前端、`fake-acp` 及无桌面功能的 `splash-server` 后，从 e2e 目录运行下列用例，15 项通过。
+
+```sh
+npx --no-install playwright test --project=web --workers=3 tests/web/{connection,server,host-shell-theme}.spec.ts
+```
+
+双仓脚本复验 Mac 与 NUC Cookie 过滤、重复与错配拒绝、换码中途退出、原生会话及主机令牌隔离、后台 401 和顶层文档 302。按候选每分钟 10 次限流完成旧站 → 新站 → 旧站。新身份入口限流返回 429，旧站未变。具体命令见 Alpha-Climber 的 `web/trade/README.md`。
+
+**待解决**　用合成主机在登录后挂起两个 Web 请求，其中一个已发送首段。随后退出本站并验证新的访问返回 401，再让主机返回剩余内容。两条响应均继续送达。现有入口仅在请求进入时检查登录，无法撤销已放行的传输。此项独立于已通过的移动端中断测试。切换前需确定中断策略，已发送的写操作不得自动重试。未涉及真实用户数据、生产服务或真机。
+
+## 前次交接
+
 本次由 Mac 上的 Alpha-Climber 会话统筹。先核对两仓的分支、提交和未提交改动。主方案、现场待验项和回退顺序见 Alpha-Climber 的 `main` 分支 `docs/v3/P1.0-HANDOVER.md`。Trade 本地工程基线为 `9946ada7`，Splash 观察基线为 `dev/junzerg` 的 `2ecede56`。两仓独立构建和回退。
 
 先读 [AGENTS.md](../AGENTS.md)、[iPhone 交接](iphone-app-handoff.md#freeze)和[验收矩阵](iphone-acceptance.md#freeze)。现有 iOS 里程碑已冻结，新版仍待机主验收。保留原验收基线，单独验证认证改动。不要重新启动旧 Goal、扩大 UI 范围或启动[手机远程开发实战](remote-development.md)。
