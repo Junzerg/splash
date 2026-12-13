@@ -10,9 +10,26 @@ npx --no-install playwright test --project=web --workers=3 tests/web/{connection
 
 双仓脚本复验 Mac 与 NUC Cookie 过滤、重复与错配拒绝、换码中途退出、原生会话及主机令牌隔离、后台 401 和顶层文档 302。按候选每分钟 10 次限流完成旧站 → 新站 → 旧站。新身份入口限流返回 429，旧站未变。具体命令见 Alpha-Climber 的 `web/trade/README.md`。
 
-**待解决**　用合成主机在登录后挂起两个 Web 请求，其中一个已发送首段。随后退出本站并验证新的访问返回 401，再让主机返回剩余内容。两条响应均继续送达。现有入口仅在请求进入时检查登录，无法撤销已放行的传输。此项独立于已通过的移动端中断测试。切换前需确定中断策略，已发送的写操作不得自动重试。未涉及真实用户数据、生产服务或真机。
+## Web 传输中断与首次验收
 
-## 前次交接
+首次验收采用 300 秒硬期限，不续期，以应用期限和 ID Token 到期时间中的较早者为准。退出统一身份站仍不能即时撤销各站会话。旧的 Web 入口只在请求开始时验身份，隔离测试曾确认退出后能收到首段或后续内容。新候选把受保护的 Web 流量交给现有 [OIDC 进程](../deploy/cloud-junzerg/oidc/splash.mjs)。
+
+- Nginx 继续按主机筛选 Cookie，覆盖浏览器自报的内部头，关闭响应缓冲与上游重试。[Web 转发](../deploy/cloud-junzerg/oidc/web.mjs)逐次复核身份，只向固定主机传递所选主机 Cookie 和必要的 HTTP 头。主机仍独立校验登录和来源。静态资源只允许已列出的工作台和下载文件，支持分段读取。
+- [会话](../deploy/cloud-junzerg/oidc/session.mjs)到期、本站退出或发现授权已撤销时，网关关闭该会话的在途传输。未发响应头时返回 401，已经发送首段的连接直接截断。主机退出成功只中断同一 Web 会话在该主机上的请求。已到达浏览器或网络缓冲区的数据无法追回。中断传输不等于撤销已提交命令，结果不明先核对状态，禁止自动重试。
+- 新候选使用单个回环网关进程，内存会话不可跨进程。启动前用锁文件重新安装依赖，配置绝对路径 `webRoot`，只存放 `index.html`、`shell.js`、`shell.css`、`hosts.json` 和可选的 `download/index.html`、`download/Splash-Mini.dmg`。两个主机地址取自 `hosts` 的固定私有上游。Nginx 只需 `splash_identity` 和私有主机 Cookie 映射。配置、依赖、进程和 Nginx 片段必须整套切换或恢复，禁止继续从旧 location 直连主机。
+
+在仓库根执行以下隔离检查。Web 专项使用临时目录中的真实无桌面版服务与合成身份。双仓 HTTPS 登录、主机退出、本站退出、真实期限及回切用 Alpha-Climber 的 `web/trade/README.md` 命令复验。
+
+```sh
+npm ci --prefix deploy/cloud-junzerg/oidc
+just frontend
+cargo build --locked --no-default-features --bin splash-server
+node --test e2e/tests/gateway/{web-auth,mobile-auth}.test.mjs
+```
+
+NUC 上述 5 项、8 项 Rust 服务端测试、无桌面版 Clippy、HTTP 烟测、Svelte 检查及前述 Web 回归通过。真实等待时，登录后约 299.6 秒上游长轮询和部分下载都被关闭，未依赖新的鉴权请求。另验证了单主机退出、整站退出、分段读取及 Cookie 过滤。完整 `just check` 和 `just e2e` 均在默认桌面构建时受缺少 pkg-config 和图形开发依赖阻断。没有改系统环境、生产服务或真机。
+
+## 前次交接（以下为历史记录，最新配置及验收见上文）
 
 本次由 Mac 上的 Alpha-Climber 会话统筹。先核对两仓的分支、提交和未提交改动。主方案、现场待验项和回退顺序见 Alpha-Climber 的 `main` 分支 `docs/v3/P1.0-HANDOVER.md`。Trade 本地工程基线为 `9946ada7`，Splash 观察基线为 `dev/junzerg` 的 `2ecede56`。两仓独立构建和回退。
 

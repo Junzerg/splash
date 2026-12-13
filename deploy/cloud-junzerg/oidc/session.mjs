@@ -30,10 +30,31 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
   const pending = new Map()
   const active = new Map()
 
+  // Close transports even when the client never makes another request.
+  function revoke(id) {
+    const record = active.get(id)
+    if (!record) return
+    active.delete(id)
+    clearTimeout(record.timer)
+    for (const cancel of record.transfers.keys()) cancel()
+  }
+
+  function track(id, host, cancel) {
+    const record = active.get(id)
+    if (!record || record.until <= now()) return
+    record.transfers.set(cancel, host)
+    return () => record.transfers.delete(cancel)
+  }
+
+  function closeHost(id, host) {
+    const record = active.get(id)
+    if (!record) return
+    for (const [cancel, path] of record.transfers) if (path === host) cancel()
+  }
+
   function expire() {
-    for (const store of [pending, active]) {
-      for (const [key, item] of store) if (item.until <= now()) store.delete(key)
-    }
+    for (const [key, item] of pending) if (item.until <= now()) pending.delete(key)
+    for (const [id, item] of active) if (item.until <= now()) revoke(id)
   }
 
   async function start(res, destination = '/') {
@@ -73,9 +94,10 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
       const until = Math.min(exp * 1000, now() + lifetime * 1000)
       if (!Number.isFinite(until) || until <= now()) return res.writeHead(401).end()
       if (active.size >= 512) return res.writeHead(429).end()
-      active.delete(cookie(req.headers.cookie, name))
+      revoke(cookie(req.headers.cookie, name))
       const id = random()
-      active.set(id, { until, sub, token: tokens.access_token })
+      const timer = setTimeout(() => revoke(id), until - now()).unref()
+      active.set(id, { until, sub, token: tokens.access_token, timer, transfers: new Map() })
       res.writeHead(303, { Location: flow.destination,
         'Set-Cookie': [clear, name + '=' + id + attributes + '; Max-Age=' + lifetime] }).end()
     } catch (error) {
@@ -89,13 +111,16 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
     expire()
     const record = active.get(id)
     if (!record) return 401
-    if (!subjects.includes(record.sub)) return 403
+    if (!subjects.includes(record.sub)) {
+      revoke(id)
+      return 403
+    }
     try {
       await oidc.fetchUserInfo(config, record.token, record.sub)
       return active.get(id) === record && record.until > now() ? 204 : 401
     } catch (error) {
       if (error.cause?.status !== 401 && error.response?.status !== 401) return 503
-      active.delete(id)
+      revoke(id)
       return 401
     }
   }
@@ -110,7 +135,7 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
         '<form method="post"><button>Sign out</button> <a href="/">Cancel</a></form>')
     }
     if (req.method !== 'POST' || req.headers.origin !== origin) return res.writeHead(403).end()
-    active.delete(cookie(req.headers.cookie, name))
+    revoke(cookie(req.headers.cookie, name))
     pending.delete(cookie(req.headers.cookie, binding))
     res.setHeader('Set-Cookie', [name, binding].map(n => n + '=' + attributes + '; Max-Age=0'))
     if (req.headers['sec-fetch-mode'] === 'navigate') {
@@ -118,5 +143,6 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
     }
     res.writeHead(204).end()
   }
-  return { callback, start, finish, verify, logout, expiresAt: id => active.get(id)?.until ?? 0, read: req => cookie(req.headers.cookie, name) }
+  return { callback, start, finish, verify, logout, track, closeHost,
+    expiresAt: id => active.get(id)?.until ?? 0, read: req => cookie(req.headers.cookie, name) }
 }

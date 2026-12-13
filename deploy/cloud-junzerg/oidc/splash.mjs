@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { mobileAuth } from '../mobile-auth.mjs'
 import { sessions } from './session.mjs'
+import { webGateway } from './web.mjs'
 
-export async function splashIdentity({ origin, issuer, lifetime, web, hosts, now }) {
+export async function splashIdentity({ origin, issuer, lifetime, web, hosts, webRoot, now }) {
   const site = options => sessions({ ...options, origin, issuer, lifetime, now })
   const browser = await site(web)
   const callbacks = new Map([[browser.callback, browser]])
@@ -18,6 +19,7 @@ export async function splashIdentity({ origin, issuer, lifetime, web, hosts, now
     routes[path] = options.upstream
   }
   const mobile = mobileAuth({ origin, identities, hosts: routes, now })
+  const forward = webGateway({ origin, browser, routes, webRoot })
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -28,8 +30,9 @@ export async function splashIdentity({ origin, issuer, lifetime, web, hosts, now
       if (callback) return await callback.finish(req, res)
       if (req.url === '/oidc/logout') return browser.logout(req, res)
       if (req.method === 'GET' && req.url === '/oidc/login') return await browser.start(res)
-      if (req.url === '/verify') return res.writeHead(await browser.verify(browser.read(req))).end()
-      await mobile(req, res)
+      if (/^\/hosts\/[^/]+\/__mobile\/v1\/auth\//.test(url.pathname)) return await mobile(req, res)
+      if (req.url.split('?')[0] !== url.pathname) return res.writeHead(400).end()
+      await forward(req, res, url.pathname)
     } catch {
       if (!res.headersSent) res.writeHead(503).end()
     }
