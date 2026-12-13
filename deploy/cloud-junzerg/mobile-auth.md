@@ -1,8 +1,9 @@
 # Native iPhone gateway sign-in
 
-The iPhone app offers a preset for each host. Select **MacBook** to connect to
-`https://splash.junzerg.cn/hosts/mac` and enter that host's Splash token. Hosts
-with pending mobile deployments appear as unavailable. The app uses
+Select **MacBook**, **NUC** or **Go Rich 2** and enter the selected host's
+Splash token. The presets use `https://splash.junzerg.cn` with paths
+`/hosts/mac`, `/hosts/nuc` and `/hosts/go-rich-2`, respectively.
+Use **Custom gateway** for a different HTTPS gateway. The app uses
 the system browser to sign in to Tinyauth on the gateway origin. Each project,
 session, conversation, or message request checks both the Tinyauth session
 and the Splash host token.
@@ -16,7 +17,7 @@ host prefixes explicitly.
 ```sh
 SPLASH_MOBILE_ORIGIN=https://splash.junzerg.cn \
 SPLASH_MOBILE_TINYAUTH=http://127.0.0.1:3000 \
-SPLASH_MOBILE_HOSTS='{"/hosts/mac":"http://127.0.0.1:4782","/hosts/nuc":"http://127.0.0.1:4781"}' \
+SPLASH_MOBILE_HOSTS='{"/hosts/mac":"http://127.0.0.1:4782","/hosts/nuc":"http://127.0.0.1:4781","/hosts/go-rich-2":"http://127.0.0.1:4783"}' \
 node mobile-auth.mjs
 ```
 

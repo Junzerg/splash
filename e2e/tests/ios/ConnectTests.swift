@@ -3,6 +3,43 @@ import XCTest
 
 @MainActor
 final class ConnectTests: XCTestCase {
+    func testChooseGatewayPresets() {
+        let app = XCUIApplication()
+        app.launch()
+        continueAfterFailure = false
+        let mac = app.buttons["ios-connect-host-mac"]
+        // A previous test may have left a signed-in host on this simulator.
+        if !mac.waitForExistence(timeout: 3) {
+            let hosts = app.buttons["ios-project-server"]
+            if hosts.waitForExistence(timeout: 5) {
+                hosts.tap()
+                app.buttons["ios-add-host"].tap()
+            }
+            let gateway = app.buttons["ios-connect-gateway"]
+            if gateway.exists { gateway.tap() }
+        }
+        XCTAssertTrue(mac.waitForExistence(timeout: 12))
+        let custom = app.buttons["ios-connect-host-custom"]
+        let address = app.textFields["ios-custom-gateway"]
+        let token = app.secureTextFields["ios-connect-token"]
+        let submit = app.buttons["ios-connect-submit"]
+        custom.tap()
+        XCTAssertTrue(address.waitForExistence(timeout: 3))
+        for id in ["go-rich-2", "nuc", "mac"] {
+            let host = app.buttons["ios-connect-host-\(id)"]
+            host.tap()
+            XCTAssertTrue(host.wait(for: \.isSelected, toEqual: true, timeout: 3))
+            XCTAssertFalse(address.exists)
+            XCTAssertFalse(submit.isEnabled)
+            if id == "go-rich-2" { capture("ios-three-hosts", in: app) }
+            if id != "mac" {
+                token.tap()
+                token.typeText("fixture")
+                XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+            }
+        }
+    }
+
     func testConnectAndLoadProjects() async throws {
         let environment = ProcessInfo.processInfo.environment
         let url = try XCTUnwrap(environment["SPLASH_IOS_URL"], "Run via just ios-test")
@@ -1330,6 +1367,10 @@ final class ConnectTests: XCTestCase {
         backToProjects()
         tapVisible(app.buttons["ios-project-server"], in: app)
         app.buttons["ios-add-host"].tap()
+        let mac = app.buttons["ios-connect-host-mac"]
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        XCTAssertTrue(mac.isSelected)
+        app.buttons["ios-connect-direct"].tap()
         let address = app.textFields["ios-connect-address"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         address.tap()

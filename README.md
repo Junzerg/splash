@@ -324,7 +324,7 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
     <td width="50%" valign="top"><strong>Reconnect on iPhone</strong><br><a href="screenshots/ios/ios-conversation-reconnecting.png"><img src="screenshots/ios/ios-conversation-reconnecting.png" alt="iPhone reconnect banner with existing messages and a draft preserved while sending is disabled" width="240"></a></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><strong>Choose a host on iPhone</strong><br><a href="screenshots/ios/ios-gateway-connect.png"><img src="screenshots/ios/ios-gateway-connect.png" alt="Native host picker with MacBook selected and a custom gateway option" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Choose a host · iPhone simulator</strong><br><a href="screenshots/ios/ios-gateway-connect.png"><img src="screenshots/ios/ios-gateway-connect.png" alt="Native host picker with MacBook, NUC, Go Rich 2 selected, and a custom gateway option" width="240"></a></td>
     <td width="50%" valign="top"><strong>Projects through Tinyauth</strong><br><a href="screenshots/ios/ios-gateway-projects.png"><img src="screenshots/ios/ios-gateway-projects.png" alt="Projects from both the signed-in gateway and a saved direct server" width="240"></a></td>
   </tr>
   <tr>

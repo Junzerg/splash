@@ -3,6 +3,15 @@
 <a id="freeze"></a>
 ## 从这里继续 · 2026-12-13 内测已发布
 
+<a id="internal-3"></a>
+### 三主机登录 · 0.1.0 (3)
+
+机主授权更新 Go Rich 2、云端移动网关和机主内测包。iPhone 现在可直接选择 **MacBook**、**NUC** 或 **Go Rich 2**。对应路径分别为 `/hosts/mac`、`/hosts/nuc` 和 `/hosts/go-rich-2`。添加主机优先选中尚未保存的预设，全部保存后显示 Custom gateway。切换时清空刚输入的令牌，已保存的网关凭据按 URL 隔离。每台主机仍使用自己的令牌。升级前通过 Custom gateway 保存的地址可以继续使用。
+
+Go Rich 2 的两个项目接口升级前均返回 404。复用已验收的 NUC Linux x86_64 程序，核对哈希、隔离 HTTP 测试和 SQLite 备份后切换。两个路径的授权请求均返回 200，含 14 项能力，未授权均返回 401。云端仍使用同源 Tinyauth，三台主机共 33 条精确移动路由。NUC 和 Go Rich 2 的公网授权入口同域跳转，未登录读写被拒绝。没有通过公网访问旧 Mac，没有上线 OIDC。远端回滚位置保存在发布机的 `target/ios-testflight-0.1.0-3/部署记录.md`。
+
+[选择主机截图](../screenshots/ios/ios-gateway-connect.png)来自后台 iPhone 模拟器。首次测试沿用了其他用例的登录状态。修正测试入口后，预设切换、地址栏隐藏、令牌清空、添加主机、同会话 ID 的草稿隔离和断线恢复均通过。两次后台原生专项各通过 5 项，未配置 Tinyauth 的浏览器登录用例各跳过 1 项。另通过 `just check`、15 项 Web 回归和 4 项网关测试。生产账号三端完整登录和各 Agent 实际执行未在本轮重测，此前独立 QA 的 USB 证据不能直接算作构建 3 真机验收。
+
 <a id="internal-2"></a>
 ### TestFlight 0.1.0 (2) 与服务端部署
 
