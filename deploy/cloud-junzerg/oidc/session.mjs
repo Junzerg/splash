@@ -15,7 +15,7 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
     if (!site.startsWith('https://') || new URL(site).origin !== site) throw Error('Expected HTTPS origin')
   }
   if (issuer === origin || !/^[a-z0-9-]{1,48}$/.test(clientId) || !clientSecret ||
-      !Number.isInteger(lifetime) || lifetime < 1 || lifetime > 300 ||
+      !Number.isInteger(lifetime) || lifetime < 1 || lifetime > 604800 ||
       !Array.isArray(subjects) || !subjects.every(s => typeof s === 'string' && s)) throw Error('Invalid client')
   const config = await oidc.discovery(new URL(issuer), clientId, clientSecret, undefined, { timeout: 3 })
   config.timeout = 2

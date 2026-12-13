@@ -62,7 +62,20 @@ test("Web relay preserves the Splash server's origin and host cookie checks", as
   const headers = { origin, "X-Splash-Host-Cookie": cookie.split(";")[0] };
   const response = await fetch(state, { headers });
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).base_path, "/hosts/mac");
+  const info = await response.json();
+  assert.equal(info.base_path, "/hosts/mac");
+  const ipc = { ...headers, "x-elyra-token": info.token, "x-elyra-client-id": "fixture", "x-elyra-request-id": "1" };
+  const list = "/__cmd/list_projects";
+  const emptyArgs = Buffer.from([0x80]); // MessagePack empty map
+  assert.equal((await post(list, headers, emptyArgs)).status, 403);
+  const projects = await post(list, ipc, emptyArgs);
+  assert.equal(projects.status, 200);
+  assert.equal(projects.headers.get("x-elyra-status"), "ok");
+  const invalid = await fetch(base + "/__events", { headers: { ...ipc, "x-elyra-token": "invalid" } });
+  assert.equal(invalid.status, 403);
+  assert.equal(invalid.headers.get("x-elyra-error-kind"), "forbidden");
+  const events = await fetch(base + "/__events", { headers: ipc });
+  assert.equal(events.status, 200);
   assert.equal((await post("/logout", { ...headers, "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal(closed, undefined);
   assert.equal((await post("/logout", headers)).status, 204);

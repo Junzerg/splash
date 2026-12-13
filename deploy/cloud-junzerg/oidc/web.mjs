@@ -42,7 +42,8 @@ export function webGateway({ origin, browser, routes, webRoot }) {
     // Keep the public origin and the selected host cookie. Never relay the Web
     // session, arbitrary forwarding headers, mobile tokens or a browser Bearer.
     const headers = { host, 'x-forwarded-proto': 'https' }
-    for (const name of ['content-type', 'content-length', 'origin', 'sec-fetch-site', 'range']) {
+    for (const name of ['content-type', 'content-length', 'origin', 'sec-fetch-site', 'range',
+      'x-elyra-token', 'x-elyra-client-id', 'x-elyra-request-id']) {
       if (req.headers[name] !== undefined) headers[name] = req.headers[name]
     }
     const selected = req.headers['x-splash-host-cookie']
@@ -54,7 +55,8 @@ export function webGateway({ origin, browser, routes, webRoot }) {
         browser.closeHost(id, prefix)
       }
       for (const name of ['content-type', 'content-length', 'content-disposition', 'content-security-policy',
-        'x-content-type-options', 'set-cookie', 'location', 'retry-after', 'accept-ranges', 'content-range']) {
+        'x-content-type-options', 'set-cookie', 'location', 'retry-after', 'accept-ranges', 'content-range',
+        'x-elyra-status', 'x-elyra-error-kind']) {
         if (source.headers[name] !== undefined) res.setHeader(name, source.headers[name])
       }
       res.writeHead(source.statusCode)

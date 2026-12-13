@@ -1,5 +1,9 @@
 # Splash 与 Trade 统一认证交接 · 2026-12-13 SGT
 
+## 2026-12-13 23:01 SGT · 正式期限
+
+Trade、Splash Web、Splash iPhone 三台主机和统一身份分别采用固定 7 天（604800 秒）上限，保留 TOTP。应用不续期，移动端不得晚于对应 OIDC 授权到期。未增加闲置超时。单站退出不等于全局注销。下文 300 秒为历史验收或隔离专项。云端只改身份和两个网关的期限，回退见 Alpha-Climber 的 docs/v3/P1.0-CUTOVER.md。重新发布必须保留 NUC 上 web.mjs 的 Elyra 头转发修复。
+
 ## Mac 发布结果 · 2026-12-13 SGT
 
 云端已部署 `9f6f107` 网关，Alpha-Climber 为 `911c2fd9`。恢复依据为 Alpha-Climber 的 `docs/v3/P1.0-CUTOVER.md` 现场记录。首次因 Docker 只读目录中的嵌套挂载失败自动回退，恢复原站并使用另一个空会话库。随后将原用户文件独立只读挂载，切换成功。云端服务 `p10-splash` 使用 Node 24.22.2、回环 4792，旧 4790 已停用，`p10-auth` 是唯一运行的身份容器。机主须重新登录。禁止直接启动旧容器或复用旧会话库。
@@ -91,3 +95,9 @@ SPLASH_IOS_RUNTIME=26.5 SPLASH_IOS_TINYAUTH="$TINYAUTH_BIN" e2e/scripts/test-ios
 - 需要在 http 块加载 [主机 Cookie 映射](../deploy/cloud-junzerg/oidc/host-cookies.conf.example) 的私有渲染件。名称取自主机 token 的前 12 位，按主机分别匹配名称和值，重复或不匹配时不转发。主机 token 轮换需同步更新私有映射。模板不含实际前缀。非浏览器导航未登录返回 401。只在顶层页面开始登录，避免后台自动刷新不断换发授权。退出与换码并发时，已取消流程不能重建会话。移动转发取移动会话与 OIDC 期限中较早者，撤销中断在途请求。
 - Mac 的 4 项网关测试、e2e 的 npm run check（8 项）、just e2e 选取的 Web connection、server、host-shell-theme（15 项）通过。just check 初跑在 hub 的 worktree hook 超时，单跑复现。仅对测试进程设置 GIT_CONFIG_GLOBAL=/dev/null 和合成 Git 作者及提交者身份后，单测和 just check 均通过，未修改全局配置。跨域 QA 脚本 run-UrxA3F 为 5/5，设备已删除。其后收紧的退出竞态、主机 Cookie 与超时处理用联合和 Node 用例复验，未重新跑整套模拟器。
 - 双仓脚本用独立旧同源 Tinyauth、Nginx 路由与新身份服务验证旧 → 新 → 旧。两次旧站登录以及新站访问均通过，Trade 原会话可用。按仓库原 10 次/分钟限流快速连续测试时，旧站 TOTP 出现 503。测试副本将登录速率改为每分钟 600 次后完成回切。此参数只供重复跑测试，不是部署建议。切换前复核限流作用范围和告警，真实旧入口回退尚未验收。
+
+## 2026-12-13 · Web 工作区断线修复
+
+机主在 Trade 登录成功后，Splash Web 能授权进入 peng-nuc，但项目加载和事件轮询失败。线上 9f6f107 的 web.mjs 与 NUC 旧文件一致。网关丢弃 Elyra 的三项请求头和两项响应头，隔离真实主机的 list_projects 修复前返回 403。NUC 使用 Node 24 和已构建的 target/debug/splash-server 执行 `node --test e2e/tests/gateway/*.test.mjs`，修复后 7 项通过，覆盖项目和事件成功、无效或缺少令牌拒绝。独立静态审阅通过。
+
+经授权只替换腾讯云 /opt/p10/splash-9f6f107/oidc/web.mjs（SHA256 a5fb098ce5b9666f2b8b89559a962075912ce1f4672fe66326e179551c38f1f5），仅重启 p10-splash。经本机 HTTPS 验证 NUC 页面匿名导航 302、状态、事件和移动项目匿名 401。原文件备份于 /root/p10-20261213/web.kYl6eHo7/web.mjs，回退须先核对当前摘要和授权，恢复该文件并重启 p10-splash。NUC 源码及测试尚未提交，重新发布前须保留修复。真实重新登录及 iPhone 验收待核实。

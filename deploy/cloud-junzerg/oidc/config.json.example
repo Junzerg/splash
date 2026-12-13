@@ -1,7 +1,7 @@
 {
   "origin": "https://splash.junzerg.cn",
   "issuer": "https://auth.junzerg.cn",
-  "lifetime": 300,
+  "lifetime": 604800,
   "webRoot": "/path/to/splash-site",
   "web": { "clientId": "splash", "clientSecret": "", "subjects": [] },
   "hosts": {
