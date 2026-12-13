@@ -236,7 +236,7 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
     <td width="50%" valign="top"><strong>Grouped tool calls</strong><br><a href="screenshots/ios/ios-activity-group.png"><img src="screenshots/ios/ios-activity-group.png" alt="Public progress and two consecutive tool calls inside a 12-second turn" width="240"></a></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><strong>Saved hosts</strong><br><a href="screenshots/ios/ios-hosts.png"><img src="screenshots/ios/ios-hosts.png" alt="Direct and gateway connections in the host manager" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Hosts · iPhone simulator</strong><br><a href="screenshots/ios/ios-host-presets.png"><img src="screenshots/ios/ios-host-presets.png" alt="A saved direct fixture and three host presets available to connect" width="240"></a></td>
     <td width="50%" valign="top"><strong>Queued messages</strong><br><a href="screenshots/ios/ios-queue.png"><img src="screenshots/ios/ios-queue.png" alt="Pending follow-up with edit and withdrawal actions" width="240"></a></td>
   </tr>
   <tr>

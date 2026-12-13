@@ -189,8 +189,28 @@ private struct WorkspaceView: View {
         }
     }
 
+    private var unsavedPresets: [GatewayHost] {
+        // A gateway saved via Custom gateway is the same host as its preset.
+        let saved = Set(hosts.filter { $0.gateway != nil }.map(\.url))
+        return GatewayHost.allCases.filter { preset in
+            guard let url = preset.server?.url else { return false }
+            return !saved.contains(url)
+        }
+    }
+
+    private func addHost(_ preset: GatewayHost) {
+        guard !isConnecting else { return }
+        manageHosts = false
+        clearConnection()
+        directAddress = ""
+        selectedHost = preset
+        if preset == .custom { customGateway = "" }
+        useGateway = true
+    }
+
     private var hostList: some View {
-        NavigationStack {
+        let presets = unsavedPresets
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(hosts) { host in
@@ -211,6 +231,26 @@ private struct WorkspaceView: View {
                                 .labelStyle(.iconOnly)
                                 .frame(width: 44, height: 44)
                                 .accessibilityIdentifier("ios-host-forget")
+                        }
+                        Divider()
+                    }
+                    if !presets.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
+                            ForEach(presets) { preset in
+                                Button { addHost(preset) } label: {
+                                    HStack {
+                                        Label(preset.name, systemImage: preset.icon)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                            .accessibilityHidden(true)
+                                    }
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                                .accessibilityIdentifier("ios-host-preset-\(preset.rawValue)")
+                            }
                         }
                         Divider()
                     }
@@ -263,17 +303,7 @@ private struct WorkspaceView: View {
                             .accessibilityIdentifier("ios-notifications")
                     }
                     Button("Add host", systemImage: "plus") {
-                        manageHosts = false
-                        clearConnection()
-                        directAddress = ""
-                        // Avoid restoring the current session when adding another host.
-                        let saved = Set(hosts.filter { $0.gateway != nil }.map(\.url))
-                        selectedHost = GatewayHost.allCases.first { host in
-                            guard let url = host.server?.url else { return false }
-                            return !saved.contains(url)
-                        } ?? .custom
-                        if selectedHost == .custom { customGateway = "" }
-                        useGateway = true
+                        addHost(presets.first ?? .custom)
                     }.accessibilityIdentifier("ios-add-host")
                 }
                 .padding()

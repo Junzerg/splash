@@ -3,6 +3,13 @@
 <a id="freeze"></a>
 ## 从这里继续 · 2026-12-13 内测已发布
 
+<a id="internal-4"></a>
+### Hosts 显示未保存的主机 · 0.1.0 (4)
+
+构建 3 的三主机预设仅出现在 Connect，用户从 Projects 打开 Hosts 时需要先点 Add host。构建 4 在已保存主机下方直接列出尚未保存的预设。已通过网关保存 MacBook 时，点 NUC 或 Go Rich 2 直接进入对应登录表单。用 Custom gateway 保存的相同网关 URL 也会去重。直连记录仍按独立连接处理。无需更新服务器。
+
+[Hosts 截图](../screenshots/ios/ios-host-presets.png)来自隔离的 iPhone 模拟器，已保存的是直连测试服务。双主机 XCTest 验证两个候选入口、选择结果、令牌输入状态、添加主机与草稿隔离。5 项通过，未配置 Tinyauth，浏览器登录用例跳过。另以合成数据检查仅保存 MacBook、自定义网关去重、全部保存和直连四种筛选结果。通过 `just check`、11 项 Web 回归。未在机主设备上验证本构建。
+
 <a id="internal-3"></a>
 ### 三主机登录 · 0.1.0 (3)
 

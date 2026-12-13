@@ -1366,6 +1366,20 @@ final class ConnectTests: XCTestCase {
         draft.typeText(firstText)
         backToProjects()
         tapVisible(app.buttons["ios-project-server"], in: app)
+        let savedHosts = app.buttons["ios-saved-hosts"]
+        for id in ["nuc", "go-rich-2"] {
+            let preset = app.buttons["ios-host-preset-\(id)"]
+            XCTAssertTrue(preset.waitForExistence(timeout: 5))
+            if id == "nuc" { capture("ios-host-presets", in: app) }
+            preset.tap()
+            let selected = app.buttons["ios-connect-host-\(id)"]
+            XCTAssertTrue(selected.waitForExistence(timeout: 5))
+            XCTAssertTrue(selected.isSelected)
+            XCTAssertFalse(app.textFields["ios-custom-gateway"].exists)
+            XCTAssertFalse(app.buttons["ios-connect-submit"].isEnabled)
+            XCTAssertTrue(app.secureTextFields["ios-connect-token"].exists)
+            savedHosts.tap()
+        }
         app.buttons["ios-add-host"].tap()
         let mac = app.buttons["ios-connect-host-mac"]
         XCTAssertTrue(mac.waitForExistence(timeout: 5))
@@ -1738,6 +1752,9 @@ final class ConnectTests: XCTestCase {
         app.buttons["ios-project-server"].tap()
         let host = app.buttons.matching(identifier: "ios-host").firstMatch
         XCTAssertTrue(host.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["ios-host-preset-mac"].exists)
+        XCTAssertTrue(app.buttons["ios-host-preset-nuc"].exists)
+        XCTAssertTrue(app.buttons["ios-host-preset-go-rich-2"].exists)
         capture("ios-hosts", in: app)
         app.buttons.matching(identifier: "ios-host-forget").firstMatch.tap()
         app.buttons["Forget host"].tap()
