@@ -11,7 +11,7 @@
   import AddButton from "./ui/AddButton.svelte";
   import { shortcut, withKey } from "../lib/keybindings.svelte";
   import { errorMessage, statusLabel } from "../lib/format";
-  import { app, pickFolder, removeProject, openSession, orderedSessions, currentId, deleteSession, projectById, sidebarGroupBy, setSidebarGroupBy, sidebarGroups } from "../lib/sessions.svelte";
+  import { app, pickFolder, removeProject, openSession, orderedSessions, currentId, deleteSession, projectById, sidebarGroupBy, setSidebarGroupBy, projectSort, setProjectSort, pinnedProjects, setProjectPinned, sidebarGroups } from "../lib/sessions.svelte";
   import { GROUP_BY, type GroupBy } from "../lib/sidebar-groups";
   import type { SessionView } from "../bindings";
   import { openSettings } from "../lib/customize.svelte";
@@ -25,9 +25,18 @@
   const groupTitle: Record<GroupBy, string> = { project: "Projects", day: "Sessions by day", week: "Sessions by week" };
   const groupChoice: Record<GroupBy, string> = { project: "By project", day: "By day", week: "By week" };
   function organizeMenu(e: MouseEvent) {
-    contextMenu(e, GROUP_BY.map((by) => ({ label: `${groupChoice[by]}${by === groupBy ? "  ✓" : ""}`, action: () => void setSidebarGroupBy(by) })));
+    contextMenu(e, [
+      ...GROUP_BY.map((by) => ({ label: `${groupChoice[by]}${by === groupBy ? "  ✓" : ""}`, action: () => void setSidebarGroupBy(by) })),
+      ...(groupBy === "project" ? [
+        { separator: true as const },
+        { label: `Sort by recent activity${sort === "recent" ? "  ✓" : ""}`, action: () => void setProjectSort("recent") },
+        { label: `Sort by name${sort === "name" ? "  ✓" : ""}`, action: () => void setProjectSort("name") },
+      ] : []),
+    ]);
   }
   const groupBy = $derived(sidebarGroupBy());
+  const sort = $derived(projectSort());
+  const pins = $derived(new Set(pinnedProjects()));
   const groups = $derived(sidebarGroups());
 
   function chooseSession(id: string) {
@@ -49,6 +58,7 @@
 
   function projectMenu(e: MouseEvent, id: string, name: string) {
     contextMenu(e, [
+      { label: pins.has(id) ? "Unpin project" : "Pin project", action: () => setProjectPinned(id, !pins.has(id)) },
       { label: "New session…", action: () => void (app.newSession = { projectId: id }) },
       { separator: true },
       {
@@ -174,12 +184,13 @@
     {/if}
   {/snippet}
 
-  <nav data-testid="sidebar-groups" data-group-by={groupBy}>
-    {#each groups as g (g.id)}
+  <nav data-testid="sidebar-groups" data-group-by={groupBy} data-project-sort={sort}>
+    {#each groups as g, i (g.id)}
       {@const p = g.project}
-      <div class="project">
+      {@const pinned = pins.has(g.id)}
+      <div class="project" class:after-pins={p && i > 0 && !pinned && pins.has(groups[i - 1].id)}>
         {#if p}
-          <div class="project-row" data-testid="sidebar-project" data-project-id={p.id} data-path={p.path} oncontextmenu={(e) => projectMenu(e, p.id, p.name)} role="presentation">
+          <div class="project-row" data-testid="sidebar-project" data-pinned={pinned} data-project-id={p.id} data-path={p.path} oncontextmenu={(e) => projectMenu(e, p.id, p.name)} role="presentation">
             <button
               data-testid="sidebar-project-toggle"
               class="plain project-toggle focus-inset"
@@ -190,6 +201,9 @@
               <Chevron open={!app.collapsed[g.id]} />
               <span class="name truncate">{g.label}</span>
             </button>
+            <IconButton data-testid="sidebar-project-pin" class={pinned ? "pinned" : "reveal-on-hover"}
+              title={pinned ? "Unpin project" : "Pin project"} label={`Pin ${p.name}`} pressed={pinned} size="sm" icon="pin"
+              onclick={() => void setProjectPinned(p.id, !pinned)} />
             <IconButton data-testid="sidebar-project-new-session" class="add reveal-on-hover" title="New session in {p.name}" size="sm" icon="plus"
               onclick={() => (app.newSession = { projectId: p.id })} />
           </div>
@@ -260,6 +274,8 @@
   .section .spacer { flex: 1; }
   /* 4px on top: room for a focus ring on the first row's reveal button. */
   nav { flex: 1; overflow: auto; padding: 4px 8px 8px; }
+  .after-pins { border-top: 1px solid var(--border); padding-top: 6px; }
+  .project-row :global(.pinned path) { fill: currentColor; }
   .project { margin-bottom: 6px; }
   .project-row {
     display: flex; align-items: center; gap: 2px; width: 100%; padding-right: 4px;

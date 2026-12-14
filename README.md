@@ -373,6 +373,10 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
     <td width="50%" valign="top"><strong>Small window: panel floats over the chat</strong><br><a href="screenshots/workbench/compact-small-window-panel.jpg"><img src="screenshots/workbench/compact-small-window-panel.jpg" alt="900 by 560 window with the Review panel floating over the right of the conversation below the header" width="100%"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Pinned projects · Web</strong><br><a href="screenshots/sidebar-project-pins.png"><img src="screenshots/sidebar-project-pins.png" alt="Field Notes and Orchard pinned above two demo projects sorted by recent fixture session activity in Chromium on Linux" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Project sorting · Web</strong><br><a href="screenshots/sidebar-project-sort.png"><img src="screenshots/sidebar-project-sort.png" alt="Organize sidebar menu with recent activity selected and name sorting available in Chromium on Linux" width="100%"></a></td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><strong>Sidebar grouped by day</strong><br><a href="screenshots/sidebar-group-day.jpg"><img src="screenshots/sidebar-group-day.jpg" alt="Sidebar organized by day: fixture sessions from two projects under Today, Yesterday and earlier dates, each row naming its project" width="100%"></a></td>
     <td width="50%" valign="top"><strong>Organize the sidebar by project, day or week</strong><br><a href="screenshots/sidebar-organize-menu.jpg"><img src="screenshots/sidebar-organize-menu.jpg" alt="The Organize sidebar menu open over fixture sessions grouped under This week, Last week and an earlier week, with By week ticked" width="100%"></a></td>
   </tr>
@@ -935,6 +939,7 @@ future work; they are not needed for the server-over-SSH setup above.
 - **GitHub.** A triage view across personal and organization repositories, with repository/owner filters, issues, PRs, branches, recent activity and discussions. Git remotes connect items to local projects and sessions; additional projects can be linked manually. Create issues in any accessible repository with a Markdown editor and preview.
 - **Actions.** Cross-repository workflow runs, filters, workflow catalog, attempt details, job steps and searchable log previews.
 - **Workbench.** A side panel with the session's git changes, a file tree and session details; diff and file tabs; a terminal in the session folder (⌘J).
+- **Project order.** Click the pin beside a project or right-click the project and choose **Pin project**. Pins stay at the top in the order you pinned them. Other projects follow their latest unarchived session activity, with empty and archive-only projects last. Choose **Organize sidebar → Sort by name** to alphabetize the unpinned projects. Both preferences survive a reload.
 - **Sidebar grouping.** **Organize sidebar**, a button that appears when you point at the heading above the session list, groups sessions by project, or by the day or week of their last activity (weeks start on Monday). Under Day and Week each row names its project and archived sessions gather in one group; the choice is kept, and Go to session 1–9 follows the list as shown.
 - **Session library.** Search titles, folders, and saved transcript text across agents, including archived conversations. Filter by project, agent, or status. Search results open the matching message; session URLs survive reloads.
 - **Existing agent history.** Browse all installed agents and folders together, with independent loading, errors, pagination, and cached lists. Search and sort loaded results, preview their transcripts and workspace folders, then add or update a local copy.

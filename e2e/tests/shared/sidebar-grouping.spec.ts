@@ -78,3 +78,29 @@ test("archived sessions gather in one group when the sidebar groups by time", as
   await app.archivedToggle.click();
   await expect(app.sessionRows).toHaveCount(1);
 });
+
+test("pinned projects stay above recent activity and name order across reloads", async ({ splash, page }) => {
+  const { app, world, db } = splash;
+  await app.newSession({ where: "in_place" });
+  const notes = world.folder("notes", {});
+  await splash.addProject(notes);
+  await app.dialogCancel.click();
+  const first = app.projectRows.first();
+  await expect(first).toHaveAttribute("data-path", world.repo);
+  await app.contextMenu(app.projectRow(notes), "Pin project");
+  await expect(first).toHaveAttribute("data-path", notes);
+  await app.projectPin(world.repo).click();
+  await expect(app.projectPin(world.repo)).toHaveAttribute("aria-pressed", "true");
+  await app.sortProjects("name");
+  await expect.poll(() => db.setting("sidebar_project_sort")).toBe("name");
+  await page.reload();
+  await expect(app.sidebarGroups).toHaveAttribute("data-project-sort", "name");
+  await expect(first).toHaveAttribute("data-path", notes);
+  await expect(first).toHaveAttribute("data-pinned", "true");
+  await app.projectPin(notes).click();
+  await expect(first).toHaveAttribute("data-path", world.repo);
+  await app.contextMenu(first, "Unpin project");
+  await expect(first).toHaveAttribute("data-path", notes);
+  await app.sortProjects("recent");
+  await expect(first).toHaveAttribute("data-path", world.repo);
+});

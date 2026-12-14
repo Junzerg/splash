@@ -15,7 +15,7 @@ import { dropTranscript, newTranscript, openTranscript } from "./transcripts.sve
 import { dropTabs, ensureTabs, openTab, openPaths } from "./tabs.svelte";
 import { dropWorkspace, ensureWorkspace, refreshWorkspace } from "./workspace.svelte";
 import { dropTerminal } from "../components/TerminalPane.svelte";
-import { groupByFrom, groupSessions, type GroupBy } from "./sidebar-groups";
+import { groupByFrom, groupSessions, pinnedIds, type ProjectSort, type GroupBy } from "./sidebar-groups";
 
 type AgentUpgradeTarget = { id: string; method: InstallMethod; version: string };
 type AgentUpgrade = { state: "queued" | "pending" | "finished" | "failed" | "skipped"; message: string };
@@ -60,8 +60,18 @@ setInterval(() => (clock.now = Date.now()), 60_000);
 /** How the sidebar groups sessions: by project, or by the day or week of their last activity. */
 export const sidebarGroupBy = (): GroupBy => groupByFrom(prefs.sidebar_group);
 export const setSidebarGroupBy = (by: GroupBy) => setPref("sidebar_group", by);
+export const projectSort = (): ProjectSort => prefs.sidebar_project_sort === "name" ? "name" : "recent";
+export const setProjectSort = (sort: ProjectSort) => setPref("sidebar_project_sort", sort);
+export const pinnedProjects = () => pinnedIds(prefs.sidebar_pinned_projects);
+export function setProjectPinned(id: string, pinned: boolean) {
+  const ids = pinnedProjects().filter((key) => key !== id && projectById(key));
+  if (pinned) ids.push(id);
+  return setPref("sidebar_pinned_projects", JSON.stringify(ids));
+}
+
 /** The sidebar's groups, in display order. `app.collapsed` is keyed by their ids. */
-export const sidebarGroups = () => groupSessions(sidebarGroupBy(), app.sessions, app.projects, clock.now);
+const groups = $derived(groupSessions(sidebarGroupBy(), app.sessions, app.projects, clock.now, projectSort(), pinnedProjects()));
+export const sidebarGroups = () => groups;
 
 /** Sessions in sidebar order, for ⌘1–9. */
 export function orderedSessions() {
@@ -240,6 +250,7 @@ export async function pickFolder(): Promise<Project | null> {
 
 export async function removeProject(id: string) {
   await api.remove_project(id);
+  if (pinnedProjects().includes(id)) void setProjectPinned(id, false);
   app.projects = app.projects.filter((p) => p.id !== id);
   for (const s of app.sessions.filter((s) => s.project_id === id)) forgetSession(s.id);
   app.sessions = app.sessions.filter((s) => s.project_id !== id);

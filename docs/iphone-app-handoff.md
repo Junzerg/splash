@@ -1,5 +1,13 @@
 # Splash iPhone 跨会话交接
 
+## 2026-12-14 · 待 Mac 接力 · Projects 置顶和排序
+
+Web 已实现，原生 iPhone 和移动 API 待开发。参考 [Web 置顶](../screenshots/sidebar-project-pins.png) 和 [排序菜单](../screenshots/sidebar-project-sort.png)。在 Mac workbench 按 iPhone 计划继续。
+
+- 同一主机复用 settings。扩展 `src/server/mobile.rs` 的 Preferences 和 SetPreference 白名单，校验 `sidebar_project_sort`（默认 `recent`，可选 `name`）和 `sidebar_pinned_projects`（字符串，内容为按置顶先后排列的项目 ID JSON 数组）。旧主机缺少键时使用默认值。Web 当前在加载偏好时读取，未做跨设备实时推送。
+- 项目列表提供置顶、取消置顶和排序切换。置顶项固定在顶部，新置顶追加到置顶区末尾，忽略已失效 ID。其他项目按未归档会话最大 `updated_at` 降序，同秒沿用名称顺序，空项目和只有归档的项目排末尾。名称模式只对未置顶项目按名称排序。保留会话内部顺序。
+- 在隔离主机上验证 Web 和 iPhone 双向写入、重载、切换主机、断线恢复及删除已置顶项目。按计划运行移动 API 测试和 `just ios-test`，补充真实模拟器截图。
+
 <a id="freeze"></a>
 ## 从这里继续 · 2026-12-13 内测已发布
 

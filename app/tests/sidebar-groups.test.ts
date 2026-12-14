@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { groupByFrom, groupSessions } from "../src/lib/sidebar-groups.ts";
+import { groupByFrom, groupSessions, pinnedIds } from "../src/lib/sidebar-groups.ts";
 
 // Wednesday 2 December 2026, 15:00 local time.
 const now = new Date(2026, 11, 2, 15, 0, 0).getTime();
@@ -82,4 +82,17 @@ test("a session stamped in the future still lands in the current period", () => 
 
 test("no groups without sessions when grouping by time", () => {
   assert.deepEqual(groupSessions("day", [], projects, now), []);
+});
+
+test("project activity ignores archives, breaks ties by name and leaves empty projects last", () => {
+  const all = [...projects, { id: "c", name: "gamma", path: "/code/gamma" }];
+  const rows = [session("old", "c", 1), session("new", "c", 4), session("archive", "a", 5, true), session("other", "b", 3)];
+  const ids = (pins: string[] = []) => groupSessions("project", rows, all, now, "recent", pins).map(g => g.id);
+  assert.deepEqual(ids(), ["c", "b", "a"]);
+  assert.deepEqual(ids(["missing", "b", "a"]), ["b", "a", "c"]);
+  rows.push(session("tie", "b", 4));
+  assert.deepEqual(ids(), ["b", "c", "a"]);
+  assert.deepEqual(groupSessions("project", rows, all, now, "name", ["c"]).map(g => g.id), ["c", "a", "b"]);
+  assert.deepEqual(pinnedIds('["c", null, "c", "a"]'), ["c", "a"]);
+  assert.deepEqual(pinnedIds("invalid"), []);
 });

@@ -101,6 +101,14 @@ export class App {
   projectRow(path: string) {
     return testId(this.page, "sidebar-project", { path });
   }
+  projectPin(path: string) {
+    return testId(this.projectRow(path), "sidebar-project-pin");
+  }
+  async sortProjects(sort: "recent" | "name") {
+    await this.organizeButton.click();
+    await this.ui.menuItem(sort === "recent" ? "Sort by recent activity" : "Sort by name").click();
+    await expect(this.sidebarGroups).toHaveAttribute("data-project-sort", sort);
+  }
   projectToggle(path: string) {
     return testId(this.projectRow(path), "sidebar-project-toggle");
   }

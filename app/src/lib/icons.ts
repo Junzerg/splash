@@ -39,6 +39,7 @@ export const ICONS: Record<string, string> = {
   stop: "M4.5 4.5h7v7h-7z",
   monitor: "M2 3.5h12v8H2zM5.5 14h5M8 11.5V14",
   list: "M5.5 4h8.5M5.5 8h8.5M5.5 12h8.5M2 4h.5M2 8h.5M2 12h.5",
+  pin: "M9 1.5l5.5 5.5-2.5.5-3 3-.5 3-6-6 3-.5 3-3zM5.5 10.5l-4 4",
   sliders: "M2 5h6m3 0h3M2 11h3m3 0h6M9.5 3.5v3m-3 3v3",
   "folder-plus": "M2 4h4l1.5 1.5H14V13H2zM8 7.5v3.5M6.25 9.25h3.5",
   "panel-left": "M2 3h12v10H2zM6 3v10",
