@@ -1,6 +1,6 @@
 # Splash iPhone 跨会话交接
 
-## 2026-12-14 · Projects、图片和 Agent team · 待机主验收
+## 2026-12-14 · Projects、图片和 Agent team · 已验收，TestFlight 内测中
 
 已在含 `279c972` 和 `74498b6` 的 `dev/junzerg` 上接续。此前的 Web 对照图见[置顶](../screenshots/sidebar-project-pins.png)、[排序](../screenshots/sidebar-project-sort.png)、[图片](../screenshots/workspace-image-preview.jpg)和[团队](../screenshots/agent-team.jpg)。
 
@@ -26,9 +26,13 @@
 - `SPLASH_IOS_RUNTIME=26.2 SPLASH_IOS_ISOLATION=1 just ios-test`，本地结果 `run-MU1O4U`。验证双主机置顶和草稿隔离及切回恢复。
 - `just check`、`just frontend`、前端 38 项、隔离 HTTP、移动 API（含不同项目同路径图片和非法偏好）、Web 项目分组 4 项均通过。全量 `just e2e` 首轮 405 通过、15 跳过，桌面历史重连与审阅刷新 2 项超时，单线程重跑两项通过。新增 Web 测试验证跨端读写、重载与移除置顶项目。未跑其他平台原生 CI。
 
-### 发布前记录
+### 2026-12-14 发布记录
 
-未改版号、未打标签、未部署、未上传。Cargo 与 Elyra 均为 0.2.5，远端有 v0.1.0 和 v0.2.0 至 v0.2.5 标签。Junzerg/splash 的公开 Releases 与 Actions 查询均为空，不能据此确认草稿、私有工作流或已发布版本。CI 配置覆盖 macOS ARM/Intel、Ubuntu 和 Windows，推送开发分支不会自动触发 main 的发布链。本机签名身份检查仅见 Apple Development。iOS 工程默认 0.1.0 (1)，历史交接已记到 0.1.0 (4)。验收后需用授权账号核对 GitHub 草稿与工作流、App Store Connect 构建、分发签名和公证配置，再决定三端版本。
+发布代码为 `dev/junzerg` 的 `01550fc`。Splash Workbench **0.1.0 (5)** 使用归档参数覆盖工程默认构建号，上传仅限内部测试。按 Apple 系统加密实现完成问卷，手动加入 Splash Owner。App Store Connect 已显示「正在测试」，未核实真机安装，未对外分发。
+
+- Web 和移动 API 已更新 NUC、Go Rich 2。两端通过隔离 HTTP 测试及切换后的资源、鉴权和项目活动字段检查。MacBook 上的当前会话仍在使用旧服务，已安排空闲后备份并切换，失败回滚。下次先检查发布机本地 `target/rollout-01550fc/mac-stage` 所指目录的 `rollout.log` 末尾是否有 `Verified mac`，超时或失败时继续检查，勿中断活动会话。
+- Splash Mini 0.2.5 (202612141248) 通用 DMG 已更新至受保护的下载页。使用 Apple Development 签名，未公证。已验证磁盘映像、网关文件校验值、匿名访问限制。打包应用的截图权限受限，跳过截屏重跑后 WKWebView 与会话恢复检查通过。未验证登录后的浏览器下载。
+- Cargo、Elyra 和锁文件均为 0.2.5。远端保留 v0.1.0 和 v0.2.0 至 v0.2.5 标签，上游 v0.2.2 仅有标签。授权查询 Junzerg/splash 未见 Release、草稿、预发布或 Actions 运行。缺少 Developer ID Application、Installer 和发布流水线签名及公证配置。未创建新标签，未发布跨平台 GitHub 安装包。
 
 <a id="freeze"></a>
 ## 从这里继续 · 2026-12-13 内测已发布
