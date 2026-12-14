@@ -1,11 +1,12 @@
 // The transcript: streamed messages and tools, thinking, permissions, stopping
 // a turn, slash commands, usage, and an agent that dies mid-turn.
 import { expect, test } from "../../fixtures.ts";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { FIXTURES } from "../../support/paths.ts";
+import { FIXTURES, REPO_ROOT } from "../../support/paths.ts";
 import type { Page } from "@playwright/test";
+import { capture } from "../../support/capture.ts";
 import { App } from "../../support/app.ts";
 import { Attention } from "../../support/views.ts";
 
@@ -388,6 +389,9 @@ test.describe("Amp", () => {
 
 test("chat file links use the session workspace and never open a browser tab", async ({ splash }) => {
   const { app, page, world } = splash;
+  const screenshot = "screenshots/agent-team.jpg";
+  mkdirSync(join(world.repo, "screenshots"), { recursive: true });
+  copyFileSync(join(REPO_ROOT, screenshot), join(world.repo, screenshot));
   const outside = join(world.control, "private deployment.log");
   writeFileSync(outside, "Not in the session workspace");
   const fixture = join(world.control, "file-links.jsonl");
@@ -398,7 +402,7 @@ test("chat file links use the session workspace and never open a browser tab", a
     if (update?.sessionUpdate !== "agent_message_chunk") return [message];
     if (written) return [];
     written = true;
-    update.content.text = `[Deployment log](${pathToFileURL(outside).href}) and [Source file](${join(world.repo, "calc.py")}:1)`;
+    update.content.text = `[Deployment log](${pathToFileURL(outside).href}) and [Source file](${join(world.repo, "calc.py")}:1)\n\n![Agent team](${screenshot})\n\n![Missing preview](missing.jpg)`;
     return [message];
   }).map((message) => JSON.stringify(message)).join("\n") + "\n");
   world.agents.fixture("claude", fixture);
@@ -407,6 +411,15 @@ test("chat file links use the session workspace and never open a browser tab", a
   await app.prompt("Link to the log and the source");
   const originalUrl = page.url();
   const originalPages = page.context().pages().length;
+  const image = app.chatImage(screenshot);
+  await expect(image).toHaveAttribute("data-loaded", "true");
+  await expect(app.chatImage("missing.jpg")).toHaveText("Missing preview");
+  if (splash.harness === "web" && process.env.SPLASH_CAPTURE_SCREENSHOTS === "1") {
+    await capture(page, "workspace-image-preview", "disabled");
+  }
+  await image.click();
+  await expect(app.imageViewer).toBeVisible();
+  await app.sessionTab("chat").click();
   await expect(app.chatFileLink(0)).toHaveText("Deployment log");
   await expect(app.chatFileLink(0)).not.toHaveAttribute("href");
   await app.chatFileLink(0).click();

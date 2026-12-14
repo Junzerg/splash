@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import AgentActivity from "./AgentActivity.svelte";
+  import { transcripts } from "../lib/transcripts.svelte";
   import GoalBar from "./GoalBar.svelte";
   import Picker from "./Picker.svelte";
   import ContextRing from "./ContextRing.svelte";
@@ -191,6 +193,9 @@
 </script>
 
 <div class="composer" data-testid="composer">
+  {#if transcripts[session.id] && !transcripts[session.id].loading}
+    {#key session.id}<AgentActivity entries={transcripts[session.id].entries} versions={transcripts[session.id].versions} status={session.status} />{/key}
+  {/if}
   {#if queue}<PromptQueue {session} {queue} readonly={archived} />{/if}
   <SlashMenu bind:this={menu} {text} {commands} oncomplete={complete} />
 

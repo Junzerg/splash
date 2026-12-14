@@ -34,18 +34,62 @@
     if (root) mountDiagrams(root);
   });
 
-  async function openFileLink(href: string) {
-    if (!session || session !== currentId()) {
-      throw new Error("Open the conversation to access this file.");
-    }
-    const id = session;
+  function fileLinkPath(href: string) {
     let path = href;
     if (/^file:/i.test(href)) {
       const url = new URL(href);
       if (url.hostname && url.hostname !== "localhost") throw new Error("This file is on another host.");
       path = url.pathname.replace(/^\/([a-z]:\/)/i, "$1");
     }
-    path = decodeURIComponent(path);
+    return decodeURIComponent(path);
+  }
+
+  // Keep a clickable file label until a visible image has actually decoded.
+  $effect(() => {
+    void blocks;
+    if (streaming || !root || !session || session !== currentId()) return;
+    const id = session;
+    const links = root.querySelectorAll<HTMLButtonElement>("button.workspace-image");
+    if (!links.length) return;
+    let disposed = false;
+    async function preview(link: HTMLElement) {
+      try {
+        const path = fileLinkPath(link.dataset.fileLink ?? "");
+        if (!/\.(?:png|jpe?g|webp|gif)$/i.test(path)) return;
+        const file = await readWorkspaceFile(id, path);
+        if (disposed || !file.image_data_url) return;
+        const image = new Image();
+        image.alt = link.textContent || path;
+        image.src = file.image_data_url;
+        await image.decode();
+        if (!disposed && id === currentId()) {
+          link.replaceChildren(image);
+          link.dataset.loaded = "true";
+        }
+      } catch {
+        // Opening the file explicitly will show the workspace error.
+      }
+    }
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        void preview(entry.target as HTMLElement);
+      }
+    });
+    for (const link of links) if (!link.dataset.loaded) observer.observe(link);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  });
+
+  async function openFileLink(href: string) {
+    if (!session || session !== currentId()) {
+      throw new Error("Open the conversation to access this file.");
+    }
+    const id = session;
+    const path = fileLinkPath(href);
     const location = path.replaceAll("\\", "/").split("/");
     const filename = location.at(-1) ?? "";
     if (location.at(-3) === "agent-attachments" && location.at(-2) === id) {
@@ -125,6 +169,8 @@
 
 <style>
   .md { line-height: var(--lh-prose); overflow-wrap: anywhere; }
+  .md :global(.workspace-image) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .md :global(.workspace-image img) { display: block; max-width: 100%; max-height: 45vh; border: 1px solid var(--border); border-radius: var(--radius); cursor: zoom-in; }
   .md.plainStrong :global(:is(strong, b)) { font-weight: inherit; }
   .md :global(p) { max-inline-size: 72ch; margin: 0 0 0.85em; }
   .md :global(p:last-child), .md :global(ul:last-child), .md :global(ol:last-child), .md :global(pre:last-child) { margin-bottom: 0; }

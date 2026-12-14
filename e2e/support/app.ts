@@ -382,6 +382,11 @@ export class App {
   get transcriptEmpty() {
     return testId(this.transcript, "transcript-empty");
   }
+  get teamToggle() { return testId(this.page, "team-toggle"); }
+  get teamSummary() { return testId(this.page, "team-summary"); }
+  get teamHistory() { return testId(this.page, "team-history"); }
+  get mainActivity() { return testId(this.page, "activity-main"); }
+  teamMember(id: string) { return testId(this.page, "team-member", { "agent-id": id }); }
   /** "Working…", "Waiting for you…" under the last entry. */
   get transcriptHint() {
     return testId(this.transcript, "transcript-hint");
@@ -451,6 +456,10 @@ export class App {
   diagrams(status?: "pending" | "rendering" | "ready" | "error") {
     return testId(this.transcript, "markdown-mermaid", status ? { status } : {});
   }
+  chatImage(path: string) {
+    return testId(this.transcript, "markdown-image", { "file-link": path });
+  }
+  get imageViewer() { return testId(this.page, "file-image-view"); }
   chatFileLink(index: number) {
     return testId(this.transcript, "markdown-file-link").nth(index);
   }

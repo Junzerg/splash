@@ -11,15 +11,25 @@ function copyButton(kind: "table" | "code") {
     `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="${ICONS.copy}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
 }
 
+function escapeAttribute(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+}
+
 const marked = new Marked({
   gfm: true,
   breaks: false,
   async: false,
   renderer: {
+    image({ href, text }) {
+      // Workspace paths must never be resolved against the browser's URL.
+      if (/^\/\//.test(href) || (/^[a-z][a-z\d+.-]*:/i.test(href) && !/^(?:file:|[a-z]:[\\/])/i.test(href))) return false;
+      const path = escapeAttribute(href);
+      return `<button type="button" class="plain markdown-file workspace-image" data-testid="markdown-image" data-file-link="${path}" title="${path}">${escapeAttribute(text || href)}</button>`;
+    },
     link({ href, tokens }) {
       if (href.startsWith("#") || /^(?:https?:|mailto:|\/\/)/i.test(href)) return false;
       if (/^[a-z][a-z\d+.-]*:/i.test(href) && !/^(?:file:|[a-z]:[\\/])/i.test(href)) return this.parser.parseInline(tokens);
-      const path = href.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+      const path = escapeAttribute(href);
       return `<button type="button" class="plain markdown-file" data-testid="markdown-file-link" data-file-link="${path}">${this.parser.parseInline(tokens)}</button>`;
     },
     code({ text, lang, raw }) {

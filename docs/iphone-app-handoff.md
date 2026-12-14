@@ -8,6 +8,19 @@ Web 已实现，原生 iPhone 和移动 API 待开发。参考 [Web 置顶](../s
 - 项目列表提供置顶、取消置顶和排序切换。置顶项固定在顶部，新置顶追加到置顶区末尾，忽略已失效 ID。其他项目按未归档会话最大 `updated_at` 降序，同秒沿用名称顺序，空项目和只有归档的项目排末尾。名称模式只对未置顶项目按名称排序。保留会话内部顺序。
 - 在隔离主机上验证 Web 和 iPhone 双向写入、重载、切换主机、断线恢复及删除已置顶项目。按计划运行移动 API 测试和 `just ios-test`，补充真实模拟器截图。
 
+## 2026-12-14 · 会话内图片预览
+
+[Web 实测示例](../screenshots/workspace-image-preview.jpg)使用合成会话。原生端接力时，Markdown 的工作区图片路径应交给当前会话的文件读取接口，沿用工作区边界和大小限制。支持点击查看原图，文件缺失或解码失败时保留可点的文字链接。用同一相对路径在不同项目中验证隔离。
+
+## 2026-12-14 · 下一步在 Mac 上接力 Agent team
+
+本轮只改 Web。原生 iPhone 尚未实现或验收。[运行中](../screenshots/agent-team.jpg)和[手机宽度完成态](../screenshots/agent-team-narrow.jpg)均来自 Chromium 合成会话。请在 Mac 工作台按 [iPhone 计划](iphone-app-plan.md) 做 SwiftUI 实现，保持 Simulator.app 关闭，用 `just ios-test` 验证。
+
+- 在 [ConversationView.swift](../ios/Splash/ConversationView.swift) 的输入区上方展示当前轮主会话活动。已有 `ConversationEntry.input`、`tool_kind`、`status` 和 `durationMs`。先验证移动端收到的快照和增量，尤其是重连和翻页时能否拿到启动事件。
+- 对照 [状态归并](../app/src/lib/agent-team.ts) 和 [Web 组件](../app/src/components/AgentActivity.svelte)。按最近的轮次边界截取记录，从 `tool_kind == "other"` 的工具输入解析 JSON。按 `agentThreadId` 聚合，用 `agentPath` 展示名字。启动工具成功仅表示 `started`，`interacted` 只记历史，独立的 `completed` 才表示子任务完成。断连或轮次结束时，缺少完成信号的成员显示 Unknown。忽略截断输入，保留原工具条目。
+- 运行时展开，点成员看事件，结束后折叠并可回看，切换会话或轮次清空展开选择。计时区分本页观察时间与 `turn_end.duration_ms`。没有成员内部命令或耗时时不要推测。
+- 复用[合成事件](../fixtures/e2e/agent-team.jsonl)和[交互场景](../e2e/tests/shared/agent-team.spec.ts)，覆盖两人运行一人完成、离线、完成后展开、单 Agent、键盘和窄屏。此次不涉及 DMG、发布或服务器协议修改。
+
 <a id="freeze"></a>
 ## 从这里继续 · 2026-12-13 内测已发布
 

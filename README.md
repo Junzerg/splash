@@ -23,6 +23,15 @@ Splash is an early personal project. Native CI covers macOS (Apple silicon and I
 
 ## Screenshots
 
+**Workspace images in chat** · Select a preview to open the file viewer. The synthetic Web conversation shows a project screenshot and a missing image that falls back to a file link.
+
+[<img src="screenshots/workspace-image-preview.jpg" width="440" alt="Splash displaying a local screenshot inside a reply and a link for an unavailable image">](screenshots/workspace-image-preview.jpg)
+
+**Codex agent team** · The latest turn’s team appears above the composer. Expand a member to see the events Codex reported. “Watching” measures time in the current view. A missing completion stays unknown after disconnect or turn end. Both Chromium captures use an isolated Splash server and a synthetic three-agent conversation.
+
+[<img src="screenshots/agent-team.jpg" width="530" alt="Two agents running and one completed, with frontend interaction history and the main integration command">](screenshots/agent-team.jpg)
+[<img src="screenshots/agent-team-narrow.jpg" width="145" alt="Phone-width browser showing all three agents completed and frontend history expanded">](screenshots/agent-team-narrow.jpg)
+
 [Splash Mini for macOS](docs/macos-app-plan.md) · [Download for Mac](https://splash.junzerg.cn/download/) (gateway sign-in required)
 
 Native Apple silicon captures use isolated servers, a fixture gateway and a synthetic Orchard conversation. The browser captures show the real host shell with a fixture host and the generated download page in Chromium.
