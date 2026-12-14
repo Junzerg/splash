@@ -23,6 +23,20 @@ Splash is an early personal project. Native CI covers macOS (Apple silicon and I
 
 ## Screenshots
 
+**Native iPhone · Projects, chat images and Codex activity** · iPhone 17 Pro simulator, iOS 26.2. These captures use an isolated Splash Server, two synthetic projects and a replay of the Codex team fixture. The test pauses delivery of new activity through a local proxy to show the offline state.
+
+Swipe right or long-press a project to pin it. Recent activity and Name sort the remaining projects. The iPhone refreshes preferences from the current host while Projects is visible. Reload Web to see changes made on the phone.
+
+[<img src="screenshots/ios/ios-project-recent.png" width="154" alt="Other Demo first by recent activity">](screenshots/ios/ios-project-recent.png) [<img src="screenshots/ios/ios-project-order.png" width="154" alt="Calculator Demo first by name">](screenshots/ios/ios-project-order.png) [<img src="screenshots/ios/ios-project-pinned.png" width="154" alt="Other Demo pinned above the alphabetical list">](screenshots/ios/ios-project-pinned.png)
+
+Tap a workspace image to open the file viewer. Missing or unreadable images keep a tappable label.
+
+[<img src="screenshots/ios/ios-chat-image.png" width="154" alt="Inline project icon and a missing chart link">](screenshots/ios/ios-chat-image.png) [<img src="screenshots/ios/ios-chat-original.png" width="154" alt="The project image opened in the native file viewer">](screenshots/ios/ios-chat-original.png)
+
+Agent team shows the latest turn. Tap a member for its event history. Watching measures time observed in this view. The completed turn shows the server duration. A missing completion stays unknown when disconnected.
+
+[<img src="screenshots/ios/ios-team-start.png" width="154" alt="Two Codex members running and one finished above the iOS keyboard">](screenshots/ios/ios-team-start.png) [<img src="screenshots/ios/ios-team-live.png" width="154" alt="Running integration command with frontend event history">](screenshots/ios/ios-team-live.png) [<img src="screenshots/ios/ios-team-offline.png" width="154" alt="Two unknown members and one completed during a connection loss">](screenshots/ios/ios-team-offline.png) [<img src="screenshots/ios/ios-team-complete.png" width="154" alt="Completed team reopened for review">](screenshots/ios/ios-team-complete.png) [<img src="screenshots/ios/ios-agent-single.png" width="154" alt="Main agent streaming the next reply without a team">](screenshots/ios/ios-agent-single.png)
+
 **Workspace images in chat** · Select a preview to open the file viewer. The synthetic Web conversation shows a project screenshot and a missing image that falls back to a file link.
 
 [<img src="screenshots/workspace-image-preview.jpg" width="440" alt="Splash displaying a local screenshot inside a reply and a link for an unavailable image">](screenshots/workspace-image-preview.jpg)

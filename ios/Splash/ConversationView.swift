@@ -102,11 +102,12 @@ struct ConversationEntry: Decodable {
     let status: String?
     let resolution: String?
     let items: [PlanItem]?
+    let streaming: Bool?
     let durationMs: Double?
     let stopReason: String?
 
     enum CodingKeys: String, CodingKey {
-        case request_id, schema_json, id, tool_id, options, locations, content, attachments, tool_kind, kind, text, title, message, input, output, status, resolution, items
+        case streaming, request_id, schema_json, id, tool_id, options, locations, content, attachments, tool_kind, kind, text, title, message, input, output, status, resolution, items
         case stopReason = "stop_reason"
         case durationMs = "duration_ms"
     }
@@ -146,6 +147,7 @@ struct ConversationView: View {
     @State private var title = ""
     @State private var blocks: [TranscriptBlock] = []
     @State private var conversation: Conversation?
+    @State private var activity: TurnActivity?
     @State private var cursor: String?
     @State private var connectionIssue: String?
     @State private var retry = 0
@@ -187,7 +189,7 @@ struct ConversationView: View {
                             }
                             ForEach(blocks) { block in
                                 if block.activity {
-                                    ActivitySummary(block: block, review: $review, canReview: operations != nil, isMatch: markedBlock == block.id, findEntry: hit?.block == block.id ? hit?.entry : nil)
+                                    ActivitySummary(block: block, review: $review, workspace: replyWorkspace, canReview: operations != nil, isMatch: markedBlock == block.id, findEntry: hit?.block == block.id ? hit?.entry : nil)
                                         .background(matchBackground(block))
                                 } else if let entry = block.entries.first {
                                     row(entry)
@@ -271,6 +273,12 @@ struct ConversationView: View {
             }
         }
         .background(Color("WorkspaceBackground"))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !finding, let activity, activity.live || !activity.members.isEmpty {
+                AgentActivity(turn: activity, revision: cursor)
+                    .id("\(host)/\(session.id)/\(activity.start)/\(activity.live)")
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if finding {
                 TranscriptFind(blocks: blocks, cursor: cursor, term: $term, hit: $hit) {
@@ -448,7 +456,7 @@ struct ConversationView: View {
                     HStack(spacing: 4) {
                         Text("\(project) · \(host)").lineLimit(1)
                         Text("·")
-                        Text(current.statusLabel).lineLimit(1).layoutPriority(1)
+                        Text(connectionIssue == nil ? current.statusLabel : "Offline").lineLimit(1).layoutPriority(1)
                     }
                     .font(.caption)
                     .foregroundStyle(Color("WorkspaceMuted"))
@@ -719,6 +727,7 @@ struct ConversationView: View {
                     if conversation == nil, let initialEntry, update.conversation.entries.indices.contains(initialEntry) {
                         selectedBlock = blocks.last(where: { $0.id <= initialEntry })?.id
                     }
+                    activity = TurnActivity(update.conversation, connected: true)
                     conversation = update.conversation
                     if shouldFollow { scrollRevision += 1 }
                     // Coalesce streamed text updates without flooding the gateway.
@@ -726,14 +735,26 @@ struct ConversationView: View {
                 }
             } catch {
                 if Task.isCancelled { return }
+                if let conversation { activity = TurnActivity(conversation, connected: false) }
                 if let failure = error as? ConnectionError, failure == .conversationUnavailable {
                     connectionIssue = failure.localizedDescription
                     return
                 }
+                // An unchanged cursor can block for the full 12-second poll.
+                // Request an immediate snapshot before restoring live states.
+                cursor = nil
                 connectionIssue = conversation == nil ? "Could not connect to Splash." : "Disconnected. Reconnecting…"
                 try? await Task.sleep(for: .seconds(delay))
                 delay = min(delay * 2, 8)
             }
+        }
+    }
+
+    private func replyWorkspace(_ entry: ConversationEntry) -> ReplyWorkspace? {
+        operations.map { api in
+            ReplyWorkspace(host: host, session: session.id, operations: api,
+                           ready: entry.streaming != true && connectionIssue == nil,
+                           open: { review = .file($0) })
         }
     }
 
@@ -766,7 +787,7 @@ struct ConversationView: View {
         case "agent":
             if let text = entry.text, !text.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    ReplyMarkdown(source: text)
+                    ReplyMarkdown(source: text, workspace: replyWorkspace(entry))
                     CopyButton(value: text, kind: "reply")
                 }
             }
@@ -1018,6 +1039,7 @@ private struct CommandResult: View {
 private struct ActivitySummary: View {
     let block: TranscriptBlock
     @Binding var review: ReviewTarget?
+    let workspace: (ConversationEntry) -> ReplyWorkspace?
     let canReview: Bool
     let isMatch: Bool
     let findEntry: Int?
@@ -1150,7 +1172,7 @@ private struct ActivitySummary: View {
                     } else if entry.kind == "tool" {
                         tool(entry, index: run.id)
                     } else if let text = entry.text {
-                        ReplyMarkdown(source: text)
+                        ReplyMarkdown(source: text, workspace: workspace(entry))
                     } else if let items = entry.items {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             Label(item.content, systemImage: item.status == "completed" ? "checkmark.circle" : item.status == "in_progress" ? "clock" : "circle")

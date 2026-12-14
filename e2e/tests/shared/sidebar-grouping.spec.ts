@@ -104,3 +104,42 @@ test("pinned projects stay above recent activity and name order across reloads",
   await app.sortProjects("recent");
   await expect(first).toHaveAttribute("data-path", world.repo);
 });
+
+test("Web and mobile share project ordering and ignore a removed pin", async ({ splash, page }) => {
+  const { backend, app, world, harness, db } = splash;
+  test.skip(harness !== "web", "Requires mobile routes on the same host");
+  const mobile = async (body: object) => {
+    const response = await fetch(backend.url + "/__mobile/v1/action", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + backend.token(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  await app.newSession({ where: "in_place" });
+  const notes = world.folder("notes", {});
+  await splash.addProject(notes);
+  await app.dialogCancel.click();
+  const projects: { id: string; path: string; latest: number | null }[] = await mobile({ kind: "overview" });
+  const note = projects.find(p => p.path === notes)!;
+  const repo = projects.find(p => p.path === world.repo)!;
+  expect(note.latest).toBeNull();
+  expect(repo.latest).toBeGreaterThan(0);
+  await app.projectPin(notes).click();
+  await app.sortProjects("name");
+  await expect.poll(() => db.setting("sidebar_project_sort")).toBe("name");
+  await expect.poll(() => mobile({ kind: "preferences" })).toMatchObject({
+    sidebar_pinned_projects: JSON.stringify([note.id]), sidebar_project_sort: "name",
+  });
+  await mobile({ kind: "set_preference", option: "sidebar_pinned_projects", value: JSON.stringify([repo.id, note.id]) });
+  await mobile({ kind: "set_preference", option: "sidebar_project_sort", value: "recent" });
+  await page.reload();
+  await expect(app.sidebarGroups).toHaveAttribute("data-project-sort", "recent");
+  await expect(app.projectRows.first()).toHaveAttribute("data-path", world.repo);
+  await expect(app.projectRows.first()).toHaveAttribute("data-pinned", "true");
+  await mobile({ kind: "remove_project", project: note.id, path: note.path });
+  await page.reload();
+  await expect(app.projectRows).toHaveCount(1);
+  await expect(app.projectRows.first()).toHaveAttribute("data-pinned", "true");
+});

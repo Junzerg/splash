@@ -89,7 +89,7 @@ final class ConnectTests: XCTestCase {
         let project = rows.matching(NSPredicate(format: "label == %@", projectName)).firstMatch
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
         let savePrompt = app.sheets["Save Password?"]
-        let needsSheetNavigation = ["SPLASH_IOS_GITHUB", "SPLASH_IOS_HOST_LIBRARY", "SPLASH_IOS_AGENTS", "SPLASH_IOS_RECOVERY_MEDIA", "SPLASH_IOS_TOOL_OUTPUT"]
+        let needsSheetNavigation = ["SPLASH_IOS_GITHUB", "SPLASH_IOS_HOST_LIBRARY", "SPLASH_IOS_AGENTS", "SPLASH_IOS_RECOVERY_MEDIA", "SPLASH_IOS_TOOL_OUTPUT", "SPLASH_IOS_TEAM"]
             .contains { environment[$0] == "1" } || environment["SPLASH_IOS_MATRIX"] != nil
         if savePrompt.waitForExistence(timeout: needsSheetNavigation ? 28 : 5) {
             dismissPasswordPrompt(in: app)
@@ -106,6 +106,21 @@ final class ConnectTests: XCTestCase {
             XCTAssertTrue(project.exists && project.frame.midY < app.frame.maxY - 60)
         } else {
             XCTAssertTrue(project.waitForExistence(timeout: 15))
+        }
+        if environment["SPLASH_IOS_TEAM"] == "1" {
+            let sort = app.segmentedControls["ios-project-sort"]
+            XCTAssertTrue(sort.waitForExistence(timeout: 10))
+            let other = rows.matching(NSPredicate(format: "label == %@", "Other Demo")).firstMatch
+            XCTAssertLessThan(other.frame.minY, project.frame.minY)
+            capture("ios-project-recent", in: app)
+            sort.buttons.element(boundBy: 1).tap()
+            XCTAssertTrue(rows.firstMatch.wait(for: \.label, toEqual: projectName, timeout: 8))
+            capture("ios-project-order", in: app)
+            toggleProjectPin(other, in: app)
+            XCTAssertTrue(rows.firstMatch.wait(for: \.label, toEqual: "Other Demo", timeout: 8))
+            capture("ios-project-pinned", in: app)
+            toggleProjectPin(other, in: app)
+            XCTAssertTrue(rows.firstMatch.wait(for: \.label, toEqual: projectName, timeout: 8))
         }
         let projectPosition = project.frame.midY
         capture("ios-direct-projects", in: app)
@@ -706,6 +721,10 @@ final class ConnectTests: XCTestCase {
         let history = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "It should print")).firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 15))
         XCTAssertFalse(app.webViews.firstMatch.exists)
+        if environment["SPLASH_IOS_TEAM"] == "1" {
+            try await exerciseTeam(app, environment)
+            return
+        }
         if environment["SPLASH_IOS_TOOL_OUTPUT"] == "1" {
             let activity = app.buttons["ios-conversation-activity"].firstMatch
             tapVisible(activity, in: app, horizontal: 0.25)
@@ -1341,6 +1360,13 @@ final class ConnectTests: XCTestCase {
         app.buttons["ios-conversation-stop"].tap()
     }
 
+    private func toggleProjectPin(_ row: XCUIElement, in app: XCUIApplication) {
+        row.swipeRight()
+        let action = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@",
+                                                      "ios-project-pin", ["Pin", "Unpin"])).firstMatch
+        if action.waitForExistence(timeout: 2) { action.tap() }
+    }
+
     private func exerciseHostIsolation(_ app: XCUIApplication, _ url: String, _ token: String, _ project: String) throws {
         let draft = app.textFields["ios-conversation-draft"]
         let firstText = "Only on the first host"
@@ -1365,6 +1391,13 @@ final class ConnectTests: XCTestCase {
         draft.tap()
         draft.typeText(firstText)
         backToProjects()
+        let firstProject = app.descendants(matching: .any).matching(identifier: "ios-project-row")
+            .matching(NSPredicate(format: "label == %@", project)).firstMatch
+        let sort = app.segmentedControls["ios-project-sort"]
+        XCTAssertTrue(sort.waitForExistence(timeout: 8))
+        toggleProjectPin(firstProject, in: app)
+        let pinned = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND value == %@", "ios-project-row", "Pinned")).firstMatch
+        XCTAssertTrue(pinned.waitForExistence(timeout: 8))
         tapVisible(app.buttons["ios-project-server"], in: app)
         let savedHosts = app.buttons["ios-saved-hosts"]
         for id in ["nuc", "go-rich-2"] {
@@ -1397,6 +1430,8 @@ final class ConnectTests: XCTestCase {
             .matching(NSPredicate(format: "label == %@", "Second Calculator")).firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 15))
         if app.sheets["Save Password?"].waitForExistence(timeout: 5) { dismissPasswordPrompt(in: app) }
+        XCTAssertTrue(sort.waitForExistence(timeout: 8))
+        XCTAssertFalse(pinned.exists)
         let other = app.staticTexts["Second host calculation"]
         // A delayed system prompt can swallow the tap after sign-in. Retry only
         // navigation while the same project and its toolbar are still visible.
@@ -1415,6 +1450,8 @@ final class ConnectTests: XCTestCase {
         backToProjects()
         openSecondary(project, "Check calculator results", firstText)
         backToProjects()
+        XCTAssertTrue(pinned.waitForExistence(timeout: 8))
+        XCTAssertEqual(pinned.label, project)
         openSecondary("Second Calculator", "Second host calculation", secondText)
     }
 
@@ -1660,6 +1697,72 @@ final class ConnectTests: XCTestCase {
         reject.tap()
         XCTAssertTrue(reject.waitForNonExistence(timeout: 8))
         try await start("history")
+    }
+
+    private func exerciseTeam(_ app: XCUIApplication, _ environment: [String: String]) async throws {
+        let image = app.buttons["ios-reply-image"]
+        XCTAssertTrue(image.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["ios-reply-file"].exists)
+        capture("ios-chat-image", in: app)
+        image.tap()
+        XCTAssertTrue(app.buttons["ios-file-zoom"].waitForExistence(timeout: 8))
+        capture("ios-chat-original", in: app)
+        app.buttons["ios-review-done"].tap()
+        let draft = app.textFields["ios-conversation-draft"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        draft.tap()
+        let intro = app.buttons["Continue"].firstMatch
+        if intro.waitForExistence(timeout: 2) { tapVisible(intro, in: app) }
+        draft.typeText("Build and test the dashboard with a team.")
+        app.buttons["ios-conversation-send"].tap()
+        let team = app.buttons["ios-team-toggle"]
+        let frontend = app.buttons["ios-team-member-frontend"]
+        let main = app.descendants(matching: .any)["ios-main-activity"].firstMatch
+        let history = app.descendants(matching: .any)["ios-team-history"].firstMatch
+        func summary(_ text: String, timeout: Double = 10) -> Bool {
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "ios-team-toggle", text))
+                .firstMatch.waitForExistence(timeout: timeout)
+        }
+        XCTAssertTrue(team.waitForExistence(timeout: 18))
+        // QuickPath may appear only after the first message has been sent.
+        if intro.waitForExistence(timeout: 2) {
+            tapVisible(intro, in: app)
+            XCTAssertTrue(intro.waitForNonExistence(timeout: 4))
+        }
+        capture("ios-team-start", in: app)
+        XCTAssertTrue(summary("2 running · 1 completed"))
+        XCTAssertTrue(main.label.contains("npm run test:integration"))
+        XCTAssertTrue(app.buttons["ios-team-member-data"].label.contains("Completed"))
+        XCTAssertLessThanOrEqual(draft.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+        tapVisible(frontend, in: app, horizontal: 0.24)
+        XCTAssertTrue(history.waitForExistence(timeout: 4))
+        XCTAssertTrue(history.label.contains("Interaction with main agent"))
+        capture("ios-team-live", in: app)
+        tapVisible(team, in: app, horizontal: 0.2)
+        XCTAssertTrue(frontend.waitForNonExistence(timeout: 4))
+        try await setFixtureConnected(false, environment: environment)
+        XCTAssertTrue(summary("2 unknown · 1 completed"))
+        XCTAssertFalse(main.exists)
+        capture("ios-team-offline", in: app)
+        try await setFixtureConnected(true, environment: environment)
+        XCTAssertTrue(summary("2 running · 1 completed"))
+        XCTAssertTrue(frontend.exists)
+        XCTAssertTrue(summary("3 completed", timeout: 45))
+        XCTAssertTrue(frontend.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(main.exists)
+        tapVisible(team, in: app, horizontal: 0.2)
+        XCTAssertTrue(frontend.waitForExistence(timeout: 5))
+        tapVisible(frontend, in: app, horizontal: 0.24)
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        XCTAssertTrue(history.label.contains("Completed"))
+        capture("ios-team-complete", in: app)
+        draft.tap()
+        draft.typeText("Explain the calculation.")
+        app.buttons["ios-conversation-send"].tap()
+        XCTAssertTrue(main.waitForExistence(timeout: 10))
+        XCTAssertFalse(team.exists)
+        capture("ios-agent-single", in: app)
+        app.buttons["ios-conversation-stop"].tap()
     }
 
     private func setFixtureConnected(_ connected: Bool, environment: [String: String]) async throws {

@@ -130,6 +130,7 @@ struct ProjectList: Decodable {
     struct Project: Decodable, Identifiable, Hashable {
         let id: String
         let name: String
+        let latest: Double?
         let running: Int?
         let pending: Int?
         let is_git: Bool?

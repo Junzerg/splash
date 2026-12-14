@@ -435,6 +435,8 @@ impl WebServer {
                         key.as_str(),
                         "default_agent"
                             | "default_isolation"
+                            | "sidebar_project_sort"
+                            | "sidebar_pinned_projects"
                             | "notify"
                             | "data_dir"
                             | "worktrees_dir"
@@ -451,6 +453,10 @@ impl WebServer {
                         .iter()
                         .any(|a| a.id == value && a.installed),
                     "default_isolation" => matches!(value.as_str(), "in_place" | "worktree"),
+                    "sidebar_project_sort" => matches!(value.as_str(), "name" | "recent"),
+                    "sidebar_pinned_projects" => {
+                        serde_json::from_str::<Vec<String>>(&value).is_ok()
+                    }
                     "notify" => matches!(value.as_str(), "on" | "off"),
                     _ => false,
                 };
@@ -544,17 +550,20 @@ impl WebServer {
                     .map(|p| {
                         let mut running = 0;
                         let mut pending = 0;
+                        let mut latest: Option<f64> = None;
                         for session in sessions
                             .iter()
                             .filter(|v| !v.record.archived && v.record.project_id == p.id)
                         {
+                            let time = session.record.updated_at;
+                            latest = Some(latest.map_or(time, |last| last.max(time)));
                             match session.status {
                                 Status::Running | Status::Starting => running += 1,
                                 Status::AwaitingPermission => pending += 1,
                                 _ => {}
                             }
                         }
-                        json!({"id":p.id,"name":p.name,"path":p.path,"is_git":p.is_git,"running":running,"pending":pending})
+                        json!({"id":p.id,"name":p.name,"path":p.path,"is_git":p.is_git,"running":running,"pending":pending,"latest":latest})
                     })
                     .collect::<Vec<_>>())
             }

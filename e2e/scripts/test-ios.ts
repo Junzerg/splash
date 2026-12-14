@@ -61,8 +61,9 @@ class MobileWorld extends World {
 }
 const githubFeeds = process.env.SPLASH_IOS_FEEDS === "1";
 const githubTest = apiOnly || githubFeeds || process.env.SPLASH_IOS_GITHUB === "1";
+const team = process.env.SPLASH_IOS_TEAM === "1";
 const continuation = process.env.SPLASH_IOS_CONTINUATION === "1";
-const world = new MobileWorld({ agents: apiOnly || continuation || process.env.SPLASH_IOS_BATCH === "1" ? ["claude", "codex"] : ["claude"], gh: githubTest });
+const world = new MobileWorld({ agents: apiOnly || team || continuation || process.env.SPLASH_IOS_BATCH === "1" ? ["claude", "codex"] : ["claude"], gh: githubTest });
 writeFileSync(join(world.home, ".bash_profile"), "export PS1='demo $ '\n");
 if (zsh) writeFileSync(join(world.home, ".zshrc"), "PROMPT='demo % '\n");
 if (apiOnly || process.env.SPLASH_IOS_RESOURCES === "1") {
@@ -139,7 +140,7 @@ writeFileSync(join(project, "calculator.py"), "print(2 - 3)\n");
 mkdirSync(join(project, "examples"), { recursive: true });
 writeFileSync(join(project, "examples", "addition.txt"), "2 + 3 = 5\n");
 git(project, world.env(), "add", "calculator.py", "examples/addition.txt");
-if (process.env.SPLASH_IOS_WATCH === "1" || apiOnly) {
+if (team || process.env.SPLASH_IOS_WATCH === "1" || apiOnly) {
   copyFileSync(join(REPO_ROOT, "packaging/icons/hicolor/512x512/apps/no.helgesverre.splash.png"), join(project, "splash.png"));
   git(project, world.env(), "add", "splash.png");
 }
@@ -161,6 +162,7 @@ const backend = new Backend("web", world, [project, other, ...filler]);
 const secondWorld = process.env.SPLASH_IOS_ISOLATION === "1" ? new World({ agents: [], gh: false }) : undefined;
 const secondFolders = secondWorld ? [secondWorld.folder("Second Calculator"), secondWorld.folder("Other Demo")] : [];
 const secondBackend = secondWorld ? new Backend("web", secondWorld, secondFolders) : undefined;
+const teamProxy = team ? recoveryProxy(backend, "team") : undefined;
 const reviewTest = process.env.SPLASH_IOS_REVIEW === "1";
 const reviewProxy = reviewTest ? recoveryProxy(backend) : undefined;
 const recoveryMedia = process.env.SPLASH_IOS_RECOVERY_MEDIA === "1";
@@ -309,8 +311,8 @@ const control = createServer(async (req, res) => {
         world.agents.fixture("claude", "e2e/history_claude.jsonl");
         break;
       case "/permission": world.agents.fixture("claude", "e2e/ios_approval.jsonl"); break;
-      case "/disconnect": await backend.stop(); break;
-      case "/reconnect": await backend.start(); break;
+      case "/disconnect": if (teamProxy) teamProxy.setOffline(true); else await backend.stop(); break;
+      case "/reconnect": if (teamProxy) teamProxy.setOffline(false); else await backend.start(); break;
       default: res.writeHead(404).end(); return;
     }
     res.writeHead(204).end();
@@ -344,7 +346,7 @@ async function addFixtureSessions(backend: Backend, world: World, project: strin
           (id, project_id, agent_id, title, cwd, isolation, archived, created_at, updated_at)
           VALUES (?, ?, 'claude', ?, ?, 'in_place', ?, unixepoch() - 3600, unixepoch() - 3600)`);
         insert.run("fixture-calculator", calculator.id, backend === secondBackend ? "Second host calculation" : "Check calculator results", project, 0);
-        if (continuation) db.exec("UPDATE sessions SET agent_id = 'codex' WHERE id = 'fixture-calculator'");
+        if (continuation || team) db.exec("UPDATE sessions SET agent_id = 'codex' WHERE id = 'fixture-calculator'");
         insert.run("fixture-notes", notes.id, "Review fixture notes", other, 0);
         insert.run("fixture-archive", calculator.id, "Archived fixture conversation", project, 1);
         const entry = db.prepare("INSERT INTO entries (session_id, idx, kind, data) VALUES (?, ?, ?, ?)");
@@ -373,6 +375,9 @@ async function addFixtureSessions(backend: Backend, world: World, project: strin
             "```mermaid", "flowchart LR", "  A[Input] --> B[Add] --> C[Result]", "```",
             "```mermaid", "this is not a valid graph", "```",
           ].join("\n");
+        }
+        if (team) {
+          transcript[4].text = "It should print **5**. The expression adds two integers.\n\n![Splash icon](splash.png)\n\n![Missing chart](missing.png)";
         }
         if (toolOutput) {
           transcript[3].output = "~~~text\n" + exampleOutput + "\n~~~";
@@ -430,10 +435,10 @@ async function checkConversationRestart() {
     await action({ kind: "set_preference", option: "default_isolation", value: "in_place" });
   }
   if (apiOnly) {
-    for (const [option, value] of [["data_dir", "invalid"], ["default_agent", "unknown"], ["default_isolation", "invalid"], ["notify", "bad"]]) {
+    for (const [option, value] of [["data_dir", "invalid"], ["default_agent", "unknown"], ["default_isolation", "invalid"], ["notify", "bad"], ["sidebar_project_sort", "oldest"], ["sidebar_pinned_projects", "[1]"], ["sidebar_pinned_projects", "oops"]]) {
       await action({ kind: "set_preference", option, value }, 409);
     }
-    for (const [option, value] of [["default_agent", "claude"], ["default_isolation", "in_place"], ["notify", "on"]]) {
+    for (const [option, value] of [["default_agent", "claude"], ["default_isolation", "in_place"], ["notify", "on"], ["sidebar_project_sort", "name"], ["sidebar_project_sort", "recent"], ["sidebar_pinned_projects", JSON.stringify(["gone", calculatorId])]]) {
       await action({ kind: "set_preference", option, value });
       assert.equal((await action({ kind: "preferences" }))[option], value);
     }
@@ -599,7 +604,13 @@ async function checkConversationRestart() {
     await action({ ...watch, enabled: false });
   }
   if (apiOnly) {
+    const secondImage = join(other, "splash.png");
+    copyFileSync(join(REPO_ROOT, "packaging/icons/hicolor/64x64/apps/no.helgesverre.splash.png"), secondImage);
+    const second = await action({ kind: "file", session: "fixture-notes", path: "splash.png" });
+    assert.equal(second.image_data_url, "data:image/png;base64," + readFileSync(secondImage, "base64"));
+    unlinkSync(secondImage);
     const picture = await action({ kind: "file", session, path: "splash.png" });
+    assert.notEqual(picture.image_data_url, second.image_data_url);
     assert.equal(picture.image_data_url, "data:image/png;base64," + readFileSync(join(project, "splash.png"), "base64"));
   }
   const files = await action({ kind: "directory", session, path: "" });
@@ -1144,7 +1155,18 @@ try {
     await new Promise<void>((resolve, reject) => control.once("error", reject).listen(0, "127.0.0.1", resolve));
     const controlURL = `http://localhost:${(control.address() as AddressInfo).port}`;
     if (recovery) world.agents.fixture("claude", "e2e/ios_approval.jsonl");
-    const proxy = reviewProxy ?? recovery ?? historyRace ?? queueRace;
+    if (team) {
+      const fixture = join(world.data, "team.jsonl");
+      const events = readFileSync(join(FIXTURES, "e2e/agent-team.jsonl"), "utf8").trim().split("\n").map(line => {
+        const item = JSON.parse(line);
+        if (item.t >= 5700) item.t += 30000; // Leave time for keyboard, history and reconnect checks.
+        return JSON.stringify(item);
+      });
+      writeFileSync(fixture, [...events, ...stream.map(item => JSON.stringify(item))].join("\n") + "\n");
+      world.agents.fixture("codex", fixture);
+      world.agents.speed("codex", 1);
+    }
+    const proxy = teamProxy ?? reviewProxy ?? recovery ?? historyRace ?? queueRace;
     const clientURL = proxy ? await proxy.listen() : `http://localhost:${backend.port}/`;
     simulator = simctl("create", `Splash iOS E2E ${process.pid}`, deviceType.identifier, runtime.identifier);
     console.log(`Temporary iPhone simulator: ${simulator}\nTest results: ${resultBundle}`);
@@ -1184,6 +1206,7 @@ try {
         env: {
           ...process.env,
           ...gateway?.environment,
+          TEST_RUNNER_SPLASH_IOS_TEAM: team ? "1" : "0",
           TEST_RUNNER_SPLASH_IOS_URL: clientURL,
           TEST_RUNNER_SPLASH_IOS_BUSY: process.env.SPLASH_IOS_BUSY ?? "0",
           TEST_RUNNER_SPLASH_IOS_BATCH: process.env.SPLASH_IOS_BATCH ?? "0",
@@ -1250,6 +1273,7 @@ try {
   }
 } finally {
   xcodebuild = undefined;
+  teamProxy?.close();
   reviewProxy?.close();
   recovery?.close();
   historyRace?.close();

@@ -100,6 +100,7 @@ struct CodePanel: View {
 
 struct ReplyMarkdown: View {
     let source: String
+    var workspace: ReplyWorkspace? = nil
 
     private enum Block {
         case prose(String), heading(String, Int), list(String, String), quote(String), code(String, String), diagram(String), rule
@@ -235,8 +236,22 @@ struct ReplyMarkdown: View {
         }
     }
 
-    private func inline(_ value: String) -> Text {
-        Text(markingMatches(Self.rendered(value), term))
+    @ViewBuilder
+    private func inline(_ value: String) -> some View {
+        let text = markingMatches(Self.rendered(value), term)
+        if let workspace, text.runs.contains(where: { $0.imageURL != nil }) {
+            let parts = ReplyPart.split(text)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(parts.indices, id: \.self) { index in
+                    switch parts[index] {
+                    case .text(let content): Text(content)
+                    case .image(let path, let label):
+                        ReplyPicture(workspace: workspace, path: path, label: label)
+                            .id([workspace.host, workspace.session, path])
+                    }
+                }
+            }
+        } else { Text(text) }
     }
 
     var body: some View {
@@ -280,5 +295,78 @@ struct ReplyMarkdown: View {
         .lineSpacing(3)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ReplyWorkspace {
+    let host, session: String
+    let operations: Operations
+    let ready: Bool
+    let open: (String) -> Void
+}
+
+private enum ReplyPart {
+    case text(AttributedString)
+    case image(String, String)
+
+    // Use Foundation's Markdown runs so escaped syntax and code stay literal.
+    static func split(_ value: AttributedString) -> [Self] {
+        var parts: [Self] = []
+        var start = value.startIndex
+        for run in value.runs {
+            guard let url = run.imageURL, let path = workspacePath(url) else { continue }
+            if start < run.range.lowerBound {
+                parts.append(.text(AttributedString(value[start..<run.range.lowerBound])))
+            }
+            let label = String(value[run.range].characters)
+            parts.append(.image(path, label.isEmpty || label == "\u{fffc}" ? path : label))
+            start = run.range.upperBound
+        }
+        if start < value.endIndex { parts.append(.text(AttributedString(value[start...]))) }
+        return parts
+    }
+
+    private static func workspacePath(_ url: URL) -> String? {
+        var raw = url.relativeString
+        if raw.hasPrefix("//") { return nil }
+        if url.isFileURL {
+            guard (url.host ?? "").isEmpty || url.host?.lowercased() == "localhost" else { return nil }
+            raw = url.path(percentEncoded: true)
+            if raw.range(of: "^/[a-zA-Z]:/", options: .regularExpression) != nil { raw.removeFirst() }
+        } else if url.scheme != nil && raw.range(of: "^[a-zA-Z]:(/|%5[Cc])", options: .regularExpression) == nil {
+            return nil
+        }
+        return raw.removingPercentEncoding
+    }
+}
+
+private struct ReplyPicture: View {
+    struct File: Decodable { let image_data_url: String? }
+    let workspace: ReplyWorkspace
+    let path, label: String
+    @State private var picture: UIImage?
+
+    var body: some View {
+        Button { workspace.open(path) } label: {
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFit()
+                    .frame(maxWidth: 460, maxHeight: 280)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                Label(label, systemImage: "photo").multilineTextAlignment(.leading)
+            }
+        }
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(picture == nil ? "ios-reply-file" : "ios-reply-image")
+        .task(id: workspace.ready) {
+            guard workspace.ready, picture == nil,
+                  ["png", "jpg", "jpeg", "gif", "webp"].contains((path as NSString).pathExtension.lowercased()),
+                  let file: File = try? await workspace.operations.read(.init(kind: "file", session: workspace.session, path: path)),
+                  let data = file.image_data_url, !Task.isCancelled else { return }
+            let decoded = await Task.detached(priority: .utility) {
+                WorkspaceImage.decode(data, maxPixelSize: 1024)
+            }.value
+            if !Task.isCancelled { picture = decoded }
+        }
     }
 }

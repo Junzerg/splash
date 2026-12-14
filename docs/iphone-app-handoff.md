@@ -1,25 +1,34 @@
 # Splash iPhone 跨会话交接
 
-## 2026-12-14 · 待 Mac 接力 · Projects 置顶和排序
+## 2026-12-14 · Projects、图片和 Agent team · 待机主验收
 
-Web 已实现，原生 iPhone 和移动 API 待开发。参考 [Web 置顶](../screenshots/sidebar-project-pins.png) 和 [排序菜单](../screenshots/sidebar-project-sort.png)。在 Mac workbench 按 iPhone 计划继续。
+已在含 `279c972` 和 `74498b6` 的 `dev/junzerg` 上接续。此前的 Web 对照图见[置顶](../screenshots/sidebar-project-pins.png)、[排序](../screenshots/sidebar-project-sort.png)、[图片](../screenshots/workspace-image-preview.jpg)和[团队](../screenshots/agent-team.jpg)。
 
-- 同一主机复用 settings。扩展 `src/server/mobile.rs` 的 Preferences 和 SetPreference 白名单，校验 `sidebar_project_sort`（默认 `recent`，可选 `name`）和 `sidebar_pinned_projects`（字符串，内容为按置顶先后排列的项目 ID JSON 数组）。旧主机缺少键时使用默认值。Web 当前在加载偏好时读取，未做跨设备实时推送。
-- 项目列表提供置顶、取消置顶和排序切换。置顶项固定在顶部，新置顶追加到置顶区末尾，忽略已失效 ID。其他项目按未归档会话最大 `updated_at` 降序，同秒沿用名称顺序，空项目和只有归档的项目排末尾。名称模式只对未置顶项目按名称排序。保留会话内部顺序。
-- 在隔离主机上验证 Web 和 iPhone 双向写入、重载、切换主机、断线恢复及删除已置顶项目。按计划运行移动 API 测试和 `just ios-test`，补充真实模拟器截图。
+### Projects
 
-## 2026-12-14 · 会话内图片预览
+当前主机的项目列表可长按或右滑置顶与取消置顶。分段选择器只影响未置顶的项目。服务端 `overview.latest` 是未归档会话最大的 `updated_at`，没有活动时为空。相同时间沿用服务端名称顺序。置顶按操作先后排列，忽略失效 ID，不改变项目内的会话次序。
 
-[Web 实测示例](../screenshots/workspace-image-preview.jpg)使用合成会话。原生端接力时，Markdown 的工作区图片路径应交给当前会话的文件读取接口，沿用工作区边界和大小限制。支持点击查看原图，文件缺失或解码失败时保留可点的文字链接。用同一相对路径在不同项目中验证隔离。
+移动 API 的 `preferences` 与 `set_preference` 和 Web 共用主机 settings。排序键 `sidebar_project_sort` 只接受 `recent` 与 `name`，`sidebar_pinned_projects` 是字符串数组的 JSON 文本。iPhone 前台项目列表随概览刷新，每 6 秒重读，Web 需重新加载偏好。切换主机不复制偏好。旧主机缺键时默认最近活动、无置顶，缺少时间时保留原序。需更新主机服务才能保存新偏好。多端同时修改同一个键以最后一次写入为准。
 
-## 2026-12-14 · 下一步在 Mac 上接力 Agent team
+### 会话内图片
 
-本轮只改 Web。原生 iPhone 尚未实现或验收。[运行中](../screenshots/agent-team.jpg)和[手机宽度完成态](../screenshots/agent-team-narrow.jpg)均来自 Chromium 合成会话。请在 Mac 工作台按 [iPhone 计划](iphone-app-plan.md) 做 SwiftUI 实现，保持 Simulator.app 关闭，用 `just ios-test` 验证。
+原生 Markdown 解析后按图片标记读取当前会话的 `file`，不把主机路径当作手机本地路径。支持 PNG、JPEG、GIF、WebP，流式回复结束后再请求缩略图。预览按主机、会话和路径隔离。点击进入原有文件查看器，可切换实际尺寸或下载。读取失败、超限或解码失败保留可点的文件名或替代文字。缩略图长边上限 1024 像素，查看器沿用 3072 像素解码上限。
 
-- 在 [ConversationView.swift](../ios/Splash/ConversationView.swift) 的输入区上方展示当前轮主会话活动。已有 `ConversationEntry.input`、`tool_kind`、`status` 和 `durationMs`。先验证移动端收到的快照和增量，尤其是重连和翻页时能否拿到启动事件。
-- 对照 [状态归并](../app/src/lib/agent-team.ts) 和 [Web 组件](../app/src/components/AgentActivity.svelte)。按最近的轮次边界截取记录，从 `tool_kind == "other"` 的工具输入解析 JSON。按 `agentThreadId` 聚合，用 `agentPath` 展示名字。启动工具成功仅表示 `started`，`interacted` 只记历史，独立的 `completed` 才表示子任务完成。断连或轮次结束时，缺少完成信号的成员显示 Unknown。忽略截断输入，保留原工具条目。
-- 运行时展开，点成员看事件，结束后折叠并可回看，切换会话或轮次清空展开选择。计时区分本页观察时间与 `turn_end.duration_ms`。没有成员内部命令或耗时时不要推测。
-- 复用[合成事件](../fixtures/e2e/agent-team.jsonl)和[交互场景](../e2e/tests/shared/agent-team.spec.ts)，覆盖两人运行一人完成、离线、完成后展开、单 Agent、键盘和窄屏。此次不涉及 DMG、发布或服务器协议修改。
+### Codex 实时活动
+
+移动会话首次返回完整快照，后续用 `replace_from` 拼接增量，重置时从完整记录重建。没有独立的旧消息翻页接口。输入区上方展示最新轮次，保留原工具条目。按 `agentThreadId` 聚合，启动成功仅表示已启动，交互只记历史，独立完成或失败事件才确认子任务结果。截断的 JSON 不参与汇总。断线或轮次结束时未确认的成员为 Unknown。恢复后重新按快照判断。Watching 是当前页面观察时长，结束态使用服务端 `duration_ms`，不推断子任务耗时。
+
+### 验证与截图
+
+使用 iOS 26.2 后台 iPhone 17 Pro 模拟器和隔离的合成会话。两次 `just ios-test` 各通过 5 项，未提供 Tinyauth 可执行文件，系统登录各跳过 1 项。没有使用真机或生产会话。
+
+- `SPLASH_IOS_RUNTIME=26.2 SPLASH_IOS_TEAM=1 just ios-test`，本地结果 `run-elVlQH`。验证[最近活动](../screenshots/ios/ios-project-recent.png)、[名称](../screenshots/ios/ios-project-order.png)、[置顶](../screenshots/ios/ios-project-pinned.png)及取消置顶、[图片和失效链接](../screenshots/ios/ios-chat-image.png)、[打开原图](../screenshots/ios/ios-chat-original.png)。复用 Web 的 Codex 录制事件，延长工具运行间隔，验证[运行中](../screenshots/ios/ios-team-start.png)、[成员交互](../screenshots/ios/ios-team-live.png)、[断线](../screenshots/ios/ios-team-offline.png)、[完成回看](../screenshots/ios/ios-team-complete.png)及[下一轮单 Agent](../screenshots/ios/ios-agent-single.png)。键盘展开时，较早的聊天内容可向上滚动查看。代理只中断手机连接，服务继续运行。重连清空游标，立即请求快照，避免静默轮次等待 12 秒长轮询。
+- `SPLASH_IOS_RUNTIME=26.2 SPLASH_IOS_ISOLATION=1 just ios-test`，本地结果 `run-MU1O4U`。验证双主机置顶和草稿隔离及切回恢复。
+- `just check`、`just frontend`、前端 38 项、隔离 HTTP、移动 API（含不同项目同路径图片和非法偏好）、Web 项目分组 4 项均通过。全量 `just e2e` 首轮 405 通过、15 跳过，桌面历史重连与审阅刷新 2 项超时，单线程重跑两项通过。新增 Web 测试验证跨端读写、重载与移除置顶项目。未跑其他平台原生 CI。
+
+### 发布前记录
+
+未改版号、未打标签、未部署、未上传。Cargo 与 Elyra 均为 0.2.5，远端有 v0.1.0 和 v0.2.0 至 v0.2.5 标签。Junzerg/splash 的公开 Releases 与 Actions 查询均为空，不能据此确认草稿、私有工作流或已发布版本。CI 配置覆盖 macOS ARM/Intel、Ubuntu 和 Windows，推送开发分支不会自动触发 main 的发布链。本机签名身份检查仅见 Apple Development。iOS 工程默认 0.1.0 (1)，历史交接已记到 0.1.0 (4)。验收后需用授权账号核对 GitHub 草稿与工作流、App Store Connect 构建、分发签名和公证配置，再决定三端版本。
 
 <a id="freeze"></a>
 ## 从这里继续 · 2026-12-13 内测已发布

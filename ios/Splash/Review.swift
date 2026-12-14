@@ -279,7 +279,7 @@ private struct ReviewBrowser: View {
     }
 }
 
-private struct WorkspaceImage: View {
+struct WorkspaceImage: View {
     let dataURL: String
     let path: String
     @State private var preview: UIImage?
@@ -313,7 +313,7 @@ private struct WorkspaceImage: View {
         }
     }
 
-    nonisolated private static func decode(_ url: String) -> UIImage? {
+    nonisolated static func decode(_ url: String, maxPixelSize: Int = 3072) -> UIImage? {
         guard url.hasPrefix("data:image/"), let comma = url.firstIndex(of: ","),
               url[..<comma].hasSuffix(";base64"),
               let data = Data(base64Encoded: String(url[url.index(after: comma)...])),
@@ -323,7 +323,7 @@ private struct WorkspaceImage: View {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: 3072,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, limits as CFDictionary) else { return nil }
         return UIImage(cgImage: image)

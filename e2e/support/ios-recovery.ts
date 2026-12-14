@@ -6,13 +6,15 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Backend } from "./backend.ts";
 
-export function recoveryProxy(backend: Backend, fault: "delivery" | "withdraw" | "history" = "delivery") {
+export function recoveryProxy(backend: Backend, fault: "delivery" | "withdraw" | "history" | "team" = "delivery") {
   const attempts: { request: string; text: string; session: string }[] = [];
   let reconnected = false;
+  let offline = false;
   const downloads: string[] = [];
   const session = "fixture-calculator";
   const base = () => backend.url + "/__mobile/v1/";
   const server = createServer(async (req, res) => {
+    if (offline) { res.writeHead(503).end(); return; }
     const path = req.url ?? "";
     if (path !== "/login" && !path.startsWith("/__mobile/v1/")) {
       res.writeHead(404).end();
@@ -99,6 +101,10 @@ export function recoveryProxy(backend: Backend, fault: "delivery" | "withdraw" |
     }[];
   }
   return {
+    setOffline(value: boolean) {
+      offline = value;
+      if (offline) server.closeAllConnections();
+    },
     async listen() {
       await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
       return `http://localhost:${(server.address() as AddressInfo).port}/`;

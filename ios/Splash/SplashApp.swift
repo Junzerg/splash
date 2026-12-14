@@ -33,6 +33,51 @@ private struct WorkspaceView: View {
     @AppStorage("useTinyauthGateway") private var useGateway = true
     @State private var token = ""
     @State private var workspace: ProjectList?
+    @State private var ordering = ProjectOrder()
+    @State private var orderRevision = 0
+    @State private var savingOrder = false
+
+    private func changeOrder(pin: ProjectList.Project? = nil, sort: String? = nil) {
+        guard !savingOrder, let owner = currentHost?.id else { return }
+        let api = operations
+        savingOrder = true
+        orderRevision += 1
+        let revision = orderRevision
+        Task {
+            defer {
+                if revision == orderRevision { savingOrder = false }
+            }
+            do {
+                var order = try await ProjectOrder.load(api)
+                guard revision == orderRevision, owner == currentHost?.id else { return }
+                if let pin {
+                    // Preserve unrelated pins added by Web since our last refresh.
+                    let add = !ordering.pins.contains(pin.id)
+                    if add != order.pins.contains(pin.id) {
+                        if add { order.pins.append(pin.id) }
+                        else { order.pins.removeAll { $0 == pin.id } }
+                        let value = String(decoding: try JSONEncoder().encode(order.pins), as: UTF8.self)
+                        try await api.write(.init(kind: "set_preference", option: "sidebar_pinned_projects", value: value))
+                    }
+                } else if let sort {
+                    try await api.write(.init(kind: "set_preference", option: "sidebar_project_sort", value: sort))
+                    order.sort = sort
+                }
+                guard revision == orderRevision, owner == currentHost?.id else { return }
+                ordering = order
+                error = nil
+            } catch {
+                if revision == orderRevision, owner == currentHost?.id { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func pinButton(_ project: ProjectList.Project) -> some View {
+        let pinned = ordering.pins.contains(project.id)
+        return Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
+            changeOrder(pin: project)
+        }.disabled(savingOrder).accessibilityIdentifier("ios-project-pin")
+    }
     @State private var path: [Destination] = []
     @State private var issueDrafts: [GitIssueDraft.Owner: GitIssueDraft] = [:]
     @State private var drafts: [DraftKey: ConversationDraft] = [:]
@@ -149,14 +194,15 @@ private struct WorkspaceView: View {
         let select: (String?) -> Void
         @Environment(\.scenePhase) private var scenePhase
         @State private var projects: [ProjectList.Project]?
+        @State private var ordering = ProjectOrder()
         @State private var offline = false
 
         var body: some View {
             Section {
                 if let projects {
-                    ForEach(projects) { project in
+                    ForEach(ordering.sorted(projects)) { project in
                         Button { select(project.id) } label: {
-                            Label(project.name, systemImage: "folder")
+                            Label(project.name, systemImage: ordering.pins.contains(project.id) ? "pin.fill" : "folder")
                                 .foregroundStyle(.primary)
                         }.accessibilityIdentifier("ios-secondary-project")
                     }
@@ -176,14 +222,28 @@ private struct WorkspaceView: View {
                 guard let saved = GatewayCredentials.load(account: host.id) else { offline = true; return }
                 do {
                     let list: ProjectList
+                    let read: (Data) async throws -> Data
                     if host.gateway == nil, let server = DirectServer(host.url.absoluteString) {
                         list = try await server.signIn(token: saved.hostToken)
+                        read = { try await server.operation($0, delivery: false) }
                     } else if host.gateway != nil, let server = GatewayServer(host.url.absoluteString), saved.session != nil {
                         list = try await server.projects(credentials: saved)
+                        read = { try await server.operation($0, delivery: false, credentials: saved) }
                     } else { offline = true; return }
                     try Task.checkCancellation()
                     projects = list.projects
                     offline = false
+                    // Legacy hosts may only provide the basic list. Never reuse
+                    // the active connection to fetch another host's preferences.
+                    if list.features?.contains("preferences") == true {
+                        let overview = try JSONEncoder().encode(OperationBody(kind: "overview"))
+                        let settings = try JSONEncoder().encode(OperationBody(kind: "preferences"))
+                        guard let items = try? await JSONDecoder().decode([ProjectList.Project].self, from: read(overview)),
+                              let prefs = try? await JSONDecoder().decode([String: String].self, from: read(settings)),
+                              !Task.isCancelled else { return }
+                        projects = items
+                        ordering = ProjectOrder.from(prefs)
+                    }
                 } catch { if !Task.isCancelled { offline = true } }
             }
         }
@@ -383,6 +443,12 @@ private struct WorkspaceView: View {
             guard !Task.isCancelled, scope == currentHost?.id, let workspace else { return }
             self.workspace = ProjectList(host: workspace.host, projects: projects, features: workspace.features)
             extended = true
+            if workspace.features?.contains("preferences") == true, !savingOrder {
+                let revision = orderRevision
+                let value = try await ProjectOrder.load(operations)
+                guard !Task.isCancelled, scope == currentHost?.id, revision == orderRevision else { return }
+                ordering = value
+            }
         } catch {
             if !Task.isCancelled && extended && scope == currentHost?.id { self.error = error.localizedDescription }
         }
@@ -415,10 +481,25 @@ private struct WorkspaceView: View {
                         ContentUnavailableView("No projects", systemImage: "folder")
                             .listRowBackground(Color("WorkspaceSurface"))
                     } else {
-                        ForEach(workspace.projects) { project in
+                        let editable = extended && workspace.features?.contains("preferences") == true
+                        if editable {
+                            Picker("Sort unpinned projects", selection: Binding(
+                                get: { ordering.sort }, set: { changeOrder(sort: $0) }
+                            )) {
+                                Text("Recent activity").tag("recent")
+                                Text("Name").tag("name")
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("ios-project-sort")
+                            .disabled(savingOrder)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 10, trailing: 0))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
+                        ForEach(ordering.sorted(workspace.projects)) { project in
                             NavigationLink(value: Destination.project(project)) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Label(project.name, systemImage: "folder")
+                                    Label(project.name, systemImage: ordering.pins.contains(project.id) ? "pin.fill" : "folder")
                                     if (project.running ?? 0) + (project.pending ?? 0) > 0 {
                                         Text("\(project.running ?? 0) running · \(project.pending ?? 0) pending")
                                             .font(.caption).foregroundStyle(.secondary)
@@ -427,7 +508,12 @@ private struct WorkspaceView: View {
                             }
                             .accessibilityLabel(project.name)
                             .accessibilityIdentifier("ios-project-row")
+                            .accessibilityValue(ordering.pins.contains(project.id) ? "Pinned" : "")
+                            .swipeActions(edge: .leading) {
+                                if editable { pinButton(project).tint(.accentColor) }
+                            }
                             .contextMenu {
+                                if editable { pinButton(project) }
                                 if workspace.features?.contains("project_management") == true, project.path != nil {
                                     Button("Remove from Splash", systemImage: "trash", role: .destructive) { removal = project }
                                 }
@@ -918,6 +1004,9 @@ private struct WorkspaceView: View {
             }
             path = []
             extended = false
+            orderRevision += 1
+            savingOrder = false
+            ordering = ProjectOrder()
             workspace = nil
             needsGatewaySignIn = failure == .sessionExpired
         }
@@ -955,6 +1044,9 @@ private struct WorkspaceView: View {
         removal = nil
         path = []
         extended = false
+        orderRevision += 1
+        savingOrder = false
+        ordering = ProjectOrder()
         workspace = nil
         directConnection = nil
         needsGatewaySignIn = false
@@ -1283,5 +1375,33 @@ private struct SessionLibrary: View {
             matched = text
             issue = nil
         } catch { if !Task.isCancelled && query == text { issue = error.localizedDescription } }
+    }
+}
+
+private struct ProjectOrder {
+    var sort = "recent"
+    var pins: [String] = []
+
+    static func load(_ api: Operations) async throws -> Self {
+        try await from(api.read(.init(kind: "preferences")))
+    }
+
+    static func from(_ prefs: [String: String]) -> Self {
+        let data = Data((prefs["sidebar_pinned_projects"] ?? "[]").utf8)
+        let ids = (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        var seen = Set<String>()
+        return Self(sort: prefs["sidebar_project_sort"] == "name" ? "name" : "recent",
+                    pins: ids.filter { seen.insert($0).inserted })
+    }
+
+    func sorted(_ projects: [ProjectList.Project]) -> [ProjectList.Project] {
+        let ranks = Dictionary(uniqueKeysWithValues: pins.enumerated().map { ($1, $0) })
+        // The host returns name order. Swift's stable sort preserves ties.
+        return projects.sorted {
+            let a = ranks[$0.id] ?? pins.count
+            let b = ranks[$1.id] ?? pins.count
+            if a != b { return a < b }
+            return sort == "recent" && ($0.latest ?? -.infinity) > ($1.latest ?? -.infinity)
+        }
     }
 }
