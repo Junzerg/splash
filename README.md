@@ -34,11 +34,15 @@ Splash is an early personal project. Native CI covers macOS (Apple silicon and I
 
 [Splash Mini for macOS](docs/macos-app-plan.md) · [Download for Mac](https://splash.junzerg.cn/download/) (gateway sign-in required)
 
-Native Apple silicon captures use isolated servers, a fixture gateway and a synthetic Orchard conversation. The browser captures show the real host shell with a fixture host and the generated download page in Chromium.
+Closing Mini leaves task monitoring in the menu bar. [Lightweight standby](docs/macos-app-plan.md#menu-standby) is available when gateway cookies can be restored.
 
+The OIDC screenshot shows the live anonymous sign-in page in a fresh Apple silicon test build. Other native captures use isolated servers, a fixture gateway with a simulated identity redirect and a synthetic Orchard conversation. The browser captures show the real host shell with a fixture host and the generated download page in Chromium.
+
+[<img src="screenshots/macos/oidc.png" width="360" alt="Unified sign-in inside Splash Mini with Go Rich 2 selected">](screenshots/macos/oidc.png)
 [<img src="screenshots/macos/local.png" width="360" alt="Automatic local login on MacBook">](screenshots/macos/local.png)
 [<img src="screenshots/macos/workbench.png" width="360" alt="Orchard conversation through the gateway">](screenshots/macos/workbench.png)
 [<img src="screenshots/macos/login.png" width="360" alt="Gateway host requesting its own Splash server token">](screenshots/macos/login.png)
+[<img src="screenshots/macos/go-rich-2.png" width="360" alt="Go Rich 2 requesting its own server token after switching from MacBook">](screenshots/macos/go-rich-2.png)
 [<img src="screenshots/macos/installed.png" width="360" alt="Isolated Orchard project opened from the installed universal app">](screenshots/macos/installed.png)
 [<img src="screenshots/macos/entry.png" width="360" alt="Mac download link in the workbench toolbar">](screenshots/macos/entry.png)
 [<img src="screenshots/macos/download.png" width="360" alt="Splash Mini DMG download and installation instructions">](screenshots/macos/download.png)

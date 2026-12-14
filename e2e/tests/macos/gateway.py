@@ -1,21 +1,57 @@
-"""Two path mounts behind a synthetic, shared gateway session."""
+"""Three real mounts and a synthetic cross-origin identity redirect."""
 import http.client
 import http.server
 import pathlib
 import sys
+import threading
 
 root = pathlib.Path(sys.argv[1])
-ports = dict(mac=int(sys.argv[2]), nuc=int(sys.argv[3]))
+ports = dict(zip(["mac", "nuc", "go-rich-2"], map(int, sys.argv[2:])))
+
+
+class Issuer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Cookie"):
+            (root / "leak").touch()
+        self.send_response(303)
+        self.send_header("Location", gateway + "oidc/callback/splash")
+        self.end_headers()
 
 
 class Gateway(http.server.BaseHTTPRequestHandler):
     def proxy(self):
-        mount = self.path.split("/")[2]
         cookie = self.headers.get("Cookie", "")
-        if mount == "nuc" and "fixture_gateway=ok" not in cookie:
-            self.send_error(403)
+        if self.path == "/oidc/callback/splash":
+            self.send_response(303)
+            self.send_header("Set-Cookie", "fixture_gateway=ok; HttpOnly; Path=/; SameSite=Lax")
+            self.send_header("Location", "/")
+            self.end_headers()
             return
-        if mount == "nuc" and "splash_auth_" in cookie:
+        if self.path == "/oidc/logout":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            if self.command == "GET":
+                self.end_headers()
+                self.wfile.write(b'<form method="post"><button data-testid="gateway-signout">Sign out</button></form>')
+                return
+            self.send_header("Set-Cookie", "fixture_gateway=; Max-Age=0; Path=/")
+            self.end_headers()
+            self.wfile.write(b"<h1>Signed out</h1>")
+            return
+        if "fixture_gateway=ok" not in cookie or (root / "expired").exists():
+            if self.headers.get("Sec-Fetch-Dest") == "document":
+                (root / "expired").unlink(missing_ok=True)
+                self.send_response(303)
+                self.send_header("Location", issuer)
+            else:
+                self.send_response(401)
+            self.end_headers()
+            return
+        if not self.path.startswith("/hosts/"):
+            self.send_error(404)
+            return
+        mount = self.path.split("/")[2]
+        if mount != "mac" and "splash_auth_" in cookie:
             (root / "leak").touch()
             self.send_error(400)
             return
@@ -27,8 +63,6 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         for key, value in response.getheaders():
             if key.lower() not in ("transfer-encoding", "connection"):
                 self.send_header(key, value)
-        if mount == "mac" and "fixture_gateway=ok" not in cookie:
-            self.send_header("Set-Cookie", "fixture_gateway=ok; HttpOnly; Path=/; SameSite=Strict")
         self.end_headers()
         self.wfile.write(response.read())
         connection.close()
@@ -37,5 +71,10 @@ class Gateway(http.server.BaseHTTPRequestHandler):
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
-(root / "gateway").write_text("http://127.0.0.1:%d/" % server.server_port)
+identity = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Issuer)
+gateway = "http://127.0.0.1:%d/" % server.server_port
+issuer = "http://localhost:%d/" % identity.server_port
+threading.Thread(target=identity.serve_forever, daemon=True).start()
+(root / "issuer").write_text(issuer)
+(root / "gateway").write_text(gateway)
 server.serve_forever()

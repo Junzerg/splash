@@ -36,6 +36,16 @@ struct Routes {
   var mac: URL { gateway.appendingPathComponent("hosts/mac", isDirectory: true) }
   var nuc: URL { gateway.appendingPathComponent("hosts/nuc", isDirectory: true) }
 
+  var goRich: URL { gateway.appendingPathComponent("hosts/go-rich-2", isDirectory: true) }
+
+  var issuer: URL {
+    #if SMOKE
+      return URL(string: CommandLine.arguments[4])!
+    #else
+      return URL(string: "https://auth.junzerg.cn/")!
+    #endif
+  }
+
   struct Local {
     let url: URL
     let cookie: HTTPCookie

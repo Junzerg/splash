@@ -4,10 +4,21 @@ cd "$(dirname "$0")/.."
 name="Splash Mini"
 id=cn.junzerg.SplashMini
 extra=()
+identity=${SIGN_IDENTITY:-}
 if [[ ${1:-} == --smoke ]]; then
+    identity=-
     name="Splash Mini Test"
     id+=Test
-    extra=(-D SMOKE e2e/tests/macos/Smoke.swift e2e/support/MacUI.swift)
+    extra=(-D SMOKE e2e/tests/macos/Smoke.swift e2e/tests/macos/SessionTests.swift e2e/support/MacUI.swift)
+elif [[ -z "$identity" ]]; then
+    # Use a reproducible signing requirement across builds. Never silently
+    # pick one team over another when several identities are installed.
+    identity=$(security find-identity -v -p codesigning |
+        awk '/"(Apple Development|Developer ID Application): / {print $2}')
+    if [[ -z "$identity" || "$identity" == *$'\n'* ]]; then
+        echo 'Set SIGN_IDENTITY to your signing certificate fingerprint (or - for a local test build).' >&2
+        exit 1
+    fi
 fi
 version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
 build=$(date -u +%Y%m%d%H%M)
@@ -36,4 +47,4 @@ if [[ ${1:-} == --universal ]]; then
 else
     swiftc -O -target "$(uname -m)-apple-macos14.0" macos/*.swift ${extra[@]+"${extra[@]}"} -o "$app/Contents/MacOS/Mini"
 fi
-codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
+codesign --force --sign "$identity" "$app"

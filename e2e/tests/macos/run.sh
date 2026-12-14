@@ -11,7 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$root/Orchard" "$root/home"
-for name in mac nuc; do
+for name in mac nuc go-rich-2; do
     port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
     env -i HOME="$root/home" PATH=/usr/bin:/bin SPLASH_DATA_DIR="$root/$name" \
         target/debug/splash-server --port "$port" --base-path /hosts/$name --name MacBook "$root/Orchard" >"$root/$name.log" 2>&1 &
@@ -20,7 +20,7 @@ for name in mac nuc; do
     curl --noproxy "*" -fsS --retry 8 --retry-connrefused --retry-delay 1 "$url" >/dev/null
     kill -0 "$!"
     test -f "$root/$name/server.token"
-    if [[ $name == mac ]]; then macPort=$port; mac=$url; else nucPort=$port; fi
+    if [[ $name == mac ]]; then macPort=$port; mac=$url; elif [[ $name == nuc ]]; then nucPort=$port; else goPort=$port; fi
 done
 kill "${pids[0]}"
 wait "${pids[0]}" || true
@@ -34,8 +34,11 @@ SQL
 env -i HOME="$root/home" PATH=/usr/bin:/bin SPLASH_DATA_DIR="$root/mac" target/debug/splash-server --port "${macPort}" --base-path /hosts/mac --name MacBook >"$root/mac.log" 2>&1 &
 pids[0]=$!
 curl --noproxy "*" -fsS --retry 8 --retry-connrefused --retry-delay 1 "$mac" >/dev/null
-python3 e2e/tests/macos/gateway.py "$root" "$macPort" "$nucPort" >"$root/proxy.log" 2>&1 &
+python3 e2e/tests/macos/gateway.py "$root" "$macPort" "$nucPort" "$goPort" >"$root/proxy.log" 2>&1 &
 pids+=($!)
 for i in {1..50}; do [[ -s "$root/gateway" ]] && break; sleep 0.1; done
-"target/Splash Mini Test.app/Contents/MacOS/Mini" "$mac" "$(cat "$root/gateway")" "$root/mac"
+SPLASH_DATA_DIR="$root/mac" "target/Splash Mini Test.app/Contents/MacOS/Mini" "$mac" "$(cat "$root/gateway")" "$root/mac" "$(cat "$root/issuer")"
+for i in {1..60}; do [[ -e "$root/mac/standby-passed" ]] && break; sleep 0.5; done
+test -e "$root/mac/standby-passed"
 test ! -e "$root/leak"
+echo PASS

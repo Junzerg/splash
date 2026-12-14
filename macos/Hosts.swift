@@ -1,8 +1,7 @@
-import Security
 import UserNotifications
 import WebKit
 
-struct Counts: Decodable {
+struct Counts: Codable {
   let busy_count: Int
   let attention_count: Int
 }
@@ -17,82 +16,87 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
   }
 }
 
+// A menu-only session can poll with Foundation without starting WebKit.
 @MainActor
-final class Host: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
+final class BrowserSession {
+  lazy var store = WKWebsiteDataStore.nonPersistent()
+}
+
+@MainActor
+final class Host: NSObject, WKHTTPCookieStoreObserver {
   let name: String
   let remote: URL
-  private let gateway: WKWebsiteDataStore
+  private let gateway: BrowserSession
   private(set) var url: URL
-  private(set) var store: WKWebsiteDataStore
-  private var cookieStore: WKHTTPCookieStore
-  var isLocal: Bool { store !== gateway }
+  private var sessionStore: BrowserSession
+  var store: WKWebsiteDataStore { sessionStore.store }
+  private var cookieStore: WKHTTPCookieStore { store.httpCookieStore }
+  var isLocal: Bool { sessionStore !== gateway }
   var routeLabel: String { isLocal ? "Local" : "Gateway" }
-  @Published var summary = "Sign in"
-  private var previous: Counts?
+  var summaryChanged: ((String) -> Void)?
+  private(set) var summary = "Sign in" {
+    didSet { if oldValue != summary { summaryChanged?(summary) } }
+  }
+  private(set) var previous: Counts?
+  private var observing = false
   private var polling: Task<Void, Never>?
   private var revision = 0
-  private var query: [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "cn.junzerg.SplashMini.sessions",
-      kSecAttrAccount as String: remote.absoluteString,
-    ]
-  }
 
-  init(_ name: String, _ address: URL, gateway: WKWebsiteDataStore) {
+  init(_ name: String, _ address: URL, gateway: BrowserSession) {
     self.name = name
     remote = address
     url = address
     self.gateway = gateway
-    store = gateway
-    cookieStore = gateway.httpCookieStore
+    sessionStore = gateway
     super.init()
   }
 
-  // The NUC entry also owns the shared gateway cookies for compatibility with
-  // earlier installs. Splash cookies are scoped to their exact host mount.
-  private func owns(_ cookie: HTTPCookie) -> Bool {
-    if cookie.name.hasPrefix("splash_auth_") {
-      return cookie.path == remote.path(percentEncoded: false)
-    }
-    return remote.lastPathComponent == "nuc"
+  private var gatewayCookie: String {
+    #if SMOKE
+      return "fixture_gateway"
+    #else
+      return "__Host-splash"
+    #endif
   }
 
-  func restore() async {
-    #if !SMOKE
-      var item: CFTypeRef?
-      var lookup = query
-      lookup[kSecReturnData as String] = true
-      let result = SecItemCopyMatching(lookup as CFDictionary, &item)
-      if result == errSecSuccess, let data = item as? Data,
-        let raw = try? PropertyListSerialization.propertyList(from: data, format: nil)
-          as? [[HTTPCookiePropertyKey: Any]]
-      {
-        let cookies = raw.compactMap(HTTPCookie.init(properties:))
-        for cookie in cookies where valid(cookie) && owns(cookie) {
-          await store.httpCookieStore.setCookie(cookie)
-        }
-      }
-    #endif
+  // Reapplying Max-Age would restart the lifetime on every launch.
+  nonisolated static func persistentCookie(_ properties: [HTTPCookiePropertyKey: Any])
+    -> HTTPCookie?
+  {
+    var absolute = properties
+    absolute.removeValue(forKey: .maximumAge)
+    guard let expires = absolute[.expires] as? Date, expires > Date() else { return nil }
+    return HTTPCookie(properties: absolute)
+  }
+
+  func monitor(_ cookies: [HTTPCookie], local: Routes.Local?, previous: Counts?) {
+    self.previous = previous
+    if let local {
+      url = local.url
+      sessionStore = BrowserSession()
+      startPolling([local.cookie])
+    } else {
+      startPolling(applicable(cookies))
+    }
   }
 
   func connect(_ local: Routes.Local? = nil) async {
     revision += 1
+    syncing?.cancel()
     polling?.cancel()
-    cookieStore.remove(self)
+    if observing { cookieStore.remove(self) }
     url = local?.url ?? remote
-    store = local == nil ? gateway : .nonPersistent()
-    cookieStore = store.httpCookieStore
+    sessionStore = local == nil ? gateway : BrowserSession()
     if let local { await cookieStore.setCookie(local.cookie) }
     previous = nil
     summary = "Sign in"
     cookieStore.add(self)
-    await refresh(save: false)
+    observing = true
+    await refresh()
   }
 
   private func valid(_ cookie: HTTPCookie) -> Bool {
-    let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-    return (domain == url.host || (domain == "junzerg.cn" && url.scheme == "https"))
+    return cookie.domain == url.host
       && (cookie.expiresDate ?? .distantFuture) > Date()
   }
 
@@ -100,37 +104,37 @@ final class Host: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     if cookieStore === self.cookieStore { syncCookies() }
   }
 
+  private var syncing: Task<Void, Never>?
   func syncCookies() {
-    Task { await refresh(save: true) }
+    syncing?.cancel()
+    syncing = Task {
+      await Task.yield()
+      guard !Task.isCancelled else { return }
+      await refresh()
+    }
   }
 
-  private func refresh(save: Bool) async {
+  private func applicable(_ cookies: [HTTPCookie]) -> [HTTPCookie] {
+    cookies.filter {
+      valid($0)
+        && (($0.name.hasPrefix("splash_auth_") && $0.path == url.path(percentEncoded: false))
+          || (!isLocal && $0.name == gatewayCookie && $0.path == "/"))
+    }
+  }
+
+  private func refresh() async {
     revision += 1
     let id = revision
-    let cookies = await cookieStore.allCookies().filter {
-      valid($0)
-        && (!$0.name.hasPrefix("splash_auth_") || $0.path == url.path(percentEncoded: false))
-    }
-    guard id == revision else { return }
-    #if !SMOKE
-      if save && !isLocal && remote.scheme == "https" {
-        let persistent = cookies.filter { !$0.isSessionOnly && owns($0) }
-        if persistent.isEmpty {
-          SecItemDelete(query as CFDictionary)
-        } else if let data = try? PropertyListSerialization.data(
-          fromPropertyList: persistent.compactMap { $0.properties }, format: .binary, options: 0)
-        {
-          let value = [kSecValueData as String: data]
-          var result = SecItemUpdate(query as CFDictionary, value as CFDictionary)
-          if result == errSecItemNotFound {
-            result = SecItemAdd(query.merging(value) { _, new in new } as CFDictionary, nil)
-          }
-          if result != errSecSuccess { NSLog("Keychain save failed: %d", result) }
-        }
-      }
-    #endif
+    let cookies = applicable(await cookieStore.allCookies())
+    guard id == revision, !Task.isCancelled else { return }
+    startPolling(cookies)
+  }
+
+  private func startPolling(_ cookies: [HTTPCookie]) {
     polling?.cancel()
-    guard cookies.contains(where: { $0.name.hasPrefix("splash_auth_") }) else {
+    guard cookies.contains(where: { $0.name.hasPrefix("splash_auth_") }),
+      isLocal || cookies.contains(where: { $0.name == gatewayCookie })
+    else {
       previous = nil
       summary = "Sign in"
       return
@@ -139,7 +143,7 @@ final class Host: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     polling = Task {
       while !Task.isCancelled {
         await poll(target, cookies)
-        try? await Task.sleep(for: .seconds(30))
+        try? await Task.sleep(for: .seconds(30), tolerance: .seconds(1))
       }
     }
   }
@@ -157,12 +161,18 @@ final class Host: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     let applicable = cookies.filter {
       valid($0) && target.path.hasPrefix($0.path) && (!$0.isSecure || target.scheme == "https")
     }
+    guard applicable.count == cookies.count else {
+      previous = nil
+      summary = "Sign in"
+      return
+    }
     request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: applicable)
     do {
       let (data, response) = try await Self.session.data(for: request)
       guard !Task.isCancelled else { return }
       let code = (response as? HTTPURLResponse)?.statusCode ?? 0
       if [301, 302, 303, 307, 308, 401, 403].contains(code) {
+        previous = nil
         summary = "Sign in"
         return
       }

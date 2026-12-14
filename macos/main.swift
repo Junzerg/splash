@@ -1,57 +1,44 @@
-import Combine
-import SwiftUI
+import AppKit
 import UserNotifications
 import WebKit
-
-struct Header: View {
-  @ObservedObject var host: Host
-  let select: (Int) -> Void
-  let reload: () -> Void
-  var body: some View {
-    HStack(spacing: 14) {
-      Picker("Server", selection: Binding(get: { host.name == "MacBook" ? 0 : 1 }, set: select)) {
-        Label("MacBook", systemImage: "laptopcomputer").tag(0)
-        Label("peng-nuc", systemImage: "server.rack").tag(1)
-      }.labelsHidden().pickerStyle(.segmented).fixedSize()
-      Label(host.routeLabel, systemImage: host.isLocal ? "laptopcomputer" : "network")
-        .foregroundStyle(.secondary)
-      Spacer()
-      Text(host.summary).foregroundStyle(.secondary).monospacedDigit()
-      Button(action: reload) { Image(systemName: "arrow.clockwise") }
-        .buttonStyle(.borderless).help("Reconnect (⌘R)")
-    }.padding(.horizontal, 16).frame(height: 44)
-  }
-}
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
   let routes = Routes.current
+  private let gateway = BrowserSession()
+  private lazy var sessions = GatewaySessions.live(routes)
   lazy var hosts: [Host] = {
-    let gateway = WKWebsiteDataStore.nonPersistent()
     return [
       Host("MacBook", routes.mac, gateway: gateway),
       Host("peng-nuc", routes.nuc, gateway: gateway),
+      Host("Go Rich 2", routes.goRich, gateway: gateway),
     ]
   }()
   private var routing: Task<Void, Never>?
   private var ready = false
-  let window = NSWindow(
-    contentRect: NSRect(x: 0, y: 0, width: 1150, height: 760),
-    styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-  let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-  var index = 0
-  var web: WKWebView?
-  var retry: Task<Void, Never>?
-  var labels: [NSMenuItem] = []
-  var observers = Set<AnyCancellable>()
-  let defaults = UserDefaults.standard
-
-  func applicationDidFinishLaunching(_ notification: Notification) {
+  private var standby: Task<Void, Never>?
+  private var asleep = false
+  lazy var window: NSWindow = {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1150, height: 760),
+      styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false
+    )
     window.center()
     window.minSize = NSSize(width: 650, height: 460)
     window.isReleasedWhenClosed = false
     window.delegate = self
     if !routes.verifying { window.setFrameAutosaveName("Workbench") }
+    return window
+  }()
+  let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+  var index = 0
+  var web: WKWebView?
+  var retry: Task<Void, Never>?
+  var labels: [NSMenuItem] = []
+  private weak var summaryLabel: NSTextField?
+  let defaults = UserDefaults.standard
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
     let menu = NSMenu()
     status.menu = menu
     for (i, host) in hosts.enumerated() {
@@ -59,11 +46,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         withTitle: host.name, action: #selector(choose), keyEquivalent: String(i + 1))
       item.tag = i
       labels.append(item)
-      host.$summary.receive(on: RunLoop.main).sink { [weak self] summary in
-        item.title = "\(host.name)    \(summary)"
-        self?.updateIcon()
+      host.summaryChanged = { [weak self] summary in
+        guard let self else { return }
+        item.title = "\(self.hosts[i].name)    \(summary)"
+        if self.index == i { self.summaryLabel?.stringValue = summary }
+        self.updateIcon()
         NSApp.mainMenu?.items.first?.submenu?.items[i].title = item.title
-      }.store(in: &observers)
+      }
     }
     menu.addItem(.separator())
     menu.addItem(
@@ -71,6 +60,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     )
     .state = defaults.bool(forKey: "alerts") ? .on : .off
     menu.addItem(withTitle: "Reconnect", action: #selector(reload), keyEquivalent: "r")
+    menu.addItem(
+      withTitle: "Sign Out of Splash Gateway…", action: #selector(signOut), keyEquivalent: "")
     menu.addItem(withTitle: "Close Window", action: #selector(close), keyEquivalent: "w")
     menu.addItem(
       withTitle: "Quit Splash Mini", action: #selector(NSApplication.terminate), keyEquivalent: "q")
@@ -92,17 +83,43 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         keyEquivalent: key)
     }
     NSApp.mainMenu = bar
+    for host in hosts { host.summaryChanged?(host.summary) }
+    let saved = defaults.integer(forKey: "host")
+    index = !routes.verifying && hosts.indices.contains(saved) ? saved : 0
     Task {
-      if !routes.verifying { for host in hosts { await host.restore() } }
-      let local = await routes.local()
-      await hosts[0].connect(local)
-      await hosts[1].connect()
-      ready = true
-      show(!routes.verifying && defaults.integer(forKey: "host") == 1 ? 1 : 0)
-      #if SMOKE
-        await smoke(self)
-      #endif
+      if let state = StandbyState.current, state.counts.count == hosts.count {
+        let cookies = sessions.savedCookies()
+        let local = state.local ? await routes.local() : nil
+        for (i, host) in hosts.enumerated() {
+          host.monitor(cookies, local: i == 0 ? local : nil, previous: state.counts[i])
+        }
+        asleep = true
+        ready = true
+        #if SMOKE
+          await smokeStandby(self)
+        #endif
+      } else {
+        await startBrowser(index)
+        #if SMOKE
+          await smoke(self)
+        #endif
+      }
     }
+  }
+
+  private func startBrowser(_ selection: Int, logout: Bool = false) async {
+    await sessions.restore(into: gateway.store.httpCookieStore)
+    await hosts[0].connect(await routes.local())
+    for host in hosts.dropFirst() { await host.connect() }
+    ready = true
+    show(selection)
+    if logout { signOut() }
+  }
+
+  private func wake(_ selection: Int, logout: Bool = false) {
+    asleep = false
+    ready = false
+    Task { await startBrowser(selection, logout: logout) }
   }
 
   func updateIcon() {
@@ -131,9 +148,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
   }
 
   @objc func choose(_ sender: NSMenuItem) { show(sender.tag) }
-  @objc func close() { window.performClose(nil) }
+  @objc func signOut() {
+    guard ready, !routes.verifying else { return }
+    if asleep {
+      wake(index, logout: true)
+      return
+    }
+    show(hosts[index].isLocal ? 1 : index)
+    retry?.cancel()
+    web?.load(URLRequest(url: routes.gateway.appendingPathComponent("oidc/logout")))
+  }
+
+  @objc func close() { if web != nil { window.performClose(nil) } }
   @objc func reload() {
-    guard ready, index == 0 else {
+    guard ready else { return }
+    if asleep {
+      wake(index)
+      return
+    }
+    guard index == 0 else {
       loadPage()
       return
     }
@@ -163,8 +196,49 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     web.load(URLRequest(url: hosts[index].url))
   }
 
+  @objc private func switchHost(_ sender: NSSegmentedControl) {
+    show(sender.selectedSegment)
+  }
+
+  private func makeHeader() -> NSView {
+    let host = hosts[index]
+    let picker = NSSegmentedControl(
+      labels: hosts.map(\.name), trackingMode: .selectOne,
+      target: self, action: #selector(switchHost))
+    picker.selectedSegment = index
+    picker.setAccessibilityLabel("Server")
+    let icon = NSImageView(
+      image: NSImage(
+        systemSymbolName: host.isLocal ? "laptopcomputer" : "network",
+        accessibilityDescription: nil)!)
+    icon.contentTintColor = .secondaryLabelColor
+    let route = NSTextField(labelWithString: host.routeLabel)
+    route.textColor = .secondaryLabelColor
+    let summary = NSTextField(labelWithString: host.summary)
+    summary.textColor = .secondaryLabelColor
+    summary.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+    summaryLabel = summary
+    let reconnect = NSButton(
+      image: NSImage(
+        systemSymbolName: "arrow.clockwise",
+        accessibilityDescription: "Reconnect")!, target: self, action: #selector(reload))
+    reconnect.isBordered = false
+    reconnect.toolTip = "Reconnect (⌘R)"
+    let row = NSStackView(views: [picker, icon, route, NSView(), summary, reconnect])
+    row.spacing = 14
+    row.setCustomSpacing(5, after: icon)
+    row.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+    row.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    return row
+  }
+
   func show(_ i: Int) {
     guard ready else { return }
+    standby?.cancel()
+    if asleep {
+      wake(i)
+      return
+    }
     if i != index { routing?.cancel() }
     if web == nil || i != index {
       dispose()
@@ -175,7 +249,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
       let browser = WKWebView(frame: .zero, configuration: config)
       browser.navigationDelegate = self
       web = browser
-      let header = NSHostingView(rootView: Header(host: hosts[i], select: show, reload: reload))
+      let header = makeHeader()
       let content = NSView(frame: window.contentView!.bounds)
       window.contentView = content
       for view in [header, browser] as [NSView] {
@@ -197,6 +271,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
   func dispose() {
     retry?.cancel()
+    if web != nil && !hosts[index].isLocal { sessions.scheduleSave() }
     web?.navigationDelegate = nil
     web?.stopLoading()
     web?.removeFromSuperview()
@@ -207,6 +282,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
   func windowWillClose(_ notification: Notification) {
     routing?.cancel()
     dispose()
+    standby?.cancel()
+    standby = Task {
+      do {
+        try await Task.sleep(for: .seconds(10))
+        guard web == nil, !Task.isCancelled else { return }
+        // Never discard a temporary login or a cookie not recoverable from Keychain.
+        let current = await gateway.store.httpCookieStore.allCookies()
+        let saved = sessions.savedCookies()
+        guard sessions.available, StandbyState.canRestore(current, from: saved), !Task.isCancelled
+        else { return }
+        let state = StandbyState(local: hosts[0].isLocal, counts: hosts.map(\.previous))
+        let next = try await state.launch()
+        guard next.processIdentifier != getpid() else { return }
+        if !Task.isCancelled && web == nil && !next.isTerminated && next.isFinishedLaunching {
+          NSApp.terminate(nil)
+        } else {
+          next.terminate()
+        }
+      } catch is CancellationError {
+      } catch {
+        NSLog("Keeping the current menu process: %@", error.localizedDescription)
+      }
+    }
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
@@ -222,8 +320,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
       decisionHandler(.cancel)
       return
     }
-    let base = hosts[index].url
-    if url.scheme == base.scheme && url.host == base.host && url.port == base.port {
+    let host = hosts[index]
+    func matches(_ base: URL) -> Bool {
+      url.scheme == base.scheme && url.host == base.host && url.port == base.port
+        && url.user == nil && url.password == nil
+    }
+    let remote = !host.isLocal && !routes.verifying
+    let main = action.targetFrame?.isMainFrame == true
+    // Web OIDC returns to the host picker. Mini already has a selection.
+    if remote && main && matches(routes.gateway) && url.path == "/" {
+      decisionHandler(.cancel)
+      loadPage()
+    } else if matches(host.url) || (remote && main && matches(routes.issuer)) {
       decisionHandler(.allow)
     } else {
       decisionHandler(.cancel)
@@ -237,7 +345,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     _ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
-    guard (error as NSError).code != NSURLErrorCancelled else { return }
+    // Cancelling the gateway landing page is an intentional policy change.
+    let failure = error as NSError
+    if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
+    if failure.domain == "WebKitErrorDomain" && failure.code == 102 { return }
     if hosts[index].isLocal {
       routeMac(fallback: true)
     } else {
@@ -245,8 +356,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
   }
   func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-    let host = hosts[index]
-    host.syncCookies()
+    retry?.cancel()
+    window.title = "Splash Mini — " + hosts[index].name
+    if !hosts[index].isLocal { sessions.scheduleSave() }
+    for host in hosts where host.isLocal == hosts[index].isLocal { host.syncCookies() }
   }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reconnect() }
   func reconnect() {

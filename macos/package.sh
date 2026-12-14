@@ -10,6 +10,10 @@ mkdir -p "$dest"
 archs=$(lipo -archs "target/$app/Contents/MacOS/Mini")
 [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
 codesign --verify --strict --deep "target/$app"
+if ! codesign --verify -R='anchor apple generic and identifier "cn.junzerg.SplashMini"' "target/$app"; then
+    echo 'The download package requires a certificate-signed Mini build.' >&2
+    exit 1
+fi
 ditto "target/$app" "$stage/$app"
 ln -s /Applications "$stage/Applications"
 hdiutil create -ov -format UDZO -fs HFS+ -volname 'Splash Mini' -srcfolder "$stage" "$dest/Splash-Mini.dmg"

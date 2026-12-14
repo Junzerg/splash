@@ -2,6 +2,7 @@ import WebKit
 
 @MainActor
 func smoke(_ app: App) async {
+  try! await checkGatewaySessions()
   func pause(_ seconds: Int) async { try? await Task.sleep(for: .seconds(seconds)) }
   func capture(_ name: String) async {
     await pause(2)
@@ -12,6 +13,19 @@ func smoke(_ app: App) async {
     tool.waitUntilExit()
     precondition(tool.terminationStatus == 0)
   }
+  let deadline = Date(timeIntervalSinceNow: 3600)
+  var properties: [HTTPCookiePropertyKey: Any] = [
+    .name: "__Host-splash", .domain: "splash.example.test", .path: "/", .value: "fixture",
+    .secure: "TRUE", .maximumAge: "604800", .expires: deadline,
+  ]
+  let restoredCookie = Host.persistentCookie(properties)!
+  precondition(abs(restoredCookie.expiresDate!.timeIntervalSince(deadline)) < 1)
+  precondition(StandbyState.canRestore([restoredCookie], from: [restoredCookie]))
+  precondition(!StandbyState.canRestore([restoredCookie], from: []))
+  precondition(!StandbyState.canRestore([], from: [restoredCookie]))
+  properties[.expires] = Date.distantPast
+  precondition(Host.persistentCookie(properties) == nil)
+
   app.show(0)
   await pause(3)
   precondition(app.hosts[0].isLocal)
@@ -28,6 +42,7 @@ func smoke(_ app: App) async {
   await app.hosts[0].connect(missing)
   app.show(0)
   await capture("login")
+  precondition(!app.window.title.contains("offline"))
   let token = try! String(
     contentsOfFile: CommandLine.arguments[3] + "/server.token", encoding: .utf8)
   setbuf(stdout, nil)
@@ -48,8 +63,28 @@ func smoke(_ app: App) async {
   let isolated = try! await app.web!.evaluateJavaScript("!!\(loginToken)") as? Bool
   precondition(isolated == true)
   precondition(app.web?.url == app.routes.nuc)
+  app.status.menu!.performActionForItem(at: 2)
+  await capture("go-rich-2")
+  precondition(app.web?.url == app.routes.goRich)
+  let third = try! await app.web!.evaluateJavaScript("!!\(loginToken)") as? Bool
+  precondition(third == true)
+  app.signOut()
+  await pause(2)
+  precondition(app.hosts[0].summary.contains("running"))
+  try! await app.web!.evaluateJavaScript("\(gatewaySignOut).click()")
+  await pause(2)
+  precondition(app.hosts[0].summary == "Sign in")
   app.show(0)
   await pause(3)
+  precondition(app.hosts[0].summary.contains("running"))
+  let expired = app.routes.directory.deletingLastPathComponent().appendingPathComponent("expired")
+  try! Data().write(to: expired)
+  app.hosts[0].syncCookies()
+  await pause(2)
+  precondition(app.hosts[0].summary == "Sign in")
+  app.web!.reload()
+  await pause(3)
+  precondition(app.hosts[0].summary.contains("running"))
   let released = { [weak view = app.web] in view == nil }
   app.close()
   precondition(app.web == nil)
@@ -60,6 +95,35 @@ func smoke(_ app: App) async {
   await pause(3)
   let restored = try! await app.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
   precondition(restored == true)
-  print("PASS")
+  // A memory-only login kept the original process alive above. Clear the
+  // fixture cookies and exercise the lightweight menu and its wake-up path.
+  app.dispose()
+  let jar = app.hosts[1].store.httpCookieStore
+  for cookie in await jar.allCookies() { await jar.deleteCookie(cookie) }
+  let local = await app.routes.local()
+  precondition(local != nil)
+  await app.hosts[0].connect(local)
+  app.show(0)
+  await pause(3)
+  app.close()
+  await pause(2)
+  app.show(0)
+  await pause(11)
+  precondition(app.web != nil)
+  app.close()
+  await pause(30)
+  fatalError("Menu handoff failed")
+}
+
+@MainActor
+func smokeStandby(_ app: App) async {
+  try? await Task.sleep(for: .seconds(3))
+  precondition(app.web == nil && app.hosts[0].isLocal)
+  precondition(app.hosts[0].summary.contains("running"))
+  app.status.menu!.performActionForItem(at: 0)
+  try? await Task.sleep(for: .seconds(5))
+  let found = try! await app.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
+  precondition(found == true)
+  try! Data().write(to: app.routes.directory.appendingPathComponent("standby-passed"))
   NSApp.terminate(nil)
 }
