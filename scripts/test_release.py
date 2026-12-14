@@ -17,6 +17,38 @@ IDENTITY = "Developer ID Application: Test Company (TESTTEAM01)"
 INSTALLER_IDENTITY = "Developer ID Installer: Test Company (TESTTEAM01)"
 
 
+class ConfigTests(unittest.TestCase):
+    def test_invalid_config_reports_actionable_cli_error(self):
+        valid = {"identity": IDENTITY, "repository": "test/splash", "profile": "fixture",
+                 "variables": dict.fromkeys(release.VARIABLE_NAMES, "fixture")}
+        invalid = [[], {}, {**valid, "profile": None}, {**valid, "variables": []},
+                   {**valid, "variables": {}}]
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "release.json"
+            with patch.object(release, "CONFIG", config), patch.object(release, "run") as run:
+                for value in invalid:
+                    with self.subTest(value=value):
+                        config.write_text(json.dumps(value))
+                        error = io.StringIO()
+                        with patch("sys.argv", ["release.py", "status"]), contextlib.redirect_stderr(error):
+                            self.assertEqual(release.main(), 1)
+                        self.assertIn("setup --apply", error.getvalue())
+                run.assert_not_called()
+                config.write_text(json.dumps(valid))
+                self.assertEqual(release.read_config(), valid)
+
+    def test_failed_write_preserves_config_and_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "release.json"
+            with patch.object(release, "CONFIG", config):
+                release.write_config({"profile": "original"})
+                with patch.object(release.json, "dump", side_effect=OSError("disk full")):
+                    with self.assertRaisesRegex(OSError, "disk full"):
+                        release.write_config({"profile": "updated"})
+            self.assertEqual(json.loads(config.read_text()), {"profile": "original"})
+            self.assertEqual(list(config.parent.iterdir()), [config])
+
+
 class SetupTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -37,6 +69,18 @@ class SetupTests(unittest.TestCase):
             issuer_id="00000000-0000-0000-0000-000000000000", issuer_file=None,
             repo="test/splash", profile="test-splash", apply=False,
         )
+
+    def test_password_file_requires_one_line(self):
+        password = b" fixture with spaces "
+        for ending in (b"", b"\n", b"\r\n", b"\r"):
+            with self.subTest(ending=ending):
+                self.password.write_bytes(password + ending)
+                self.assertEqual(release.read_password(self.password), password)
+        for content in (b"", b"\n", b"one\ntwo", b"one\n\n", b"one\r\n\r\n"):
+            with self.subTest(content=content):
+                self.password.write_bytes(content)
+                with self.assertRaisesRegex(RuntimeError, "one nonempty line"):
+                    release.read_password(self.password)
 
     def response(self, command, **kwargs):
         if command[:2] == ["openssl", "version"]:

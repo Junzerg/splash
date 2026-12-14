@@ -42,26 +42,38 @@ def run(args, *, data=None, env=None):
 def read_config():
     if not CONFIG.is_file():
         raise RuntimeError("Run scripts/release.py setup --help to configure signing first")
-    return json.loads(CONFIG.read_text())
+    config = json.loads(CONFIG.read_text())
+
+    def has_strings(mapping, names):
+        return isinstance(mapping, dict) and all(
+            isinstance(mapping.get(name), str) and mapping[name].strip() for name in names
+        )
+
+    if not has_strings(config, ("repository", "identity", "profile")) or not has_strings(
+        config.get("variables"), VARIABLE_NAMES
+    ):
+        raise RuntimeError(f"Invalid release configuration in {CONFIG}. Run scripts/release.py setup --apply again.")
+    return config
 
 
 def write_config(config):
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False) as f:
-        temporary = Path(f.name)
-        json.dump(config, f, indent=2)
-        f.write("\n")
+    f = tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False)
+    temporary = Path(f.name)
     try:
+        with f:
+            json.dump(config, f, indent=2)
+            f.write("\n")
         temporary.replace(CONFIG)
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def read_password(path):
-    password = path.read_bytes().rstrip(b"\r\n")
-    if not password or b"\n" in password or b"\r" in password:
+    lines = path.read_bytes().splitlines()
+    if len(lines) != 1 or not lines[0]:
         raise RuntimeError("Certificate password file must contain one nonempty line")
-    return password
+    return lines[0]
 
 
 def p12_identity(path, password, kind):
