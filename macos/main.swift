@@ -101,12 +101,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
     let edit = NSMenu(title: "Edit")
     bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
-    for (name, key) in [
-      ("Undo", "z"), ("Cut", "x"), ("Copy", "c"), ("Paste", "v"), ("Select All", "a"),
-    ] {
-      edit.addItem(
-        withTitle: name, action: Selector(name.prefix(1).lowercased() + name.dropFirst() + ":"),
-        keyEquivalent: key)
+    let editItems: [(String, Selector, String, NSEvent.ModifierFlags)] = [
+      ("Undo", Selector(("undo:")), "z", .command),
+      ("Redo", Selector(("redo:")), "z", [.command, .shift]),
+      ("Cut", #selector(NSText.cut(_:)), "x", .command),
+      ("Copy", #selector(NSText.copy(_:)), "c", .command),
+      ("Paste", #selector(NSText.paste(_:)), "v", .command),
+      ("Select All", #selector(NSResponder.selectAll(_:)), "a", .command),
+    ]
+    for (name, action, key, modifiers) in editItems {
+      let item = edit.addItem(withTitle: name, action: action, keyEquivalent: key)
+      item.keyEquivalentModifierMask = modifiers
     }
     NSApp.mainMenu = bar
     for host in hosts { host.summaryChanged?(host.summary) }

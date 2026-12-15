@@ -29,6 +29,13 @@ func smoke(_ app: App) async {
 
   app.show(0)
   await pause(3)
+  let editItems = NSApp.mainMenu?.items.dropFirst().first?.submenu?.items ?? []
+  precondition(editItems.map(\.action) == [
+    Selector(("undo:")), Selector(("redo:")),
+    #selector(NSText.cut(_:)), #selector(NSText.copy(_:)),
+    #selector(NSText.paste(_:)), #selector(NSResponder.selectAll(_:)),
+  ])
+  precondition(editItems.allSatisfy { $0.action.map(NSStringFromSelector)?.contains(" ") == false })
   precondition(app.hosts[0].isLocal)
   let direct = try! await app.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
   precondition(direct == true)
