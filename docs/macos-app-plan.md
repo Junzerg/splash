@@ -1,8 +1,10 @@
 # Splash Mini for macOS
 
 Splash Mini is the Phase 6 remote client. It runs one native AppKit host switcher and
-one WKWebView inside an AppKit window. Closing the window leaves a menu bar
-item. It never starts or stops the servers, shells or agents.
+lazily caches one WKWebView per visited host while the window is open, matching the
+web shell's instant host switching without white flashes. Closing the window releases
+all web views and leaves a menu bar item. It never starts or stops the servers, shells
+or agents.
 
 ## Install
 
@@ -67,8 +69,9 @@ server logins intact.
 Loopback has its own store and never exports its login to the gateway.
 Sign out inside a host to clear that server login. Reconnecting to a verified local service
 can sign you back in automatically.
-Web preferences and local drafts are ephemeral. Send or copy unfinished
-messages before switching hosts or quitting.
+Web preferences and local drafts are ephemeral across window closes and quits, but stay
+alive while switching between already-opened hosts in the same window. Send or copy
+unfinished messages before closing the window or quitting.
 
 Only signed-in hosts poll their own /__server/state every 30 seconds using
 the applicable cookies. The native request refuses redirects. Notifications
@@ -77,7 +80,7 @@ replacement at the same count may be missed. No conversation text is included.
 
 ## Menu standby
 
-Closing the window immediately releases the web view. Reopening within ten
+Closing the window immediately releases all cached web views. Reopening within ten
 seconds cancels the transition. After that grace period, Mini checks whether
 the complete gateway cookie set matches its last saved in-memory snapshot. An
 empty gateway store also qualifies if no saved cookies exist. Temporary

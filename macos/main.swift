@@ -3,6 +3,26 @@ import UserNotifications
 import WebKit
 
 @MainActor
+private final class StageView: NSView {
+  static let color = NSColor(
+    srgbRed: 10.0 / 255.0, green: 10.0 / 255.0, blue: 11.0 / 255.0, alpha: 1)
+
+  override var wantsUpdateLayer: Bool { true }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func updateLayer() {
+    layer?.backgroundColor = Self.color.cgColor
+  }
+}
+
+@MainActor
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
   let routes = Routes.current
   private let gateway = BrowserSession()
@@ -32,9 +52,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
   }()
   let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   var index = 0
-  var web: WKWebView?
-  var retry: Task<Void, Never>?
+  var webs: [Int: WKWebView] = [:]
+  var web: WKWebView? { webs[index] }
+  private var retries: [Int: Task<Void, Never>] = [:]
+  private var offline: Set<Int> = []
   var labels: [NSMenuItem] = []
+  private weak var stage: StageView?
+  private weak var hostPicker: NSSegmentedControl?
+  private weak var routeIcon: NSImageView?
+  private weak var routeLabel: NSTextField?
   private weak var summaryLabel: NSTextField?
   let defaults = UserDefaults.standard
 
@@ -154,46 +180,60 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
       wake(index, logout: true)
       return
     }
-    show(hosts[index].isLocal ? 1 : index)
-    retry?.cancel()
-    web?.load(URLRequest(url: routes.gateway.appendingPathComponent("oidc/logout")))
+    let target = hosts[index].isLocal ? 1 : index
+    show(target)
+    retries[target]?.cancel()
+    retries.removeValue(forKey: target)
+    offline.remove(target)
+    webs[target]?.load(URLRequest(url: routes.gateway.appendingPathComponent("oidc/logout")))
   }
 
-  @objc func close() { if web != nil { window.performClose(nil) } }
+  @objc func close() { if !webs.isEmpty { window.performClose(nil) } }
   @objc func reload() {
     guard ready else { return }
     if asleep {
       wake(index)
       return
     }
-    guard index == 0 else {
-      loadPage()
-      return
+    reloadHost(index)
+  }
+
+  private func reloadHost(_ i: Int) {
+    guard hosts.indices.contains(i) else { return }
+    if i == 0 {
+      routeMac()
+    } else {
+      loadPage(for: i)
     }
-    routeMac()
   }
 
   private func routeMac(fallback: Bool = false) {
-    retry?.cancel()
+    retries[0]?.cancel()
+    retries.removeValue(forKey: 0)
+    offline.remove(0)
     routing?.cancel()
     routing = Task {
       let local = fallback ? nil : await routes.local()
       guard !Task.isCancelled, index == 0 else { return }
-      dispose()
+      dispose(0)
       await hosts[0].connect(local)
       guard !Task.isCancelled, index == 0 else { return }
       show(0)
     }
   }
 
-  private func loadPage() {
-    guard let web else {
-      show(index)
+  private func loadPage(for i: Int) {
+    guard let view = webs[i] else {
+      if i == index { show(i) }
       return
     }
-    retry?.cancel()
-    window.title = "Splash Mini — " + hosts[index].name
-    web.load(URLRequest(url: hosts[index].url))
+    retries[i]?.cancel()
+    retries.removeValue(forKey: i)
+    offline.remove(i)
+    view.setValue(false, forKey: "drawsBackground")
+    view.underPageBackgroundColor = StageView.color
+    if i == index { updateChrome() }
+    view.load(URLRequest(url: hosts[i].url))
   }
 
   @objc private func switchHost(_ sender: NSSegmentedControl) {
@@ -207,13 +247,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
       target: self, action: #selector(switchHost))
     picker.selectedSegment = index
     picker.setAccessibilityLabel("Server")
+    hostPicker = picker
     let icon = NSImageView(
       image: NSImage(
         systemSymbolName: host.isLocal ? "laptopcomputer" : "network",
         accessibilityDescription: nil)!)
     icon.contentTintColor = .secondaryLabelColor
+    routeIcon = icon
     let route = NSTextField(labelWithString: host.routeLabel)
     route.textColor = .secondaryLabelColor
+    routeLabel = route
     let summary = NSTextField(labelWithString: host.summary)
     summary.textColor = .secondaryLabelColor
     summary.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -232,50 +275,157 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     return row
   }
 
+  private func ensureWindowChrome() {
+    guard stage == nil else { return }
+    let header = makeHeader()
+    let container = StageView(frame: .zero)
+    let content = NSView(frame: window.contentView?.bounds ?? .zero)
+    window.contentView = content
+    for view in [header, container] as [NSView] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      content.addSubview(view)
+      view.leadingAnchor.constraint(equalTo: content.leadingAnchor).isActive = true
+      view.trailingAnchor.constraint(equalTo: content.trailingAnchor).isActive = true
+    }
+    NSLayoutConstraint.activate([
+      header.topAnchor.constraint(equalTo: content.topAnchor),
+      container.topAnchor.constraint(equalTo: header.bottomAnchor),
+      container.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+    ])
+    stage = container
+  }
+
+  private func updateChrome() {
+    let host = hosts[index]
+    hostPicker?.selectedSegment = index
+    routeIcon?.image = NSImage(
+      systemSymbolName: host.isLocal ? "laptopcomputer" : "network",
+      accessibilityDescription: nil)
+    routeLabel?.stringValue = host.routeLabel
+    summaryLabel?.stringValue = host.summary
+    window.title =
+      offline.contains(index)
+      ? "Splash Mini — \(host.name) offline · Retrying in 10 seconds"
+      : "Splash Mini — \(host.name)"
+  }
+
+  private func makeWebView(for i: Int) -> WKWebView {
+    ensureWindowChrome()
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = hosts[i].store
+    let browser = WKWebView(frame: .zero, configuration: config)
+    browser.navigationDelegate = self
+    browser.setValue(false, forKey: "drawsBackground")
+    browser.underPageBackgroundColor = StageView.color
+    browser.translatesAutoresizingMaskIntoConstraints = false
+    if let stage {
+      stage.addSubview(browser)
+      NSLayoutConstraint.activate([
+        browser.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+        browser.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+        browser.topAnchor.constraint(equalTo: stage.topAnchor),
+        browser.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+      ])
+    }
+    webs[i] = browser
+    return browser
+  }
+
+  private func hostIndex(for view: WKWebView) -> Int? {
+    webs.first { $0.value === view }?.key
+  }
+
+  private func sameOrigin(_ url: URL, _ base: URL) -> Bool {
+    url.scheme == base.scheme && url.host == base.host && url.port == base.port
+      && url.user == nil && url.password == nil
+  }
+
+  private func isHostPage(_ url: URL?, for host: Host) -> Bool {
+    guard let url, sameOrigin(url, host.url) else { return false }
+    if url.path.hasPrefix("/oidc/") { return false }
+    let basePath = host.url.path(percentEncoded: false)
+    return url.path(percentEncoded: false).hasPrefix(basePath)
+  }
+
+  private func isTemporaryAuthPage(_ view: WKWebView) -> Bool {
+    guard let url = view.url else { return false }
+    if sameOrigin(url, routes.gateway) && url.path.hasPrefix("/oidc/") { return true }
+    return sameOrigin(url, routes.issuer)
+  }
+
+  private func updateBackground(for view: WKWebView, host: Host) {
+    let transparent = isHostPage(view.url, for: host)
+    view.setValue(!transparent, forKey: "drawsBackground")
+    view.underPageBackgroundColor = transparent ? StageView.color : nil
+  }
+
   func show(_ i: Int) {
-    guard ready else { return }
+    guard ready, hosts.indices.contains(i) else { return }
     standby?.cancel()
     if asleep {
       wake(i)
       return
     }
-    if i != index { routing?.cancel() }
-    if web == nil || i != index {
-      dispose()
+    let previous = index
+    if i != previous {
+      routing?.cancel()
+      if let current = webs[previous] {
+        if isTemporaryAuthPage(current) {
+          dispose(previous)
+        } else if !hosts[previous].isLocal {
+          sessions.scheduleSave()
+        }
+      }
       index = i
       if !routes.verifying { defaults.set(i, forKey: "host") }
-      let config = WKWebViewConfiguration()
-      config.websiteDataStore = hosts[i].store
-      let browser = WKWebView(frame: .zero, configuration: config)
-      browser.navigationDelegate = self
-      web = browser
-      let header = makeHeader()
-      let content = NSView(frame: window.contentView!.bounds)
-      window.contentView = content
-      for view in [header, browser] as [NSView] {
-        view.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(view)
-        view.leadingAnchor.constraint(equalTo: content.leadingAnchor).isActive = true
-        view.trailingAnchor.constraint(equalTo: content.trailingAnchor).isActive = true
-      }
-      NSLayoutConstraint.activate([
-        header.topAnchor.constraint(equalTo: content.topAnchor),
-        browser.topAnchor.constraint(equalTo: header.bottomAnchor),
-        browser.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-      ])
-      loadPage()
     }
+    ensureWindowChrome()
+    let created: Bool
+    let active: WKWebView
+    if let existing = webs[i] {
+      active = existing
+      created = false
+    } else {
+      active = makeWebView(for: i)
+      created = true
+    }
+    for (hostIndex, view) in webs {
+      view.isHidden = hostIndex != i
+    }
+    updateChrome()
+    if created { loadPage(for: i) }
     window.makeKeyAndOrderFront(nil)
+    window.makeFirstResponder(active)
     NSApp.activate(ignoringOtherApps: true)
   }
 
+  func dispose(_ i: Int) {
+    retries[i]?.cancel()
+    retries.removeValue(forKey: i)
+    offline.remove(i)
+    guard let view = webs.removeValue(forKey: i) else { return }
+    if !hosts[i].isLocal { sessions.scheduleSave() }
+    view.navigationDelegate = nil
+    view.stopLoading()
+    view.removeFromSuperview()
+  }
+
   func dispose() {
-    retry?.cancel()
-    if web != nil && !hosts[index].isLocal { sessions.scheduleSave() }
-    web?.navigationDelegate = nil
-    web?.stopLoading()
-    web?.removeFromSuperview()
-    web = nil
+    for retry in retries.values { retry.cancel() }
+    retries.removeAll()
+    offline.removeAll()
+    if webs.keys.contains(where: { !hosts[$0].isLocal }) { sessions.scheduleSave() }
+    for view in webs.values {
+      view.navigationDelegate = nil
+      view.stopLoading()
+      view.removeFromSuperview()
+    }
+    webs.removeAll()
+    stage = nil
+    hostPicker = nil
+    routeIcon = nil
+    routeLabel = nil
+    summaryLabel = nil
     window.contentView?.subviews.forEach { $0.removeFromSuperview() }
   }
 
@@ -286,7 +436,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     standby = Task {
       do {
         try await Task.sleep(for: .seconds(10))
-        guard web == nil, !Task.isCancelled else { return }
+        guard webs.isEmpty, !Task.isCancelled else { return }
         // Never discard a temporary login or a cookie not recoverable from Keychain.
         let current = await gateway.store.httpCookieStore.allCookies()
         let saved = sessions.savedCookies()
@@ -295,7 +445,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let state = StandbyState(local: hosts[0].isLocal, counts: hosts.map(\.previous))
         let next = try await state.launch()
         guard next.processIdentifier != getpid() else { return }
-        if !Task.isCancelled && web == nil && !next.isTerminated && next.isFinishedLaunching {
+        if !Task.isCancelled && webs.isEmpty && !next.isTerminated && next.isFinishedLaunching {
           NSApp.terminate(nil)
         } else {
           next.terminate()
@@ -316,22 +466,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     _ view: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
-    guard let url = action.request.url else {
+    guard let url = action.request.url, let hostIndex = hostIndex(for: view) else {
       decisionHandler(.cancel)
       return
     }
-    let host = hosts[index]
-    func matches(_ base: URL) -> Bool {
-      url.scheme == base.scheme && url.host == base.host && url.port == base.port
-        && url.user == nil && url.password == nil
-    }
+    let host = hosts[hostIndex]
     let remote = !host.isLocal && !routes.verifying
     let main = action.targetFrame?.isMainFrame == true
     // Web OIDC returns to the host picker. Mini already has a selection.
-    if remote && main && matches(routes.gateway) && url.path == "/" {
+    if remote && main && sameOrigin(url, routes.gateway) && url.path == "/" {
       decisionHandler(.cancel)
-      loadPage()
-    } else if matches(host.url) || (remote && main && matches(routes.issuer)) {
+      loadPage(for: hostIndex)
+    } else if sameOrigin(url, host.url) || (remote && main && sameOrigin(url, routes.issuer)) {
       decisionHandler(.allow)
     } else {
       decisionHandler(.cancel)
@@ -341,33 +487,70 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
   }
 
+  func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
+    guard let hostIndex = hostIndex(for: view) else { return }
+    updateBackground(for: view, host: hosts[hostIndex])
+  }
+
   func webView(
     _ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
+    guard let hostIndex = hostIndex(for: view) else { return }
     // Cancelling the gateway landing page is an intentional policy change.
     let failure = error as NSError
     if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
     if failure.domain == "WebKitErrorDomain" && failure.code == 102 { return }
-    if hosts[index].isLocal {
+    if hostIndex == 0 && hosts[0].isLocal {
       routeMac(fallback: true)
     } else {
-      reconnect()
+      reconnect(hostIndex)
     }
   }
   func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-    retry?.cancel()
-    window.title = "Splash Mini — " + hosts[index].name
-    if !hosts[index].isLocal { sessions.scheduleSave() }
-    for host in hosts where host.isLocal == hosts[index].isLocal { host.syncCookies() }
+    guard let hostIndex = hostIndex(for: view) else { return }
+    let host = hosts[hostIndex]
+    retries[hostIndex]?.cancel()
+    retries.removeValue(forKey: hostIndex)
+    offline.remove(hostIndex)
+    updateBackground(for: view, host: host)
+    if hostIndex == index { updateChrome() }
+    if !host.isLocal {
+      sessions.scheduleSave()
+      if view.url?.path == "/oidc/logout" {
+        let gatewayHost = routes.gateway.host
+        Task {
+          let cookies = await gateway.store.httpCookieStore.allCookies()
+          let signedIn = cookies.contains {
+            $0.name == Host.gatewayCookie && $0.domain == gatewayHost && $0.path == "/"
+              && ($0.expiresDate ?? .distantFuture) > Date()
+          }
+          if !signedIn {
+            for other in Array(self.webs.keys)
+            where other != hostIndex && !self.hosts[other].isLocal {
+              self.dispose(other)
+            }
+          }
+        }
+      }
+    }
+    for candidate in hosts where candidate.isLocal == host.isLocal { candidate.syncCookies() }
   }
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reconnect() }
-  func reconnect() {
-    window.title = "Splash Mini — \(hosts[index].name) offline · Retrying in 10 seconds"
-    retry?.cancel()
-    retry = Task {
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    guard let hostIndex = hostIndex(for: webView) else { return }
+    if hostIndex == index {
+      reconnect(hostIndex)
+    } else {
+      dispose(hostIndex)
+    }
+  }
+  func reconnect(_ i: Int) {
+    offline.insert(i)
+    if i == index { updateChrome() }
+    retries[i]?.cancel()
+    retries[i] = Task {
       try? await Task.sleep(for: .seconds(10))
-      if !Task.isCancelled { reload() }
+      if !Task.isCancelled, webs[i] != nil { reloadHost(i) }
     }
   }
 }

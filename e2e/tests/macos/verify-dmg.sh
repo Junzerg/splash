@@ -36,4 +36,4 @@ if let w = windows.first(where: { $0["kCGWindowOwnerPID"] as? Int == pid && $0["
     print(w["kCGWindowNumber"] as! Int)
 }' "$client")
 test -n "$window"
-screencapture -x -o -l"$window" screenshots/macos/installed.png
+[[ ${SPLASH_MINI_SKIP_CAPTURE:-} == 1 ]] || screencapture -x -o -l"$window" screenshots/macos/installed.png

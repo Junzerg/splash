@@ -51,7 +51,7 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
     super.init()
   }
 
-  private var gatewayCookie: String {
+  static var gatewayCookie: String {
     #if SMOKE
       return "fixture_gateway"
     #else
@@ -118,7 +118,7 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
     cookies.filter {
       valid($0)
         && (($0.name.hasPrefix("splash_auth_") && $0.path == url.path(percentEncoded: false))
-          || (!isLocal && $0.name == gatewayCookie && $0.path == "/"))
+          || (!isLocal && $0.name == Self.gatewayCookie && $0.path == "/"))
     }
   }
 
@@ -133,7 +133,7 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
   private func startPolling(_ cookies: [HTTPCookie]) {
     polling?.cancel()
     guard cookies.contains(where: { $0.name.hasPrefix("splash_auth_") }),
-      isLocal || cookies.contains(where: { $0.name == gatewayCookie })
+      isLocal || cookies.contains(where: { $0.name == Self.gatewayCookie })
     else {
       previous = nil
       summary = "Sign in"

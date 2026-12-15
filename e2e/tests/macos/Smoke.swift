@@ -6,6 +6,7 @@ func smoke(_ app: App) async {
   func pause(_ seconds: Int) async { try? await Task.sleep(for: .seconds(seconds)) }
   func capture(_ name: String) async {
     await pause(2)
+    if ProcessInfo.processInfo.environment["SPLASH_MINI_SKIP_CAPTURE"] == "1" { return }
     let tool = Process()
     tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     tool.arguments = ["-x", "-o", "-l\(app.window.windowNumber)", "screenshots/macos/\(name).png"]
@@ -58,11 +59,25 @@ func smoke(_ app: App) async {
   await capture("workbench")
   print(app.hosts[0].summary)
   precondition(found == true && app.hosts[0].summary.contains("running"))
-  app.status.menu!.performActionForItem(at: 1)
-  await pause(2)
-  let isolated = try! await app.web!.evaluateJavaScript("!!\(loginToken)") as? Bool
-  precondition(isolated == true)
-  precondition(app.web?.url == app.routes.nuc)
+  do {
+    let macView = app.web!
+    precondition((macView.value(forKey: "drawsBackground") as? Bool) == false)
+    _ = try! await macView.evaluateJavaScript("window.__miniCacheCheck = 'mac'")
+    app.status.menu!.performActionForItem(at: 1)
+    await pause(2)
+    let nucView = app.web!
+    precondition(nucView !== macView)
+    let isolated = try! await nucView.evaluateJavaScript("!!\(loginToken)") as? Bool
+    precondition(isolated == true)
+    precondition(nucView.url == app.routes.nuc)
+    // Switching back to an already-visited host must reuse its WKWebView without reloading.
+    app.status.menu!.performActionForItem(at: 0)
+    precondition(app.web === macView && macView.isHidden == false && nucView.isHidden == true)
+    let kept = try! await macView.evaluateJavaScript("window.__miniCacheCheck") as? String
+    precondition(kept == "mac")
+    app.status.menu!.performActionForItem(at: 1)
+    precondition(app.web === nucView && nucView.isHidden == false && macView.isHidden == true)
+  }
   app.status.menu!.performActionForItem(at: 2)
   await capture("go-rich-2")
   precondition(app.web?.url == app.routes.goRich)
@@ -70,13 +85,16 @@ func smoke(_ app: App) async {
   precondition(third == true)
   app.signOut()
   await pause(2)
+  precondition((app.web?.value(forKey: "drawsBackground") as? Bool) == true)
   precondition(app.hosts[0].summary.contains("running"))
   try! await app.web!.evaluateJavaScript("\(gatewaySignOut).click()")
   await pause(2)
   precondition(app.hosts[0].summary == "Sign in")
+  precondition(app.webs[0] == nil && app.webs[1] == nil)
   app.show(0)
   await pause(3)
   precondition(app.hosts[0].summary.contains("running"))
+  precondition(app.webs[2] == nil)
   let expired = app.routes.directory.deletingLastPathComponent().appendingPathComponent("expired")
   try! Data().write(to: expired)
   app.hosts[0].syncCookies()
@@ -85,9 +103,14 @@ func smoke(_ app: App) async {
   app.web!.reload()
   await pause(3)
   precondition(app.hosts[0].summary.contains("running"))
-  let released = { [weak view = app.web] in view == nil }
+  // Open a second host before closing so we prove closing releases all cached WebViews.
+  app.status.menu!.performActionForItem(at: 1)
+  await pause(2)
+  let released = { [weak first = app.webs[0], weak second = app.webs[1]] in
+    first == nil && second == nil
+  }
   app.close()
-  precondition(app.web == nil)
+  precondition(app.web == nil && app.webs.isEmpty)
   print("closed", Date())
   await pause(45)
   precondition(released())
