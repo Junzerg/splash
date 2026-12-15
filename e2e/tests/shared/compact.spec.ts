@@ -76,6 +76,38 @@ test("a small window floats the side panel over the chat and leaves the saved la
   await expect.poll(async () => (await app.transcript.boundingBox())!.width).toBe(wide);
 });
 
+test("a finished turn keeps a closed side panel closed in a wide window", async ({ splash }) => {
+  const { app, page } = splash;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await app.newSession({ where: "in_place" });
+  await expect(app.workbenchSide).toBeVisible();
+  await app.sideTab("files").click();
+
+  // Close the side panel manually.
+  await app.panelToggle.click();
+  await expect(app.workbenchSide).toHaveCount(0);
+  await expect(app.panelToggle).toHaveAttribute("aria-pressed", "false");
+
+  // Finishing a turn does not reopen the closed panel, while selecting Review for next open.
+  await app.prompt("What does subtract do?");
+  await expect(app.turnEnds()).toBeVisible();
+  await app.expectStatus("idle");
+  await expect(app.workbenchSide).toHaveCount(0);
+  await expect(app.panelToggle).toHaveAttribute("aria-pressed", "false");
+
+  // Opening the panel manually shows Review ready.
+  await app.panelToggle.click();
+  await expect(app.workbenchSide).toHaveAttribute("data-overlay", "false");
+  await expect(app.sideTab("review")).toHaveAttribute("aria-selected", "true");
+
+  // Explicit user requests (clicking the workspace chip) still open a closed panel.
+  await app.panelToggle.click();
+  await expect(app.workbenchSide).toHaveCount(0);
+  await app.whereChip.click();
+  await expect(app.workbenchSide).toHaveAttribute("data-overlay", "false");
+  await expect(app.sideTab("details")).toHaveAttribute("aria-selected", "true");
+});
+
 test("the sidebar hides and comes back from the session header", async ({ splash }) => {
   const { app } = splash;
   await app.newSession({ where: "in_place" });

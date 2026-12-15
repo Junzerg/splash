@@ -88,12 +88,14 @@ export function toggleBottom() {
   if (!layout.bottomOpen && hadFocus) tick().then(focusSession);
 }
 
-/** Open the side panel on a tab. `asked` is false when the app does it by
- *  itself (a turn finished): a narrow window then only selects the tab, since
- *  its panel would cover the conversation uninvited. */
+/** Open or select a side panel tab. When `asked` is false (a turn finished),
+ *  keep the user's open/closed panel state instead of opening the panel
+ *  uninvited. */
 export function showSideTab(tab: SideTab, asked = true) {
-  if (!viewport.narrow) layout.rightOpen = true;
-  else if (asked) viewport.overlayOpen = true;
+  if (asked) {
+    if (viewport.narrow) viewport.overlayOpen = true;
+    else layout.rightOpen = true;
+  }
   layout.rightTab = tab;
   saveLayout();
 }
