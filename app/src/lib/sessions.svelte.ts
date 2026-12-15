@@ -27,6 +27,8 @@ export const app = $state({
   agentsLoading: false,
   agentUpdates: [] as AgentUpdate[],
   disconnecting: {} as Record<string, boolean>,
+  disconnectingSessions: {} as Record<string, boolean>,
+  disconnectingIdle: false,
   agentUpgrades: {} as Record<string, AgentUpgrade>,
   agentUpgradeProgress: null as { current: number; total: number } | null,
   view: { kind: "welcome" } as View,
@@ -169,6 +171,41 @@ export async function disconnectAgentSessions(id: string) {
     showError(error);
   } finally {
     delete app.disconnecting[id];
+  }
+}
+
+export async function disconnectSession(id: string) {
+  const session = app.sessions.find((s) => s.id === id);
+  if (!session || session.status !== "idle" || app.disconnectingSessions[id] || serverUnavailable()) return;
+  app.disconnectingSessions[id] = true;
+  try {
+    await api.disconnect_session(id);
+  } catch (error) {
+    showError(error);
+  } finally {
+    delete app.disconnectingSessions[id];
+  }
+}
+
+export async function disconnectIdleSessions() {
+  if (app.disconnectingIdle || serverUnavailable()) return;
+  const idle = app.sessions.filter((s) => !s.archived && s.status === "idle");
+  if (!idle.length) return;
+  app.disconnectingIdle = true;
+  try {
+    for (const session of idle) {
+      if (app.disconnectingSessions[session.id]) continue;
+      app.disconnectingSessions[session.id] = true;
+      try {
+        await api.disconnect_session(session.id);
+      } finally {
+        delete app.disconnectingSessions[session.id];
+      }
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    app.disconnectingIdle = false;
   }
 }
 

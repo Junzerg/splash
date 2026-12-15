@@ -79,6 +79,28 @@ export class App {
   get attentionCount() {
     return testId(this.page, "sidebar-attention-count");
   }
+  /** The sidebar's Active agents reminder panel (hidden when no live agents). */
+  get activeAgentsPanel() {
+    return testId(this.page, "sidebar-active-agents");
+  }
+  get activeAgentsCount() {
+    return testId(this.page, "sidebar-active-count");
+  }
+  get activeAgentsBreakdown() {
+    return testId(this.page, "sidebar-active-breakdown");
+  }
+  get activeAgentsCloseIdle() {
+    return testId(this.page, "sidebar-active-disconnect-idle");
+  }
+  get activeSessionRows() {
+    return testId(this.page, "sidebar-active-session");
+  }
+  activeSessionRow(id: string) {
+    return testId(this.page, "sidebar-active-session", { "session-id": id });
+  }
+  activeSessionDisconnect(id: string) {
+    return testId(this.activeSessionRow(id).locator(".."), "sidebar-active-disconnect");
+  }
   get archivedToggle() {
     return testId(this.page, "sidebar-archived");
   }

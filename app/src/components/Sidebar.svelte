@@ -11,7 +11,8 @@
   import AddButton from "./ui/AddButton.svelte";
   import { shortcut, withKey } from "../lib/keybindings.svelte";
   import { errorMessage, statusLabel } from "../lib/format";
-  import { app, pickFolder, removeProject, openSession, orderedSessions, currentId, deleteSession, projectById, sidebarGroupBy, setSidebarGroupBy, projectSort, setProjectSort, pinnedProjects, setProjectPinned, sidebarGroups } from "../lib/sessions.svelte";
+  import { app, agentById, pickFolder, removeProject, openSession, orderedSessions, currentId, deleteSession, disconnectSession, disconnectIdleSessions, projectById, sidebarGroupBy, setSidebarGroupBy, projectSort, setProjectSort, pinnedProjects, setProjectPinned, sidebarGroups } from "../lib/sessions.svelte";
+  import { activeSessions, idleActiveSessions, summarizeActiveByAgent } from "../lib/active-sessions";
   import { GROUP_BY, type GroupBy } from "../lib/sidebar-groups";
   import type { SessionView } from "../bindings";
   import { openSettings } from "../lib/customize.svelte";
@@ -21,6 +22,11 @@
   import { closeLeftOverlay, toggleLeft } from "../lib/layout.svelte";
 
   let showArchived: Record<string, boolean> = $state({});
+  let activeCollapsed = $state(false);
+  const liveSessions = $derived(activeSessions(app.sessions));
+  const idleSessions = $derived(idleActiveSessions(app.sessions));
+  const liveBusyCount = $derived(liveSessions.filter((s) => s.status !== "idle").length);
+  const liveBreakdown = $derived(summarizeActiveByAgent(liveSessions, (id) => agentById(id)?.name ?? id));
 
   const groupTitle: Record<GroupBy, string> = { project: "Projects", day: "Sessions by day", week: "Sessions by week" };
   const groupChoice: Record<GroupBy, string> = { project: "By project", day: "By day", week: "By week" };
@@ -71,9 +77,12 @@
     ]);
   }
 
-  function sessionMenu(e: MouseEvent, id: string, title: string, archived: boolean) {
+  function sessionMenu(e: MouseEvent, id: string, title: string, archived: boolean, status?: SessionView["status"]) {
     contextMenu(e, [
       { label: "Open", action: () => openSession(id) },
+      ...(!archived && status === "idle"
+        ? [{ label: "Disconnect agent", action: () => void disconnectSession(id) }]
+        : []),
       ...(archived
         ? []
         : [{ label: "Archive", action: () => archive(id) }]),
@@ -138,6 +147,85 @@
     {#snippet lead()}<Icon name="github" size={14} />{/snippet}
   </NavItem><NavItem data-testid="sidebar-actions" label="Actions" active={app.view.kind === "actions"} onclick={() => openNav(openActions)}>{#snippet lead()}<Icon name="activity" size={14}/>{/snippet}</NavItem></div>
 
+  <!-- Live agent processes stay visible here so idle sessions are easy to spot and close. -->
+  {#if liveSessions.length}
+    <div class="active-panel" data-testid="sidebar-active-agents">
+      <div class="active-head">
+        <button
+          type="button"
+          class="plain active-toggle focus-inset"
+          data-testid="sidebar-active-toggle"
+          aria-expanded={!activeCollapsed}
+          title={`Live agent processes: ${liveBreakdown}`}
+          onclick={() => (activeCollapsed = !activeCollapsed)}
+        >
+          <Chevron open={!activeCollapsed} />
+          <span class="dot {liveBusyCount ? 'running' : 'ok'}" aria-hidden="true"></span>
+          <span class="active-title t-section">Active agents</span>
+          <span class="t-count" data-testid="sidebar-active-count">{liveSessions.length}</span>
+        </button>
+        {#if idleSessions.length}
+          <button
+            type="button"
+            class="plain active-close-all"
+            data-testid="sidebar-active-disconnect-idle"
+            disabled={app.disconnectingIdle || serverUnavailable()}
+            title={`Disconnect ${idleSessions.length} idle agent${idleSessions.length === 1 ? "" : "s"} (chat history is saved)`}
+            onclick={() => void disconnectIdleSessions()}
+          >
+            {app.disconnectingIdle ? "Closing…" : "Close idle"}
+          </button>
+        {/if}
+      </div>
+      {#if !activeCollapsed}
+        {#if liveBreakdown}
+          <div class="active-breakdown truncate" data-testid="sidebar-active-breakdown" title={liveBreakdown}>{liveBreakdown}</div>
+        {/if}
+        <div class="active-list">
+          {#each liveSessions as s (s.id)}
+            {#snippet disconnectAction()}
+              {#if s.status === "idle"}
+                <IconButton
+                  data-testid="sidebar-active-disconnect"
+                  size="sm"
+                  icon="close"
+                  loading={!!app.disconnectingSessions[s.id]}
+                  disabled={serverUnavailable() || app.disconnectingIdle}
+                  title="Disconnect agent (chat history is saved)"
+                  label={`Disconnect ${s.title}`}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void disconnectSession(s.id);
+                  }}
+                />
+              {/if}
+            {/snippet}
+            <NavItem
+              data-testid="sidebar-active-session"
+              data-session-id={s.id}
+              data-status={s.status}
+              data-agent={s.agent_id}
+              label={s.title}
+              dense
+              active={s.id === currentId()}
+              onclick={() => chooseSession(s.id)}
+              oncontextmenu={(e) => sessionMenu(e, s.id, s.title, false, s.status)}
+              title={`${s.title}\n${agentById(s.agent_id)?.name ?? s.agent_id} · ${statusLabel(s.status)}${projectById(s.project_id)?.name ? `\n${projectById(s.project_id)?.name}` : ""}`}
+              action={s.status === "idle" ? disconnectAction : undefined}
+            >
+              {#snippet lead()}
+                <span class="agent {app.unread[s.id] && s.status === 'idle' ? 'unread' : s.status}"><AgentIcon id={s.agent_id} size={13} /></span>
+              {/snippet}
+              {#snippet trail()}
+                <span class="active-state" data-status={s.status}>{statusLabel(s.status)}</span>
+              {/snippet}
+            </NavItem>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   <!-- The heading says how the list is grouped; its buttons wait for the pointer or the keyboard. -->
   <div class="section t-section">
     <span data-testid="sidebar-section-title">{groupTitle[groupBy]}</span>
@@ -149,7 +237,7 @@
   {#snippet sessionRow(s: SessionView, indent: number)}
     <NavItem data-testid="sidebar-session" data-session-id={s.id} data-status={s.status} data-unread={!!app.unread[s.id] && s.status === "idle"}
       label={s.title} {indent} active={s.id === currentId()} onclick={() => chooseSession(s.id)}
-      oncontextmenu={(e) => sessionMenu(e, s.id, s.title, false)}
+      oncontextmenu={(e) => sessionMenu(e, s.id, s.title, false, s.status)}
       title={`${s.title}\n${statusLabel(s.status)}${s.branch ? ` · ${s.branch}` : ""}${groupBy === "project" ? "" : `\n${projectById(s.project_id)?.path ?? ""}`}`}>
       {#snippet lead()}
         <!-- The agent's mark carries the status: one glyph, not a dot and a glyph. -->
@@ -266,6 +354,27 @@
     height: var(--h-header); padding: 0 8px 0 14px; flex: none; font: var(--fw-semibold) var(--fs-md) var(--font-mono); letter-spacing: var(--tracking-brand);
   }
   .global-nav { display: grid; gap: 2px; padding: 4px 8px 12px; }
+  .active-panel {
+    margin: 0 8px 8px; padding: 6px 4px 4px; border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 4px; flex: none;
+  }
+  .active-head { display: flex; align-items: center; gap: 4px; min-height: var(--row-h-sm); }
+  .active-toggle {
+    display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
+    height: var(--row-h-sm); padding: 0 6px; border-radius: var(--radius);
+  }
+  .active-toggle:is(:hover, :focus-visible) { background: var(--row-hover); }
+  .active-title { flex: 1; text-align: left; }
+  .active-close-all {
+    flex: none; height: var(--control-h-xs); padding: 0 6px; border-radius: var(--radius-sm);
+    font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted);
+  }
+  .active-close-all:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); color: var(--text); }
+  .active-close-all:disabled { opacity: 0.5; cursor: default; }
+  .active-breakdown { padding: 0 8px 2px; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); }
+  .active-list { display: flex; flex-direction: column; gap: 1px; max-height: 180px; overflow: auto; }
+  .active-state { flex: none; font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted); }
+  .active-state[data-status="running"], .active-state[data-status="starting"], .active-state[data-status="awaiting_permission"] { color: var(--accent); }
   .section {
     display: flex; align-items: center; gap: 2px; min-height: var(--h-tabbar);
     margin: 0 8px; padding: 4px 4px 0 8px; border-top: 1px solid var(--border);
