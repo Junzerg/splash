@@ -101,3 +101,11 @@ SPLASH_IOS_RUNTIME=26.5 SPLASH_IOS_TINYAUTH="$TINYAUTH_BIN" e2e/scripts/test-ios
 机主在 Trade 登录成功后，Splash Web 能授权进入 peng-nuc，但项目加载和事件轮询失败。线上 9f6f107 的 web.mjs 与 NUC 旧文件一致。网关丢弃 Elyra 的三项请求头和两项响应头，隔离真实主机的 list_projects 修复前返回 403。NUC 使用 Node 24 和已构建的 target/debug/splash-server 执行 `node --test e2e/tests/gateway/*.test.mjs`，修复后 7 项通过，覆盖项目和事件成功、无效或缺少令牌拒绝。独立静态审阅通过。
 
 经授权只替换腾讯云 /opt/p10/splash-9f6f107/oidc/web.mjs（SHA256 a5fb098ce5b9666f2b8b89559a962075912ce1f4672fe66326e179551c38f1f5），仅重启 p10-splash。经本机 HTTPS 验证 NUC 页面匿名导航 302、状态、事件和移动项目匿名 401。原文件备份于 /root/p10-20261213/web.kYl6eHo7/web.mjs，回退须先核对当前摘要和授权，恢复该文件并重启 p10-splash。NUC 源码及测试尚未提交，重新发布前须保留修复。真实重新登录及 iPhone 验收待核实。
+
+## 2026-12-15 · 多设备并发会话支持
+
+Tinyauth v5.2.0 在同一用户（相同 `sub`）新端登录时会替换旧的 `access_token`，原网关每次请求在 `verify()` 中调用 `oidc.fetchUserInfo` 导致先登录端（如 Windows Chrome 与 Mac Splash Mini 并行使用网关时）互相踢下线。现修改 `deploy/cloud-junzerg/oidc/session.mjs`，仅在登录回调 `finish()` 阶段一次性调用 `oidc.fetchUserInfo` 核验新签发授权，后续 `verify()` 基于网关本地会话、allowlist 与固定 7 天期限校验，并保留单端 `/oidc/logout` 与到期中断在途传输机制。
+
+仅更新云端 `/opt/p10/splash-9f6f107/oidc/session.mjs`（权限 `0644`，SHA256 `05ecca9c02fbbfe9056bad2ac7a575f56d28d1fe4faa27a4d5f35c6b78aa214f`）并仅重启 `p10-splash`（监听 `127.0.0.1:4792`），未改动 `p10-auth`、Nginx、Mac、NUC、Go Rich 2、Splash Mini（DMG）或 iPhone App。原文件备份于 `/root/p10-20261215/session-backup/session.mjs`（SHA256 `1e4be26862a58021a3beb95b24938d7a8a6902f3c7c1d5886cef51a799e5cee8`）；回退可核对摘要后以 `install -o root -g root -m 0644 /root/p10-20261215/session-backup/session.mjs /opt/p10/splash-9f6f107/oidc/session.mjs` 恢复并执行 `systemctl restart p10-splash`。
+
+本地执行 `node --test e2e/tests/gateway/*.test.mjs`（8/8 通过，含新增 `e2e/tests/gateway/session.test.mjs`）及 `npm run check --prefix e2e`（8/8 通过）。重启后经云端检查 `https://splash.junzerg.cn` 的 `/、/download/、/hosts/mac/、/hosts/nuc/、/hosts/go-rich-2/` 匿名导航均返回 302 跳往 `/oidc/login`，`/oidc/login` 返回 303 跳往 `https://auth.junzerg.cn/authorize`，三主机 `__server/state`、`__events` 与 `__mobile/v1/auth/projects` 匿名请求均返回 401，`p10-splash` 日志无异常。重启后各端重新登录一次即可同时在线，真实多端并发登录待机主确认。

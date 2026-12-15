@@ -93,15 +93,21 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
       if (!subjects.includes(sub)) return res.writeHead(403).end()
       const until = Math.min(exp * 1000, now() + lifetime * 1000)
       if (!Number.isFinite(until) || until <= now()) return res.writeHead(401).end()
+      // Verify the freshly minted grant once at sign-in; Tinyauth v5 replaces
+      // the previous access token for the same subject on another device login,
+      // so keeping per-device sessions local lets multiple clients stay online.
+      await oidc.fetchUserInfo(config, tokens.access_token, sub)
+      if (pending.get(key) !== flow || flow.until <= now() || until <= now()) return res.writeHead(401).end()
       if (active.size >= 512) return res.writeHead(429).end()
       revoke(cookie(req.headers.cookie, name))
       const id = random()
       const timer = setTimeout(() => revoke(id), until - now()).unref()
-      active.set(id, { until, sub, token: tokens.access_token, timer, transfers: new Map() })
+      active.set(id, { until, sub, timer, transfers: new Map() })
       res.writeHead(303, { Location: flow.destination,
         'Set-Cookie': [clear, name + '=' + id + attributes + '; Max-Age=' + lifetime] }).end()
     } catch (error) {
-      res.writeHead(error.error === 'invalid_grant' ? 401 : 503).end()
+      const rejected = error.error === 'invalid_grant' || error.cause?.status === 401 || error.response?.status === 401
+      res.writeHead(rejected ? 401 : 503).end()
     } finally {
       pending.delete(key)
     }
@@ -115,14 +121,7 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
       revoke(id)
       return 403
     }
-    try {
-      await oidc.fetchUserInfo(config, record.token, record.sub)
-      return active.get(id) === record && record.until > now() ? 204 : 401
-    } catch (error) {
-      if (error.cause?.status !== 401 && error.response?.status !== 401) return 503
-      revoke(id)
-      return 401
-    }
+    return record.until > now() ? 204 : 401
   }
 
   function logout(req, res) {
