@@ -39,6 +39,7 @@ pub struct AppInfo {
     host_os: String,
     host_arch: String,
     home_dir: Option<String>,
+    transcript_pages: bool,
     shell: String,
 }
 
@@ -65,6 +66,7 @@ pub(crate) fn host_info() -> AppInfo {
         license: env!("CARGO_PKG_LICENSE").into(),
         host_os: std::env::consts::OS.into(),
         host_arch: std::env::consts::ARCH.into(),
+        transcript_pages: true,
         home_dir: dirs::home_dir().map(|p| p.to_string_lossy().into_owned()),
         shell: crate::agents::env::shell().0.to_string_lossy().into_owned(),
     }
@@ -315,6 +317,29 @@ async fn create_session(
 #[command]
 async fn open_session(ctx: Ctx, id: String) -> elyra::Result<TranscriptSnapshot> {
     Ok(ctx.get::<Sessions>().transcript(&id).await?)
+}
+
+#[command]
+async fn transcript_page(
+    ctx: Ctx,
+    id: String,
+    before: Option<u32>,
+) -> elyra::Result<crate::hub::TranscriptPage> {
+    Ok(ctx.get::<Sessions>().transcript_page(&id, before).await?)
+}
+
+#[command]
+async fn transcript_tool(
+    ctx: Ctx,
+    id: String,
+    index: u32,
+    tool: String,
+    version: u32,
+) -> elyra::Result<crate::acp::model::Entry> {
+    Ok(ctx
+        .get::<Sessions>()
+        .transcript_tool(&id, index, &tool, version)
+        .await?)
 }
 
 #[command]
@@ -777,6 +802,8 @@ pub(crate) fn build_with_hub(data_dir: PathBuf, folders: Vec<String>) -> (App, H
             restart_session,
             create_session,
             open_session,
+            transcript_page,
+            transcript_tool,
             session_transcript,
             session_account_quota,
             send_prompt,

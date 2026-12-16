@@ -21,7 +21,7 @@ pub use agents::Agents;
 pub use customize::Customize;
 pub use sessions::{
     short_title, PromptQueue, QueueAction, RpcLine, SessionPreview, SessionView, Sessions,
-    SteerDelivery, TranscriptEvent,
+    SteerDelivery, TranscriptEvent, TranscriptPage,
 };
 pub use workspace::{Workspace, WorkspaceEvent};
 

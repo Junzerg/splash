@@ -11,7 +11,7 @@ import { errorMessage } from "./format";
 import { attachmentDrafts } from "./attachments.svelte";
 import { serverMode, serverUnavailable } from "./server.svelte";
 import { pickServerFolder } from "./folder-picker.svelte";
-import { dropTranscript, newTranscript, openTranscript } from "./transcripts.svelte";
+import { configureTranscripts, dropTranscript, newTranscript, openTranscript } from "./transcripts.svelte";
 import { dropTabs, ensureTabs, openTab, openPaths } from "./tabs.svelte";
 import { dropWorkspace, ensureWorkspace, refreshWorkspace } from "./workspace.svelte";
 import { dropTerminal } from "../components/TerminalPane.svelte";
@@ -92,6 +92,7 @@ export async function loadAll() {
   const [projects, sessions, settings, info] = await Promise.all([api.list_projects(), api.list_sessions(), api.get_settings(), api.app_info()])
     .finally(() => { if (arriving === arrived) arriving = null; });
   configurePaths(info);
+  configureTranscripts(info.transcript_pages);
   app.projects = projects;
   for (const p of arrived) if (!projects.some((x) => x.id === p.id)) addSorted(p);
   app.sessions = sessions;

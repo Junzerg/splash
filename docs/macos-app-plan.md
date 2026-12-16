@@ -1,7 +1,9 @@
 # Splash Mini for macOS
 
 Splash Mini is the Phase 6 remote client. Its AppKit window supports two
-side-by-side workbenches. Each pane caches one WKWebView per visited host.
+side-by-side workbenches. Each pane caches one WKWebView per visited host
+for quick switching. A hidden page becomes eligible for eviction after five
+minutes or sooner if macOS reports memory pressure.
 The panes share sign-in and a single status monitor per host. Closing the window releases
 all web views and leaves a menu bar item. It never starts or stops the servers, shells
 or agents.
@@ -31,8 +33,9 @@ Quit Mini and replace the copy in Applications to avoid opening an older build.
   library on the right. Choose another conversation in the same project,
   start a session, or select a different host in the right toolbar.
   Drag the divider to resize. Press the shortcut again to hide the right pane.
-  Reopening it in the same window restores its pages and drafts. Close the
-  window to release both panes and their cached pages.
+  Reopening it in the same window returns to its last host and conversation.
+  A released page reloads, so its scroll position can change. Close the
+  window to release both panes and their cached pages, including unsent drafts.
 - Click inside a pane to target it with the host shortcuts or ⌘R.
   Each toolbar also controls its own pane.
 - ⌘1 selects MacBook. On launch and MacBook reconnect, the client checks
@@ -126,15 +129,89 @@ Check anonymous redirects for both URLs and compare an authenticated download
 with the built DMG. The 2026-12-12 build was verified on Apple silicon.
 The Intel slice was cross-compiled and has not run on an Intel Mac.
 
+## Hidden pages
+
+Changing hosts hides the old page. Collapsing the split also hides the
+right pane's current page. Mini keeps the route fragment in memory per pane
+and host and rebuilds the URL from the current host on return. The two visible
+pages are never candidates for automatic eviction.
+
+Before releasing a hidden page Mini checks a boolean supplied by the web
+client. Text and pending attachments in **any** conversation on that page
+protect the entire page, even when another conversation is selected. Mini
+also skips loading pages, open dialogs and active downloads. Older hosts
+without this signal are eligible only while untouched, such as the initial
+session picker before switching to a different host. The native client
+does not copy draft contents or files to disk.
+
+## Conversation history in each page
+
+The shared web client keeps the current conversation and the two most recently
+opened conversations in memory per workbench. Opening a fourth drops the
+least recently viewed transcript and cancels its pending recovery timer.
+Background messages do not promote a conversation in this cache. The server
+continues running the agent and storing its history. Status and attention
+notifications still arrive through the session channel.
+
+Returning to a released conversation waits for a fresh snapshot. Composer
+drafts and pending files are stored separately from transcript entries and
+survive this change. Markdown caching skips the changing tail of a streaming
+reply and retains at most 500 blocks and 2,097,152 UTF-16 code units across
+their source and sanitized markup. These limits apply to Chrome and Mini
+when the host serves the updated frontend. No Mini reinstall is required for
+this change.
+
+## Long conversations
+
+The shared transcript renders every turn for conversations of up to 32 turns.
+Beyond that it keeps the viewport, a buffer on both sides, the last eight turns
+and any deep-linked result mounted. An offscreen turn with an expanded control,
+keyboard focus or selected text stays mounted while the reader interacts with it.
+Unseen turns start with an estimated height. When a turn leaves the buffer, its
+measured height replaces that estimate. The scrollbar can change size as the
+reader visits more turns.
+
+Hosts advertise paging through `app_info.transcript_pages`. The client uses
+`transcript_page` on the same authenticated connection and falls back to
+`open_session` and `session_transcript` on older hosts. No port, URL, login or
+database migration is needed. Deploy the server with the built web assets.
+
+The initial page includes the latest 30 turns and an index of older boundaries,
+attachment metadata and aggregate counts. A pending request can extend the
+initial page. Each older page ends at the supplied exclusive entry index.
+Completed tools with more than 4 KiB of combined output and text content load
+that text through `transcript_tool` on expansion. The host checks the session,
+entry index, tool ID and version. Diffs stay inline for the change counts.
+These reads use the existing server-side mirror, which still holds the full
+history. A cold server may read the full history from storage. A single large
+turn is still rendered as a unit.
+
+In-conversation find scans one historical page at a time, mounting up to 12
+additional turns per batch. It counts matches across inline markup, skips
+folded content and keeps highlight ranges only for mounted results. Opening
+the search bar alone does not fetch history. A full search may read every
+page. Only pages visited by the reader stay in the conversation cache.
+
+Text-only events are delivered together after 48 ms in a focused conversation
+or 250 ms elsewhere, subject to browser scheduling. Focus and visibility
+restoration flush pending updates. Non-text changes, including questions,
+permissions and completion, flush the queue immediately. Version checks apply
+to each delta in order. The session and notification channels run independently.
+
 ## Native verification
 
 Build the server with `cargo build --no-default-features --bin splash-server`.
 Run `e2e/tests/macos/run.sh` in a logged-in Mac session with screen capture
-available. This runs a separate test bundle without Keychain access, starts
+available. The smoke build orders its window behind other windows and skips
+app activation, including when it reopens from standby. The regular build
+still activates when the user opens Mini. The test runs a separate bundle without Keychain access, starts
 three loopback servers with temporary databases and seeds synthetic Orchard
 conversations. It tests migration, cache reuse, host isolation and access
 denial with a fake Keychain and an ephemeral WebKit store. It checks automatic
 local login, same-project and cross-host splits, draft retention and reconnects.
+It shortens the eviction delay and invokes the memory pressure handler directly
+to check timer cancellation, protection of drafts and pending files, and
+restoration of the host and conversation after a collapsed pane is reclaimed.
 It compares downloads from the file tree, file preview, chat attachment,
 original image and linked binary against their original bytes on both routes.
 The gateway test also covers direct links from older hosts.
@@ -150,6 +227,76 @@ status polling in the new process and restoring the workbench from the menu.
 The test does not exercise production TOTP, notification permissions or
 personal accounts. Measure physical footprint across Mini and its WebKit
 helpers together. A nil Swift view reference alone cannot prove process exit.
+
+### Paging and streaming measurements, 2026-12-16
+
+Two headless Chromium runs per configuration used the 400-turn fixture below.
+The same client received either a full snapshot or the new first page. The
+history response body dropped from 985,984 to 75,140 bytes. This excludes
+requests for earlier pages. With garbage collection requested, the initial
+JavaScript heap was 13.0–13.1 MB with the legacy response and 10.0 MB with
+paging. With the new client, searching for a reply in the middle of the
+history used 12.0 MB at the selected result in both runs. In the separate
+scroll test at widths of 1440 and 390 pixels, the selected result after
+traversing the history used 13.2 MB, compared with 40.9 MB before paging.
+These are samples after a requested collection, not peak allocations.
+
+A timer test sent 300 text changes at the actor's 33 ms interval. The client
+delivered 150 batches when focused and 38 in the background, preserving all
+versions. This measures scheduling, not CPU consumption or battery life.
+
+### Rendering measurements before paging, 2026-12-16
+
+The isolated fixture opened a single 400-turn conversation. Each turn included
+a prompt, a tool with about 2 KiB of output, a short reply and an end marker.
+Both builds used the same three-transcript cache. In three Chromium runs per
+build, median time from the sidebar click to detecting the final reply was
+455 ms before and 252 ms after. At the bottom, 40 of 1,600 entry elements
+were mounted. Median JS heap after requested garbage collection went from
+38.8 MB to 12.6 MB. In a separate scroll test, find raised the heap to
+40.9 MB and closing it brought the heap back to 14.9 MB.
+
+In two paired Mini runs the other pane kept a short conversation open.
+After scrolling to the first turn and back to the last, the two WebContent
+processes together used 232.7 vs 121.9 MB and 230.9 vs 122.3 MB of physical
+memory (decimal MB). The second pair ran the optimized build first. These
+measurements overlapped the browser test suite and preceded the change to
+QA window activation. They exclude the shell and other helpers.
+
+### Transcript cache measurements, 2026-12-16
+
+On Apple silicon the isolated two-pane Mini fixture kept a short conversation
+open on the right and opened 16 synthetic conversations on the left. Each
+conversation had 48 turns with one 32 KiB tool result per turn. The same
+native test binary loaded both frontend builds within each pair. Pairs 2
+and 6 ran the bounded cache first. Pairs 1 and 2 overlapped other tests.
+Pairs 4–6 sent the window to the back after switching. Pairs 5 and 6 also
+sampled native stacks. About 15 seconds after the final switch the combined physical
+footprint of the two WebContent processes was as follows, in decimal MB.
+
+| Run | Previous frontend | Bounded cache |
+| --- | ---: | ---: |
+| 1 | 184.0 | 163.3 |
+| 2 | 170.4 | 156.5 |
+| 3 | 156.6 | 137.9 |
+| 4 | 163.5 | 185.0 |
+| 5 | 174.0 | 137.3 |
+| 6 | 166.0 | 138.2 |
+
+The median paired reduction was 19.7 MB. Pair 4 used 21.5 MB more. Including
+the shell, GPU, networking and other observed helpers in pairs 2–6 gave
+changes ranging from −39.5 to +34.0 MB. These figures cannot predict the
+total footprint of two windows that stay on the same conversations.
+
+Main-process CPU over 12 seconds was higher with the bounded cache in all
+three foreground pairs (0.51–2.67% versus 0.03–0.20%). The last two pairs
+showed nearly equal CPU and then the opposite ordering. Pointer activity
+was uncontrolled and the higher baseline sample in pair 6 included AppKit
+mouse movement and WebKit event handling. CPU impact remains inconclusive.
+
+In two separate Chromium runs using the same synthetic histories on one
+page, the JS heap after a requested garbage collection at session 16 was
+42.2 MB before and 18.6 MB after. This measures only the JS heap.
 
 ### Local sample, 2026-12-14
 

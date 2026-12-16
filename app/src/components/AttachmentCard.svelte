@@ -24,7 +24,7 @@
 
   $effect(() => {
     const element = card;
-    if (!element || !image || visible) return;
+    if (!element || !image || visible || element.closest("[data-find-probe]")) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) visible = true;
     }, { rootMargin: "160px" });

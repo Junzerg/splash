@@ -21,7 +21,9 @@
   const project = $derived(projectById(session.project_id));
   const usage = $derived(session.meta.usage);
   const stats = $derived.by(() => {
-    let turns = 0, time = 0, ok = 0, failed = 0;
+    const earlier = transcripts[session.id]?.earlier;
+    let turns = earlier?.turns ?? 0, time = earlier?.time ?? 0;
+    let ok = earlier?.ok ?? 0, failed = earlier?.failed ?? 0;
     for (const e of entries) {
       if (e.kind === "turn_end") { turns++; time += e.duration_ms; }
       if (e.kind === "tool") { if (e.status === "failed") failed++; else ok++; }

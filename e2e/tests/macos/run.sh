@@ -46,7 +46,20 @@ UPDATE entries SET data = json_set(data, '$.attachments',
 UPDATE entries SET data = json_set(data, '$.text', json_extract(data, '$.text') || char(10) || char(10) ||
   '[Download harvest data](%E6%94%B6%E6%88%90%20%2B%2001.bin)') WHERE session_id='s_demo' AND idx=1;
 SQL
-env -i HOME="$root/home" PATH=/usr/bin:/bin SPLASH_DATA_DIR="$root/mac" target/debug/splash-server --port "${macPort}" --base-path /hosts/mac --name MacBook >"$root/mac.log" 2>&1 &
+if [[ ${SPLASH_MINI_MATH_ONLY:-} == 1 ]]; then
+    python3 - "$root/mac/splash.db" <<'PYTHON'
+import json, sqlite3, sys
+with open("fixtures/e2e/math.jsonl") as f:
+    lines = [json.loads(line)["line"] for line in f]
+prompt = next(row["params"]["prompt"][0]["text"] for row in lines if row.get("method") == "session/prompt")
+answer = "".join(row["params"]["update"]["content"]["text"] for row in lines if row.get("method") == "session/update")
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE sessions SET title=? WHERE id='s_demo'", (prompt,))
+    for idx, text in enumerate([prompt, answer]):
+        db.execute("UPDATE entries SET data=json_set(json_remove(data,'$.attachments'),'$.text',?) WHERE session_id='s_demo' AND idx=?", (text, idx))
+PYTHON
+fi
+env -i HOME="$root/home" PATH=/usr/bin:/bin SPLASH_DATA_DIR="$root/mac" "${SPLASH_VERIFY_SERVER:-target/debug/splash-server}" --port "${macPort}" --base-path /hosts/mac --name MacBook >"$root/mac.log" 2>&1 &
 pids[0]=$!
 curl --noproxy "*" -fsS --retry 8 --retry-connrefused --retry-delay 1 "$mac" >/dev/null
 kill "${pids[1]}"
@@ -64,6 +77,10 @@ python3 e2e/tests/macos/gateway.py "$root" "$macPort" "$nucPort" "$goPort" >"$ro
 pids+=($!)
 for i in {1..50}; do [[ -s "$root/gateway" ]] && break; sleep 0.1; done
 SPLASH_DATA_DIR="$root/mac" "target/Splash Mini Test.app/Contents/MacOS/Mini" "$mac" "$(cat "$root/gateway")" "$root/mac" "$(cat "$root/issuer")"
+if [[ ${SPLASH_MINI_MATH_ONLY:-} == 1 ]]; then
+    test -e "$root/mac/math-passed"
+    exit 0
+fi
 for i in {1..60}; do [[ -e "$root/mac/standby-passed" ]] && break; sleep 0.5; done
 test -e "$root/mac/standby-passed"
 test ! -e "$root/leak"

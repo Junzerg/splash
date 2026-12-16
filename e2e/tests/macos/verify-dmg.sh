@@ -22,11 +22,20 @@ cmp "$app/Contents/MacOS/Mini" "target/Splash Mini.app/Contents/MacOS/Mini"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 export SPLASH_DATA_DIR="$root/server"
 env -i HOME="$root/home" PATH=/usr/bin:/bin SPLASH_DATA_DIR="$SPLASH_DATA_DIR" \
-  target/debug/splash-server --name MacBook --base-path /hosts/mac --port "$port" "$root/Orchard" >"$root/server.log" 2>&1 &
+  "${SPLASH_VERIFY_SERVER:-target/debug/splash-server}" --name MacBook --base-path /hosts/mac --port "$port" "$root/Orchard" >"$root/server.log" 2>&1 &
 server=$!
 curl --noproxy "*" -fs --retry 10 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/" >/dev/null
 SPLASH_MINI_VERIFY_PORT="$port" "$app/Contents/MacOS/Mini" >"$root/client.log" 2>&1 &
 client=$!
+if [[ ${SPLASH_MINI_SKIP_CAPTURE:-} == 1 ]]; then
+    for ((i=0;i<30;i++)); do
+        if grep -F "Verified Mini workbench ready" "$root/client.log"; then exit 0; fi
+        kill -0 "$client" || break
+        sleep 1
+    done
+    echo "Packaged workbench did not become ready" >&2
+    exit 1
+fi
 sleep 6
 window=$(swift -e '
 import CoreGraphics
@@ -36,4 +45,4 @@ if let w = windows.first(where: { $0["kCGWindowOwnerPID"] as? Int == pid && $0["
     print(w["kCGWindowNumber"] as! Int)
 }' "$client")
 test -n "$window"
-[[ ${SPLASH_MINI_SKIP_CAPTURE:-} == 1 ]] || screencapture -x -o -l"$window" screenshots/macos/installed.png
+screencapture -x -o -l"$window" screenshots/macos/installed.png

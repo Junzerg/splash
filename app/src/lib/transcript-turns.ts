@@ -8,14 +8,15 @@ export type Activity = { kind: "activity"; items: Operation[]; thought?: Activit
 export type TurnRow = { kind: "entry"; item: IndexedEntry; detail: boolean } |
   Activity;
 export type TranscriptTurn = {
+  page?: { read(): Promise<TranscriptTurn[]>; load(): Promise<void>; error: boolean };
   key: number;
   rows: TurnRow[];
   end?: { entry: Extract<Entry, { kind: "turn_end" }>; index: number };
 };
 
-export function transcriptTurns(entries: Entry[]): TranscriptTurn[] {
+export function transcriptTurns(entries: Entry[], start = 0): TranscriptTurn[] {
   const turns: TranscriptTurn[] = [];
-  let turn: TranscriptTurn = { key: 0, rows: [] };
+  let turn: TranscriptTurn = { key: start, rows: [] };
 
   function finish() {
     if (!turn.rows.length && !turn.end) return;
@@ -32,7 +33,8 @@ export function transcriptTurns(entries: Entry[]): TranscriptTurn[] {
     turns.push(turn);
   }
 
-  for (const [index, entry] of entries.entries()) {
+  for (const [offset, entry] of entries.entries()) {
+    const index = start + offset;
     if (entry.kind === "divider" || (entry.kind === "user" &&
       turn.rows.length && !turn.rows.some((row) => row.kind === "entry" && row.item.entry.kind === "user"))) {
       finish();

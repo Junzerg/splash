@@ -473,6 +473,10 @@ export class App {
     return testId(this.transcript, "tool", { status });
   }
 
+  formulas(status?: "ready" | "error") {
+    return testId(this.transcript, "markdown-math", status ? { status } : {});
+  }
+
   /** Diagram blocks (```mermaid fences) in the transcript; `data-status` is
    * pending, rendering, ready or error, `data-view` diagram or source. */
   diagrams(status?: "pending" | "rendering" | "ready" | "error") {

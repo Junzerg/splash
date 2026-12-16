@@ -10,15 +10,37 @@
   import { splitFences } from "../../lib/highlight";
   import { openTab } from "../../lib/tabs.svelte";
   import { rel, relText } from "../../lib/paths";
-  import { copyContent } from "../../lib/system";
+  import { copyContent, showError } from "../../lib/system";
   import { liveOperationLabel, operationIcon } from "../../lib/transcript-turns";
-  import type { Entry } from "../../bindings";
+  import { api } from "../../bindings";
+  import type { ToolWithOutput } from "../../lib/transcript-pages.svelte";
 
-  type Tool = Extract<Entry, { kind: "tool" }>;
-  let { entry, cwd, expandEdits = true, compact = false, caption }: {
-    entry: Tool; cwd: string; expandEdits?: boolean; compact?: boolean; caption?: string;
+
+  let { entry: summary, cwd, expandEdits = true, compact = false, caption }: {
+    entry: ToolWithOutput; cwd: string; expandEdits?: boolean; compact?: boolean; caption?: string;
   } = $props();
   let open = $state(false);
+  let fetched = $state.raw<{ source: ToolWithOutput; entry: ToolWithOutput }>();
+  const entry = $derived(fetched?.source === summary ? fetched.entry : summary);
+  const loading = $derived(open && !!entry.deferred);
+
+  $effect(() => {
+    const source = summary;
+    const pending = source.deferred;
+    if (!open || !pending) return;
+    let disposed = false;
+    api.transcript_tool(pending.session, pending.index, source.id, pending.version).then(value => {
+      if (!disposed && value.kind === "tool") fetched = { source, entry: value };
+    }).catch(error => {
+      if (disposed) return;
+      open = false;
+      showError(error);
+    });
+    return () => {
+      disposed = true;
+      fetched = undefined;
+    };
+  });
   const uid = $props.id();
   const bodyId = `tool-${uid}`;
 
@@ -57,7 +79,7 @@
     ...shellOutput.flatMap((output) => splitFences(output).map((segment) =>
       segment.kind === "code" ? segment.code : segment.text)),
   ].filter(Boolean).join("\n\n") : "");
-  const hasBody = $derived(diffs.length > 0 || texts.length > 0 || !!entry.output || !!command);
+  const hasBody = $derived(!!entry.deferred || diffs.length > 0 || texts.length > 0 || !!entry.output || !!command);
   // Diffs are the interesting part of an edit: show them without a click.
   $effect(() => {
     if (expandEdits && diffs.length && entry.status === "completed" && entry.tool_kind === "edit") open = true;
@@ -106,7 +128,9 @@
     {/if}
     {#if hasBody && !compact}<span class="twist" aria-hidden="true"><Chevron {open} /></span>{/if}
   </div>
-  {#if open}
+  {#if loading}
+    <div class="body" id={bodyId} aria-busy="true"><span class="spinner"></span></div>
+  {:else if open}
     <div class="body" class:shell-card={!!shellText} id={bodyId}>
       {#if shellText}
         <div class="shell-header">

@@ -8,6 +8,7 @@ import { FIXTURES, REPO_ROOT } from "../../support/paths.ts";
 import type { Page } from "@playwright/test";
 import { capture } from "../../support/capture.ts";
 import { App } from "../../support/app.ts";
+import { Attachments } from "../../support/attachments.ts";
 import { Attention } from "../../support/views.ts";
 
 test("a turn streams text and tools, then retitles the session from the prompt", async ({ splash }) => {
@@ -40,6 +41,67 @@ test("sent messages render only the lines the user typed", async ({ splash }) =>
   }
 });
 
+test("recent history stays warm and evicted history reloads without losing drafts", async ({ splash }) => {
+  const { app, page } = splash;
+  const attachments = new Attachments(page);
+  const first = await app.newSession({ where: "in_place" });
+  await app.prompt("First transcript");
+  const second = await app.newSession({ where: "in_place" });
+  await app.prompt("Second transcript");
+  await app.composer.fill("Unsent notes");
+  await attachments.input.setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("keep") });
+  await expect(attachments.draft).toHaveCount(1);
+  await app.newSession({ where: "in_place" });
+  await app.sessionRowById(first).click();
+  await expect(app.entries("user")).toContainText("First transcript");
+  await app.newSession({ where: "in_place" });
+
+  // Hold each new snapshot so a warm local copy can be distinguished from
+  // an evicted one, even when the backend normally responds immediately.
+  for (const id of [first, second]) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const url = "**/__cmd/transcript_page";
+    await page.route(url, async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      const requested = page.waitForRequest(url);
+      await app.sessionRowById(id).click();
+      await requested;
+      if (id === first) await expect(app.entries("user")).toContainText("First transcript");
+      else {
+        await expect(app.transcriptEmpty).toBeVisible();
+        await expect(app.entries("user")).toHaveCount(0);
+        await expect(app.composer).toHaveValue("Unsent notes");
+        await expect(attachments.draft).toHaveCount(1);
+      }
+    } finally {
+      release();
+    }
+    await expect(app.entries("user")).toContainText(id === first ? "First transcript" : "Second transcript");
+  }
+  await expect(app.composer).toHaveValue("Unsent notes");
+  await expect(attachments.draft).toHaveCount(1);
+});
+
+test("an evicted background conversation still reports and restores permission requests", async ({ splash }) => {
+  const { app, world } = splash;
+  world.agents.fixture("claude", "pool/read.jsonl");
+  const id = await app.newSession({ where: "in_place" });
+  await app.send("Find calc.py");
+  await expect(app.permissions("pending")).toHaveCount(1);
+  for (let i = 0; i < 3; i++) await app.newSession({ agent: "glue", where: "in_place" });
+  const row = app.sessionRowById(id);
+  await expect(row).toHaveAttribute("data-status", "awaiting_permission");
+  await row.click();
+  await expect(app.permissions("pending")).toHaveCount(1);
+  await app.allowPermissions(2);
+  await app.expectStatus("idle");
+  await expect(app.turnEnds()).toHaveCount(1);
+});
+
 test("live transcript updates survive an older delayed snapshot", async ({ splash }) => {
   const { app, page, backend, harness } = splash;
   const id = await app.newSession({ where: "in_place" });
@@ -48,7 +110,7 @@ test("live transcript updates survive an older delayed snapshot", async ({ splas
   let snapshotCaptured = false;
   let other: Page | undefined;
 
-  await page.route("**/__cmd/open_session", async (route) => {
+  await page.route("**/__cmd/transcript_page", async (route) => {
     // Capture a real, empty snapshot before the other client starts a turn.
     const response = await route.fetch();
     snapshotCaptured = true;
@@ -74,7 +136,7 @@ test("live transcript updates survive an older delayed snapshot", async ({ splas
   } finally {
     releaseSnapshot();
     await other?.close();
-    await page.unroute("**/__cmd/open_session");
+    await page.unroute("**/__cmd/transcript_page");
   }
 });
 

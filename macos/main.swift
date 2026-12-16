@@ -19,6 +19,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var ready = false
   private var standby: Task<Void, Never>?
   private var asleep = false
+  private let memoryPressure = DispatchSource.makeMemoryPressureSource(
+    eventMask: [.warning, .critical], queue: .main)
   lazy var window: NSWindow = {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1150, height: 760),
@@ -55,6 +57,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let defaults = UserDefaults.standard
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    memoryPressure.setEventHandler { [weak self] in
+      self?.trimHiddenPages()
+    }
+    memoryPressure.activate()
     let menu = NSMenu()
     status.menu = menu
     for (i, host) in hosts.enumerated() {
@@ -199,6 +205,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return item
   }
 
+  func trimHiddenPages() {
+    for pane in panes { pane.scheduleHiddenPages(after: .zero) }
+  }
+
   @objc func toggleSplit() {
     guard ready, !asleep, window.isVisible else { return }
     if isSplit {
@@ -214,18 +224,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             origin: window.frame.origin, size: NSSize(width: width, height: window.frame.height)),
           to: window.screen), display: true)
     }
+    let selection = right?.index ?? left.index
     let pane = right ?? WorkbenchPane(app: self)
     right = pane
     split.addSplitViewItem(item(for: pane))
     split.view.layoutSubtreeIfNeeded()
     split.splitView.setPosition(split.view.bounds.width / 2, ofDividerAt: 0)
-    pane.show(pane.web == nil ? left.index : pane.index)
+    pane.show(selection)
     updateSplitControls()
   }
 
   private func hideRight() {
     guard isSplit else { return }
     split.removeSplitViewItem(split.splitViewItems[1])
+    right?.scheduleHiddenPages()
     window.minSize.width = 650
     window.makeFirstResponder(left.web)
     updateSplitControls()
@@ -254,9 +266,40 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       wake(i)
       return
     }
-    window.makeKeyAndOrderFront(nil)
-    focused.show(i)
-    NSApp.activate(ignoringOtherApps: true)
+    #if SMOKE
+      if ProcessInfo.processInfo.environment["SPLASH_MINI_MATH_ONLY"] == "1" {
+        window.alphaValue = 0
+      }
+      // QA needs a rendered window for WebKit and captures. Keep the user's
+      // current app in front on launch, host changes and standby wake.
+      if !window.isVisible { window.orderBack(nil) }
+      focused.show(i)
+    #else
+      if routes.verifying {
+        let hidden = ProcessInfo.processInfo.environment["SPLASH_MINI_SKIP_CAPTURE"] == "1"
+        if hidden { window.alphaValue = 0 }
+        window.orderBack(nil)
+        focused.show(i)
+        if hidden, let view = focused.web {
+          Task {
+            for _ in 0..<100 {
+              let result = try? await view.evaluateJavaScript(
+                "window.canDiscard()", contentWorld: .defaultClient)
+              if result as? Bool == true {
+                print("Verified Mini workbench ready")
+                fflush(stdout)
+                return
+              }
+              try? await Task.sleep(for: .milliseconds(200))
+            }
+          }
+        }
+        return
+      }
+      window.makeKeyAndOrderFront(nil)
+      focused.show(i)
+      NSApp.activate(ignoringOtherApps: true)
+    #endif
   }
 
   func dispose() {
@@ -290,7 +333,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   func clearGatewayViews(except logout: WKWebView) {
     for pane in panes {
-      for (i, view) in pane.webs where !hosts[i].isLocal && view !== logout {
+      for i in hosts.indices where !hosts[i].isLocal && pane.webs[i] !== logout {
         pane.dispose(i)
       }
     }
@@ -335,7 +378,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 MainActor.assumeIsolated {
   let application = NSApplication.shared
+  #if SMOKE
+    if ProcessInfo.processInfo.environment["SPLASH_MINI_MATH_ONLY"] == "1" {
+      application.setActivationPolicy(.accessory)
+    }
+  #endif
   let delegate = App()
+  if delegate.routes.verifying { application.setActivationPolicy(.accessory) }
   application.delegate = delegate
   withExtendedLifetime(delegate) { application.run() }
 }

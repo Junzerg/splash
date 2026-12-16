@@ -30,6 +30,8 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
   var index = 0
   private(set) var webs: [Int: WKWebView] = [:]
   var web: WKWebView? { webs[index] }
+  private var eviction: [Int: Task<Void, Never>] = [:]
+  private var savedFragments: [Int: String] = [:]
   private var retries: [Int: Task<Void, Never>] = [:]
   private var offline: Set<Int> = []
   weak var splitButton: NSButton?
@@ -73,7 +75,9 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
     var url = hosts[i].url
     // Keep the current conversation on reconnect. A new right-hand
     // workbench starts in the session picker, including on compact layouts.
-    if isHostPage(view.url, for: hosts[i]), let fragment = view.url?.fragment,
+    if let saved = savedFragments.removeValue(forKey: i) {
+      url = URL(string: "#" + saved, relativeTo: url)?.absoluteURL ?? url
+    } else if isHostPage(view.url, for: hosts[i]), let fragment = view.url?.fragment,
       fragment.hasPrefix("/session/")
     {
       url = URL(string: "#" + fragment, relativeTo: url)?.absoluteURL ?? url
@@ -171,6 +175,7 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
     let config = WKWebViewConfiguration()
     config.websiteDataStore = hosts[i].store
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    config.userContentController.addUserScript(Self.trackInteraction)
     let browser = WKWebView(frame: .zero, configuration: config)
     browser.navigationDelegate = self
     browser.uiDelegate = self
@@ -223,6 +228,7 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
   }
 
   func display(_ i: Int) {
+    eviction.removeValue(forKey: i)?.cancel()
     let previous = index
     if i != previous {
       if let current = webs[previous] {
@@ -242,9 +248,78 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
     }
     updateChrome()
     if created { loadPage(for: i) }
+    scheduleHiddenPages()
   }
 
+  // Older hosts cannot report off-screen drafts. Only discard a pristine
+  // document in that case (e.g. the initial right-hand session picker).
+  private static let trackInteraction = WKUserScript(
+    source: """
+      (() => {
+        let untouched = true;
+        for (const kind of ['pointerdown', 'click', 'keydown', 'input', 'change', 'paste', 'drop']) {
+          window.addEventListener(kind, () => { untouched = false }, { capture: true, once: true });
+        }
+        window.canDiscard = () => {
+          const page = document.querySelector('.workbench[data-ready="true"]');
+          if (!page || document.querySelector('[role="dialog"], dialog[open]')) return false;
+          const safe = page.dataset.miniDiscardable;
+          return safe === undefined ? untouched : safe === 'true';
+        };
+      })();
+      """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
+
+  private func hidden(_ i: Int) -> Bool {
+    i != index || (self === app.right && !app.isSplit)
+  }
+
+  func scheduleHiddenPages(after delay: Duration? = nil) {
+    for i in webs.keys where hidden(i) {
+      // Switching between other hosts must not extend this page's lifetime.
+      if delay == nil && eviction[i] != nil { continue }
+      scheduleEviction(i, after: delay ?? .seconds(300))
+    }
+  }
+
+  private func scheduleEviction(_ i: Int, after delay: Duration) {
+    eviction[i]?.cancel()
+    eviction[i] = Task { [weak self] in
+      if delay != .zero { try? await Task.sleep(for: delay) }
+      guard !Task.isCancelled else { return }
+      await self?.releaseIfIdle(i)
+    }
+  }
+
+  private func releaseIfIdle(_ i: Int) async {
+    guard hidden(i), let view = webs[i] else { eviction[i] = nil; return }
+    // A download or a pressure event during navigation shouldn't strand
+    // a hidden page. Don't periodically wake pages known to have drafts.
+    if view.isLoading || app.downloads.isBusy || app.window.attachedSheet != nil {
+      scheduleEviction(i, after: .seconds(60))
+      return
+    }
+    defer {
+      if !Task.isCancelled { eviction[i] = nil }
+    }
+    guard let url = view.url, isHostPage(url, for: hosts[i]) else { return }
+    let safe = try? await view.evaluateJavaScript("window.canDiscard()", contentWorld: .defaultClient)
+    // A host may have been shown, replaced or signed out during the probe.
+    guard !Task.isCancelled, safe as? Bool == true, hidden(i), webs[i] === view,
+      !view.isLoading, view.url == url, !app.downloads.isBusy, app.window.attachedSheet == nil
+    else { return }
+    dispose(i)
+    savedFragments[i] = url.fragment(percentEncoded: true) ?? ""
+  }
+
+  #if SMOKE
+    func waitForEvictions() async {
+      for task in Array(eviction.values) { await task.value }
+    }
+  #endif
+
   func dispose(_ i: Int) {
+    eviction.removeValue(forKey: i)?.cancel()
+    savedFragments[i] = nil
     retries[i]?.cancel()
     retries.removeValue(forKey: i)
     offline.remove(i)
@@ -258,6 +333,7 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
 
   func dispose() {
     for i in Array(webs.keys) { dispose(i) }
+    savedFragments.removeAll()
   }
 
   // The web client opens external conversation links with window.open.

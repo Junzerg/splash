@@ -17,7 +17,8 @@
   import DocPreview from "./components/DocPreview.svelte";
   import IconButton from "./components/ui/IconButton.svelte";
   import { api } from "./bindings";
-  import { app, loadAll, currentSession } from "./lib/sessions.svelte";
+  import { app, drafts, loadAll, currentSession } from "./lib/sessions.svelte";
+  import { attachmentDrafts } from "./lib/attachments.svelte";
   import { layout, saveLayout, clamp, rightVisible, leftVisible, setNarrow, setCompact, closeLeftOverlay, toggleLeft, NARROW_WIDTH, COMPACT_WIDTH } from "./lib/layout.svelte";
   import { preview } from "./lib/customize.svelte";
   import { installRoute, syncPlaygroundHash } from "./lib/route.svelte";
@@ -42,6 +43,13 @@
   installLive();
   // Loaded and routed: the URL's view is shown (data-ready, for the tests).
   let routeInstalled = $state(false);
+  // Mini can release a hidden workbench. Include sessions whose composers
+  // have already unmounted, and expose only a boolean to the native client.
+  const canDiscard = $derived(serverMode && !inHostShell && routeInstalled &&
+    !app.newSession && !app.settings && !folderPicker.open && !github.issueOpen &&
+    !github.draft.title && !github.draft.body &&
+    !Object.values(drafts).some(Boolean) &&
+    !Object.values(attachmentDrafts).some(files => files.length));
   async function restoreWorkspace() {
     await loadAll();
     if (!routeInstalled) { installRoute(); routeInstalled = true; }
@@ -89,7 +97,8 @@
   });
 </script>
 
-<div class="workbench" data-testid="app" data-ready={routeInstalled} bind:clientWidth={workbenchWidth} style:grid-template-columns={leftColumn ? `${leftWidth}px 1px minmax(0, 1fr)` : "minmax(0, 1fr)"}>
+<div class="workbench" data-testid="app" data-ready={routeInstalled} data-mini-discardable={canDiscard}
+  bind:clientWidth={workbenchWidth} style:grid-template-columns={leftColumn ? `${leftWidth}px 1px minmax(0, 1fr)` : "minmax(0, 1fr)"}>
   {#if leftColumn}
     <div class="left" data-testid="workbench-sidebar"><Sidebar /></div>
     <Splitter axis="x" label="Resize sidebar" value={leftWidth} min={200} max={leftMax} onmove={(d) => (layout.left = clamp(leftWidth + d, 200, leftMax))} onend={saveLayout} />

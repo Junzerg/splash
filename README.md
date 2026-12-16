@@ -378,6 +378,14 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
     <td width="50%" valign="top"><strong>Find text in a conversation</strong><br><a href="screenshots/workbench/conversation-activity-mobile-find.jpg"><img src="screenshots/workbench/conversation-activity-mobile-find.jpg" alt="A phone-width browser showing the find bar and highlighted matches in the visible fixture conversation" width="280"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Math in replies · Web</strong><br><a href="screenshots/workbench/math.jpg"><img src="screenshots/workbench/math.jpg" alt="A synthetic probability example with Chinese text, a fraction and a matrix in the transcript and latest reply" width="100%"></a><br><a href="screenshots/workbench/math-literals.jpg">Prices, code and invalid formulas</a></td>
+    <td width="50%" valign="top"><strong>Math in replies · Splash Mini</strong><br><a href="screenshots/macos/math.png"><img src="screenshots/macos/math.png" alt="The same synthetic example in Mini’s native WebKit view connected to an isolated Mac host" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Find in a long conversation · Web</strong><br><a href="screenshots/workbench/long-conversation-find.jpg"><img src="screenshots/workbench/long-conversation-find.jpg" alt="Search highlights build 52 in a synthetic 100-turn conversation" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Continue reading · Web</strong><br><a href="screenshots/workbench/long-conversation-reading.jpg"><img src="screenshots/workbench/long-conversation-reading.jpg" alt="Build 52 stays in view after closing search in the simulated build review" width="100%"></a></td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><strong>Live action folded</strong><br><a href="screenshots/workbench/conversation-activity-running.jpg"><img src="screenshots/workbench/conversation-activity-running.jpg" alt="A fixture agent's progress message followed by one running command summary" width="100%"></a></td>
     <td width="50%" valign="top"><strong>Live title updates with actions open</strong><br><a href="screenshots/workbench/conversation-activity-live-expanded.jpg"><img src="screenshots/workbench/conversation-activity-live-expanded.jpg" alt="The latest fixture progress title above the same open operation list, with stdout visible in the first shell panel" width="100%"></a></td>
   </tr>

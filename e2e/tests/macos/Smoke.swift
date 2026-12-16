@@ -118,7 +118,8 @@ func smoke(_ app: App) async {
   properties[.expires] = Date.distantPast
   precondition(Host.persistentCookie(properties) == nil)
 
-  app.window.setContentSize(NSSize(width: 1220, height: 760))
+  let mathOnly = process.environment["SPLASH_MINI_MATH_ONLY"] == "1"
+  app.window.setContentSize(mathOnly ? NSSize(width: 1440, height: 960) : NSSize(width: 1220, height: 760))
   app.show(0)
   await pause(3)
   let editItems = NSApp.mainMenu?.items.dropFirst().first?.submenu?.items ?? []
@@ -133,15 +134,45 @@ func smoke(_ app: App) async {
   precondition(app.hosts[0].isLocal)
   await waitFor(firstSession, in: app.left.web!)
   try! await app.left.web!.evaluateJavaScript("\(firstSession)?.click()")
+  if mathOnly {
+    let view = app.left.web!
+    await waitFor(displayMath, in: view)
+    await waitFor(inlineMath, in: view)
+    let display = try! await view.evaluateJavaScript("\(displayMath).textContent") as? String
+    precondition(display?.contains("上涨") == true && display?.contains("54%") == true)
+    _ = try! await view.callAsyncJavaScript(
+      "await document.fonts.ready; return true", arguments: [:], in: nil, contentWorld: .page)
+    if process.environment["SPLASH_CAPTURE_SCREENSHOTS"] == "1" {
+      let snapshot = try! await view.takeSnapshot(configuration: nil)
+      let png = NSBitmapImageRep(data: snapshot.tiffRepresentation!)!.representation(
+        using: .png, properties: [:])!
+      try! png.write(to: URL(fileURLWithPath: "screenshots/macos/math.png"))
+    }
+    try! Data().write(to: app.routes.directory.appendingPathComponent("math-passed"))
+    print("Verified inline and display math in Mini")
+    NSApp.terminate(nil)
+    return
+  }
   await capture("local")
   await verifyDownloads(app.left.web!)
   do {
     let original = app.left.web!
     app.left.splitButton!.performClick(nil)
     await capture("split-library")
+    let pane = app.right!
+    await waitFor(librarySession("s_pack"), in: pane.web!)
+    // A pristine session picker on an older server can be released too.
+    weak var picker = pane.web
+    try! await pane.web!.evaluateJavaScript("\(miniWorkbench).removeAttribute('data-mini-discardable')")
+    app.toggleSplit()
+    pane.scheduleHiddenPages(after: .milliseconds(100))
+    await pane.waitForEvictions()
+    precondition(pane.webs.isEmpty && app.left.web === original)
+    app.toggleSplit()
     let second = app.right!.web!
     precondition(app.isSplit && original !== second)
     await waitFor(librarySession("s_pack"), in: second)
+    precondition(picker == nil)
     try! await second.evaluateJavaScript("\(librarySession("s_pack")).click()")
     await pause(1)
     try! await second.evaluateJavaScript(
@@ -173,6 +204,9 @@ func smoke(_ app: App) async {
     try! await remote.evaluateJavaScript("\(librarySession("s_demo")).click()")
     await capture("split-hosts")
     precondition(remote.url?.fragment == original.url?.fragment)
+    app.trimHiddenPages()
+    await pane.waitForEvictions()
+    precondition(pane.webs[0] === second && pane.web === remote && app.left.web === original)
     app.right!.show(0)
     let kept = try! await second.evaluateJavaScript("\(draftInput).value") as? String
     precondition(kept == "Add a shift for quality checks.")
@@ -185,7 +219,67 @@ func smoke(_ app: App) async {
     await pause(3)
     precondition(second.url?.fragment == "/session/s_pack")
     precondition(app.left.web === original && original.url?.fragment == "/session/s_demo")
+    // An attachment in a different session is invisible to the current composer.
+    await waitFor(attachmentInput, in: second)
+    try! await second.evaluateJavaScript("""
+      (() => {
+        const input = \(attachmentInput);
+        const files = new DataTransfer();
+        files.items.add(new File(['draft'], 'harvest.txt'));
+        input.files = files.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      })()
+      """)
+    await waitFor(removeAttachment, in: second)
+    try! await second.evaluateJavaScript("\(sessionSidebar)?.click()")
+    await waitFor(firstSession, in: second)
+    try! await second.evaluateJavaScript("\(firstSession).click()")
+    await pause(1)
+    precondition(second.url?.fragment == "/session/s_demo")
     app.toggleSplit()
+    app.trimHiddenPages()
+    await pane.waitForEvictions()
+    precondition(pane.web === second && pane.webs[1] == nil)
+    app.toggleSplit()
+    pane.show(1)
+    let reopened = pane.web!
+    precondition(reopened !== remote)
+    await waitFor(draftInput, in: reopened)
+    precondition(reopened.url?.fragment == "/session/s_demo")
+    // Re-showing the pane cancels a pending timer, even if it hides again.
+    app.toggleSplit()
+    pane.scheduleHiddenPages(after: .milliseconds(100))
+    app.toggleSplit()
+    await pause(1)
+    precondition(pane.web === reopened)
+    app.toggleSplit()
+    app.trimHiddenPages()
+    await pane.waitForEvictions()
+    precondition(pane.web == nil && pane.webs[0] === second)
+    app.toggleSplit()
+    precondition(pane.index == 1)
+    await waitFor(draftInput, in: pane.web!)
+    precondition(pane.web?.url?.fragment == "/session/s_demo")
+    pane.show(0)
+    try! await second.evaluateJavaScript("\(sessionSidebar)?.click()")
+    await waitFor(packingSession, in: second)
+    try! await second.evaluateJavaScript("\(packingSession).click()")
+    await waitFor(removeAttachment, in: second)
+    try! await second.evaluateJavaScript("\(removeAttachment).click()")
+    await pause(1)
+    // Older clients cannot vouch for other sessions after any interaction.
+    let flag = try! await second.evaluateJavaScript("\(miniWorkbench).dataset.miniDiscardable")
+    precondition(flag as? String == "true")
+    try! await second.evaluateJavaScript("\(miniWorkbench).removeAttribute('data-mini-discardable')")
+    app.toggleSplit()
+    app.trimHiddenPages()
+    await pane.waitForEvictions()
+    precondition(pane.web === second)
+    try! await second.evaluateJavaScript("\(miniWorkbench).setAttribute('data-mini-discardable', 'true')")
+    app.trimHiddenPages()
+    await pane.waitForEvictions()
+    precondition(pane.webs.isEmpty && app.left.web === original)
+    print("Hidden workbench eviction, draft protection and restore passed")
     let jar = app.hosts[1].store.httpCookieStore
     for cookie in await jar.allCookies() { await jar.deleteCookie(cookie) }
   }
@@ -244,7 +338,7 @@ func smoke(_ app: App) async {
   precondition(app.right?.web != nil)
   app.left.show(2)
   app.signOut()
-  await pause(2)
+  await waitFor(gatewaySignOut, in: app.left.web!)
   precondition((app.left.web?.value(forKey: "drawsBackground") as? Bool) == true)
   precondition(app.hosts[0].summary.contains("running"))
   try! await app.left.web!.evaluateJavaScript("\(gatewaySignOut).click()")
