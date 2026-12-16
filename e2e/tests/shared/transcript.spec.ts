@@ -1,7 +1,7 @@
 // The transcript: streamed messages and tools, thinking, permissions, stopping
 // a turn, slash commands, usage, and an agent that dies mid-turn.
 import { expect, test } from "../../fixtures.ts";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { FIXTURES, REPO_ROOT } from "../../support/paths.ts";
@@ -394,6 +394,9 @@ test("chat file links use the session workspace and never open a browser tab", a
   copyFileSync(join(REPO_ROOT, screenshot), join(world.repo, screenshot));
   const outside = join(world.control, "private deployment.log");
   writeFileSync(outside, "Not in the session workspace");
+  const binary = "结果 + 01.bin";
+  const bytes = Buffer.from("Orchard\0export\n");
+  writeFileSync(join(world.repo, binary), bytes);
   const fixture = join(world.control, "file-links.jsonl");
   const messages = readFileSync(join(FIXTURES, "claude", "read.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   let written = false;
@@ -402,7 +405,7 @@ test("chat file links use the session workspace and never open a browser tab", a
     if (update?.sessionUpdate !== "agent_message_chunk") return [message];
     if (written) return [];
     written = true;
-    update.content.text = `[Deployment log](${pathToFileURL(outside).href}) and [Source file](${join(world.repo, "calc.py")}:1)\n\n![Agent team](${screenshot})\n\n![Missing preview](missing.jpg)`;
+    update.content.text = `[Deployment log](${pathToFileURL(outside).href}) and [Source file](${join(world.repo, "calc.py")}:1)\n\n![Agent team](${screenshot})\n\n![Missing preview](missing.jpg)\n\n[Download results](${encodeURIComponent(binary)})`;
     return [message];
   }).map((message) => JSON.stringify(message)).join("\n") + "\n");
   world.agents.fixture("claude", fixture);
@@ -424,6 +427,17 @@ test("chat file links use the session workspace and never open a browser tab", a
   await expect(app.chatFileLink(0)).not.toHaveAttribute("href");
   await app.chatFileLink(0).click();
   await expect(app.ui.errorToasts.last()).toContainText("outside the session folder");
+  if (splash.harness === "web") {
+    const [result] = await Promise.all([page.waitForEvent("download"), app.chatFileLink(2).click()]);
+    expect(result.suggestedFilename()).toBe(binary);
+    expect(readFileSync(await result.path())).toEqual(bytes);
+  } else {
+    const destination = join(world.control, binary);
+    writeFileSync(join(world.control, "dialog.json"), JSON.stringify([destination]));
+    await app.chatFileLink(2).click();
+    await expect.poll(() => existsSync(destination) && readFileSync(destination).equals(bytes)).toBe(true);
+  }
+  await expect(app.sessionTab("chat")).toHaveAttribute("aria-selected", "true");
   await app.chatFileLink(1).click();
   await expect(app.sessionTab("file", join(world.repo, "calc.py"))).toHaveAttribute("aria-selected", "true");
   expect(page.url()).toBe(originalUrl);

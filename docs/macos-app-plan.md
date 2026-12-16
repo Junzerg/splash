@@ -1,8 +1,8 @@
 # Splash Mini for macOS
 
-Splash Mini is the Phase 6 remote client. It runs one native AppKit host switcher and
-lazily caches one WKWebView per visited host while the window is open, matching the
-web shell's instant host switching without white flashes. Closing the window releases
+Splash Mini is the Phase 6 remote client. Its AppKit window supports two
+side-by-side workbenches. Each pane caches one WKWebView per visited host.
+The panes share sign-in and a single status monitor per host. Closing the window releases
 all web views and leaves a menu bar item. It never starts or stops the servers, shells
 or agents.
 
@@ -27,6 +27,14 @@ fixture uses an ad hoc signature and no real credentials. An explicit
 `SIGN_IDENTITY=-` is for local tests only. Packaging rejects ad hoc signatures.
 Quit Mini and replace the copy in Applications to avoid opening an older build.
 
+- Press **⌘\\** or click the split icon beside Reconnect to open the session
+  library on the right. Choose another conversation in the same project,
+  start a session, or select a different host in the right toolbar.
+  Drag the divider to resize. Press the shortcut again to hide the right pane.
+  Reopening it in the same window restores its pages and drafts. Close the
+  window to release both panes and their cached pages.
+- Click inside a pane to target it with the host shortcuts or ⌘R.
+  Each toolbar also controls its own pane.
 - ⌘1 selects MacBook. On launch and MacBook reconnect, the client checks
   whether the current user's process listening on loopback port 4780 also
   holds the server lock in ~/Library/Application Support/SplashServer
@@ -39,8 +47,14 @@ Quit Mini and replace the copy in Applications to avoid opening an older build.
   Remote connections use the Splash Web OIDC session. Complete sign-in at
   auth.junzerg.cn inside Mini. The callback returns to the selected host.
   Enter that host’s Splash server token if prompted.
-- ⌘R reconnects. A failed initial connection retries after ten seconds.
+- ⌘R reconnects the selected pane. If MacBook changes between Local and
+  Gateway, both panes discard their MacBook pages to switch login stores.
+  A failed initial connection retries after ten seconds.
   The embedded web client handles stream reconnection.
+- Use Download in Files, the file preview or a chat attachment to open the
+  macOS Save panel. Choose a location or cancel to stay in the session.
+  Mini keeps an existing destination intact until the transfer finishes.
+  External web links open in the default browser.
 - ⌘W closes the window. Use the droplet menu to reopen any host, enable
   attention notifications, or quit with ⌘Q.
 
@@ -117,10 +131,17 @@ The Intel slice was cross-compiled and has not run on an Intel Mac.
 Build the server with `cargo build --no-default-features --bin splash-server`.
 Run `e2e/tests/macos/run.sh` in a logged-in Mac session with screen capture
 available. This runs a separate test bundle without Keychain access, starts
-three loopback servers with temporary databases, seeds a synthetic conversation,
-tests migration, cache reuse, host isolation and access denial with a fake
-Keychain and an ephemeral WebKit store. It checks automatic local login,
-simulates the missing local data directory and
+three loopback servers with temporary databases and seeds synthetic Orchard
+conversations. It tests migration, cache reuse, host isolation and access
+denial with a fake Keychain and an ephemeral WebKit store. It checks automatic
+local login, same-project and cross-host splits, draft retention and reconnects.
+It compares downloads from the file tree, file preview, chat attachment,
+original image and linked binary against their original bytes on both routes.
+The gateway test also covers direct links from older hosts.
+The smoke build substitutes an isolated destination for the system Save panel.
+On a signed build, check Save, Cancel and replacement of an existing file
+with a disposable test file.
+It simulates the missing local data directory and
 uses a loopback proxy and a separate fixture origin to check the login redirect,
 per-host token isolation, gateway logout and recovery from a simulated 401.
 It captures the window, switches hosts and reopens after 45 seconds with a

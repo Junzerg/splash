@@ -51,7 +51,12 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         mount = self.path.split("/")[2]
-        if mount != "mac" and "splash_auth_" in cookie:
+        if mount not in ports:
+            self.send_error(404)
+            return
+        expected = "splash_auth_" + (root / mount / "server.token").read_text()[:12]
+        if any(part.strip().startswith("splash_auth_") and part.strip().split("=")[0] != expected
+               for part in cookie.split(";")):
             (root / "leak").touch()
             self.send_error(400)
             return
@@ -67,7 +72,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         self.wfile.write(response.read())
         connection.close()
 
-    do_GET = do_POST = proxy
+    do_GET = do_HEAD = do_POST = proxy
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)

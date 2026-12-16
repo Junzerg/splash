@@ -1,5 +1,6 @@
 <script lang="ts">
   import { copyContent, openExternal, showError } from "../../lib/system";
+  import { downloadWorkspaceFile } from "../../lib/download";
   import { downloadAttachment } from "../../lib/attachments.svelte";
   import { currentId } from "../../lib/sessions.svelte";
   import { openTab } from "../../lib/tabs.svelte";
@@ -104,8 +105,14 @@
     const match = /^(.*?\S):(\d+)(?::\d+)?$/.exec(path);
     const filePath = match?.[1] ?? path;
     const line = match ? Number(match[2]) : undefined;
-    await readWorkspaceFile(id, filePath);
-    if (id === currentId()) openTab({ kind: "file", path: filePath, line });
+    const file = await readWorkspaceFile(id, filePath);
+    if (id !== currentId()) return;
+    // A link to a non-previewable deliverable should save the original
+    // instead of opening an empty binary or size-limit tab.
+    if (!file.image_data_url && (file.binary || file.too_large)) {
+      return downloadWorkspaceFile(id, filePath);
+    }
+    openTab({ kind: "file", path: filePath, line });
   }
 
   function copyTable(table: HTMLTableElement) {

@@ -1,12 +1,32 @@
+import ScreenCaptureKit
 import WebKit
 
 @MainActor
 func smoke(_ app: App) async {
+  let process = ProcessInfo.processInfo
+  let activity = process.beginActivity(
+    options: .userInitiated, reason: "Verify Mini downloads and workbench")
+  defer { process.endActivity(activity) }
   try! await checkGatewaySessions()
   func pause(_ seconds: Int) async { try? await Task.sleep(for: .seconds(seconds)) }
   func capture(_ name: String) async {
     await pause(2)
     if ProcessInfo.processInfo.environment["SPLASH_MINI_SKIP_CAPTURE"] == "1" { return }
+    if #available(macOS 14.4, *) {
+      let content = try! await SCShareableContent.currentProcess
+      let window = content.windows.first { $0.windowID == app.window.windowNumber }!
+      let filter = SCContentFilter(desktopIndependentWindow: window)
+      let config = SCStreamConfiguration()
+      config.width = Int(window.frame.width * app.window.backingScaleFactor)
+      config.height = Int(window.frame.height * app.window.backingScaleFactor)
+      config.ignoreShadowsSingleWindow = true
+      config.showsCursor = false
+      let image = try! await SCScreenshotManager.captureImage(
+        contentFilter: filter, configuration: config)
+      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
+      try! png.write(to: URL(fileURLWithPath: "screenshots/macos/\(name).png"))
+      return
+    }
     let tool = Process()
     tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     tool.arguments = ["-x", "-o", "-l\(app.window.windowNumber)", "screenshots/macos/\(name).png"]
@@ -14,6 +34,77 @@ func smoke(_ app: App) async {
     tool.waitUntilExit()
     precondition(tool.terminationStatus == 0)
   }
+  func waitFor(_ element: String, in view: WKWebView) async {
+    for _ in 0..<120 {
+      if (try? await view.evaluateJavaScript("!!\(element)") as? Bool) == true { return }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    fatalError("Missing fixture control \(element)")
+  }
+
+  func verifyDownloads(_ view: WKWebView, gateway: Bool = false) async {
+    let page = view.url
+    let folder = app.routes.directory.appendingPathComponent("Downloads")
+    let binary = "收成 + 01.bin"
+    let payload = Data("Orchard\0export\n".utf8)
+    func click(_ button: String) async {
+      await waitFor(button, in: view)
+      try! await view.evaluateJavaScript("\(button).click()")
+    }
+    func check(_ name: String, _ bytes: Data) async {
+      let output = folder.appendingPathComponent(name)
+      let timeout = Date().addingTimeInterval(12)
+      while Date() < timeout {
+        if let data = try? Data(contentsOf: output) {
+          precondition(view.url == page && data == bytes)
+          try! FileManager.default.removeItem(at: output)
+          print("Download passed", gateway ? "gateway" : "local", name)
+          return
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+      }
+      fatalError("Missing download: \(name)")
+    }
+
+    await click(chatFileDownload)
+    await check("果园 + 01.log", Data("Orchard\n".utf8))
+    await click(chatImageOpen)
+    await click(chatOriginalDownload)
+    await check("Orchard.png", try! Data(contentsOf: URL(fileURLWithPath: "app/public/icon.png")))
+    await click(chatImageClose)
+    await click(chatFileLink)
+    await check(binary, payload)
+    await click(filesTab)
+    await click(workspaceDownload)
+    await check(binary, payload)
+    await click(fixtureNode)
+    await click(previewDownload)
+    await check(binary, payload)
+    await click(closeFixture)
+    await click(reviewTab)
+    if gateway {
+      // Existing hosts still serve the original direct attachment link.
+      try! await view.evaluateJavaScript(
+        """
+        (() => {
+          const link = document.createElement('a');
+          link.href = './__attachments/s_demo/file_log?download';
+          link.download = '果园 + 01.log';
+          link.click();
+        })()
+        """)
+      await check("果园 + 01.log", Data("Orchard\n".utf8))
+
+      // No download attribute here. The response alone requests a download.
+      let url = URL(
+        string:
+          "__workspace/download?session=s_demo&path=\(binary.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)",
+        relativeTo: app.routes.mac)!
+      view.load(URLRequest(url: url))
+      await check(binary, payload)
+    }
+  }
+
   let deadline = Date(timeIntervalSinceNow: 3600)
   var properties: [HTTPCookiePropertyKey: Any] = [
     .name: "__Host-splash", .domain: "splash.example.test", .path: "/", .value: "fixture",
@@ -27,20 +118,77 @@ func smoke(_ app: App) async {
   properties[.expires] = Date.distantPast
   precondition(Host.persistentCookie(properties) == nil)
 
+  app.window.setContentSize(NSSize(width: 1220, height: 760))
   app.show(0)
   await pause(3)
   let editItems = NSApp.mainMenu?.items.dropFirst().first?.submenu?.items ?? []
-  precondition(editItems.map(\.action) == [
+  setbuf(stdout, nil)
+  // macOS can append dictation and character palette items after our commands.
+  let editing: [Selector] = [
     Selector(("undo:")), Selector(("redo:")),
     #selector(NSText.cut(_:)), #selector(NSText.copy(_:)),
     #selector(NSText.paste(_:)), #selector(NSResponder.selectAll(_:)),
-  ])
-  precondition(editItems.allSatisfy { $0.action.map(NSStringFromSelector)?.contains(" ") == false })
+  ]
+  precondition(editItems.prefix(editing.count).compactMap(\.action) == editing)
   precondition(app.hosts[0].isLocal)
-  let direct = try! await app.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
-  precondition(direct == true)
-  try! await app.web!.evaluateJavaScript("\(firstSession)?.click()")
+  await waitFor(firstSession, in: app.left.web!)
+  try! await app.left.web!.evaluateJavaScript("\(firstSession)?.click()")
   await capture("local")
+  await verifyDownloads(app.left.web!)
+  do {
+    let original = app.left.web!
+    app.left.splitButton!.performClick(nil)
+    await capture("split-library")
+    let second = app.right!.web!
+    precondition(app.isSplit && original !== second)
+    await waitFor(librarySession("s_pack"), in: second)
+    try! await second.evaluateJavaScript("\(librarySession("s_pack")).click()")
+    await pause(1)
+    try! await second.evaluateJavaScript(
+      """
+      \(draftInput).value = 'Add a shift for quality checks.'
+      \(draftInput).dispatchEvent(new Event('input')); void 0
+      """)
+    await capture("split-project")
+    precondition(original.url?.fragment == "/session/s_demo")
+    precondition(second.url?.fragment == "/session/s_pack")
+    let draft = try! await original.evaluateJavaScript("\(draftInput).value") as? String
+    precondition(draft == "")
+    app.toggleSplit()
+    precondition(!app.isSplit && app.left.web === original)
+    app.toggleSplit()
+    precondition(app.right?.web === second)
+    app.status.menu!.performActionForItem(at: 1)
+    await pause(3)
+    let remote = app.right!.web!
+    precondition(app.left.web === original && remote !== second)
+    let token = try! String(
+      contentsOf: app.routes.directory.deletingLastPathComponent()
+        .appendingPathComponent("nuc/server.token"), encoding: .utf8)
+    remote.callAsyncJavaScript(
+      "\(loginToken).value = token; \(loginSubmit).click()",
+      arguments: ["token": token], in: nil, in: .page)
+    await pause(3)
+    await waitFor(librarySession("s_demo"), in: remote)
+    try! await remote.evaluateJavaScript("\(librarySession("s_demo")).click()")
+    await capture("split-hosts")
+    precondition(remote.url?.fragment == original.url?.fragment)
+    app.right!.show(0)
+    let kept = try! await second.evaluateJavaScript("\(draftInput).value") as? String
+    precondition(kept == "Add a shift for quality checks.")
+    app.window.setContentSize(NSSize(width: 900, height: 700))
+    app.window.contentView?.layoutSubtreeIfNeeded()
+    precondition(original.bounds.width >= 440 && second.bounds.width >= 440)
+    precondition(app.left.splitButton?.window === app.window)
+    app.window.setContentSize(NSSize(width: 1220, height: 760))
+    app.reload()
+    await pause(3)
+    precondition(second.url?.fragment == "/session/s_pack")
+    precondition(app.left.web === original && original.url?.fragment == "/session/s_demo")
+    app.toggleSplit()
+    let jar = app.hosts[1].store.httpCookieStore
+    for cookie in await jar.allCookies() { await jar.deleteCookie(cookie) }
+  }
   let absent = Routes(
     loopback: app.routes.loopback, gateway: app.routes.gateway,
     directory: app.routes.directory.appendingPathComponent("absent"))
@@ -53,77 +201,86 @@ func smoke(_ app: App) async {
   precondition(!app.window.title.contains("offline"))
   let token = try! String(
     contentsOfFile: CommandLine.arguments[3] + "/server.token", encoding: .utf8)
-  setbuf(stdout, nil)
-  app.web!.callAsyncJavaScript(
+  app.left.web!.callAsyncJavaScript(
     """
     \(loginToken).value = token
     \(loginSubmit).click()
     """, arguments: ["token": token], in: nil, in: .page)
   await pause(3)
-  let found = try! await app.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
+  let found = try! await app.left.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
   print("session", found as Any, app.hosts[0].summary)
-  try! await app.web!.evaluateJavaScript("\(firstSession)?.click()")
+  try! await app.left.web!.evaluateJavaScript("\(firstSession)?.click()")
   await capture("workbench")
+  await verifyDownloads(app.left.web!, gateway: true)
   print(app.hosts[0].summary)
   precondition(found == true && app.hosts[0].summary.contains("running"))
   do {
-    let macView = app.web!
+    let macView = app.left.web!
     precondition((macView.value(forKey: "drawsBackground") as? Bool) == false)
     _ = try! await macView.evaluateJavaScript("window.__miniCacheCheck = 'mac'")
     app.status.menu!.performActionForItem(at: 1)
     await pause(2)
-    let nucView = app.web!
+    let nucView = app.left.web!
     precondition(nucView !== macView)
     let isolated = try! await nucView.evaluateJavaScript("!!\(loginToken)") as? Bool
     precondition(isolated == true)
     precondition(nucView.url == app.routes.nuc)
     // Switching back to an already-visited host must reuse its WKWebView without reloading.
     app.status.menu!.performActionForItem(at: 0)
-    precondition(app.web === macView && macView.isHidden == false && nucView.isHidden == true)
+    precondition(app.left.web === macView && macView.isHidden == false && nucView.isHidden == true)
     let kept = try! await macView.evaluateJavaScript("window.__miniCacheCheck") as? String
     precondition(kept == "mac")
     app.status.menu!.performActionForItem(at: 1)
-    precondition(app.web === nucView && nucView.isHidden == false && macView.isHidden == true)
+    precondition(app.left.web === nucView && nucView.isHidden == false && macView.isHidden == true)
   }
   app.status.menu!.performActionForItem(at: 2)
   await capture("go-rich-2")
-  precondition(app.web?.url == app.routes.goRich)
-  let third = try! await app.web!.evaluateJavaScript("!!\(loginToken)") as? Bool
+  precondition(app.left.web?.url == app.routes.goRich)
+  let third = try! await app.left.web!.evaluateJavaScript("!!\(loginToken)") as? Bool
   precondition(third == true)
+  app.toggleSplit()
+  app.right!.show(0)
+  await pause(2)
+  precondition(app.right?.web != nil)
+  app.left.show(2)
   app.signOut()
   await pause(2)
-  precondition((app.web?.value(forKey: "drawsBackground") as? Bool) == true)
+  precondition((app.left.web?.value(forKey: "drawsBackground") as? Bool) == true)
   precondition(app.hosts[0].summary.contains("running"))
-  try! await app.web!.evaluateJavaScript("\(gatewaySignOut).click()")
+  try! await app.left.web!.evaluateJavaScript("\(gatewaySignOut).click()")
   await pause(2)
   precondition(app.hosts[0].summary == "Sign in")
-  precondition(app.webs[0] == nil && app.webs[1] == nil)
+  precondition(!app.isSplit && app.right?.webs.isEmpty == true)
+  precondition(app.left.webs[0] == nil && app.left.webs[1] == nil)
   app.show(0)
   await pause(3)
   precondition(app.hosts[0].summary.contains("running"))
-  precondition(app.webs[2] == nil)
+  precondition(app.left.webs[2] == nil)
   let expired = app.routes.directory.deletingLastPathComponent().appendingPathComponent("expired")
   try! Data().write(to: expired)
   app.hosts[0].syncCookies()
   await pause(2)
   precondition(app.hosts[0].summary == "Sign in")
-  app.web!.reload()
+  app.left.web!.reload()
   await pause(3)
   precondition(app.hosts[0].summary.contains("running"))
   // Open a second host before closing so we prove closing releases all cached WebViews.
   app.status.menu!.performActionForItem(at: 1)
   await pause(2)
-  let released = { [weak first = app.webs[0], weak second = app.webs[1]] in
-    first == nil && second == nil
+  app.toggleSplit()
+  await pause(2)
+  let released = {
+    [weak first = app.left.webs[0], weak second = app.left.webs[1], weak other = app.right?.web] in
+    first == nil && second == nil && other == nil
   }
   app.close()
-  precondition(app.web == nil && app.webs.isEmpty)
+  precondition(app.left.web == nil && app.left.webs.isEmpty)
   print("closed", Date())
   await pause(45)
   precondition(released())
   app.status.menu!.performActionForItem(at: 0)
   await pause(3)
-  let restored = try! await app.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
+  let restored = try! await app.left.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
   precondition(restored == true)
   // A memory-only login kept the original process alive above. Clear the
   // fixture cookies and exercise the lightweight menu and its wake-up path.
@@ -139,7 +296,7 @@ func smoke(_ app: App) async {
   await pause(2)
   app.show(0)
   await pause(11)
-  precondition(app.web != nil)
+  precondition(app.left.web != nil)
   app.close()
   await pause(30)
   fatalError("Menu handoff failed")
@@ -148,11 +305,11 @@ func smoke(_ app: App) async {
 @MainActor
 func smokeStandby(_ app: App) async {
   try? await Task.sleep(for: .seconds(3))
-  precondition(app.web == nil && app.hosts[0].isLocal)
+  precondition(app.left.web == nil && app.hosts[0].isLocal)
   precondition(app.hosts[0].summary.contains("running"))
   app.status.menu!.performActionForItem(at: 0)
   try? await Task.sleep(for: .seconds(5))
-  let found = try! await app.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
+  let found = try! await app.left.web!.evaluateJavaScript("!!\(firstSession)") as? Bool
   precondition(found == true)
   try! Data().write(to: app.routes.directory.appendingPathComponent("standby-passed"))
   NSApp.terminate(nil)
