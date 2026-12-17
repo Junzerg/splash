@@ -63,6 +63,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     memoryPressure.activate()
     let menu = NSMenu()
     status.menu = menu
+    let icon = NSApp.applicationIconImage.copy() as! NSImage
+    icon.size = NSSize(width: 18, height: 18)
+    icon.accessibilityDescription = "Splash Mini"
+    status.button?.image = icon
     for (i, host) in hosts.enumerated() {
       let item = menu.addItem(
         withTitle: host.name, action: #selector(choose), keyEquivalent: String(i + 1))
@@ -72,7 +76,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let self else { return }
         item.title = "\(self.hosts[i].name)    \(summary)"
         for pane in self.panes where pane.isViewLoaded && pane.index == i { pane.updateChrome() }
-        self.updateIcon()
+        self.updateStatus()
         NSApp.mainMenu?.items.first?.submenu?.items[i].title = item.title
       }
     }
@@ -150,11 +154,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     Task { await startBrowser(selection, logout: logout) }
   }
 
-  func updateIcon() {
+  func updateStatus() {
     let waiting = hosts.reduce(0) { $0 + $1.waiting }
-    status.button?.image = NSImage(
-      systemSymbolName: waiting > 0 ? "bell.badge.fill" : "drop.fill",
-      accessibilityDescription: "Splash Mini")
     status.button?.title = waiting > 0 ? " \(waiting)" : ""
     status.button?.toolTip = labels.map(\.title).joined(separator: "\n")
   }

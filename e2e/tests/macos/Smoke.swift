@@ -8,6 +8,15 @@ func smoke(_ app: App) async {
     options: .userInitiated, reason: "Verify Mini downloads and workbench")
   defer { process.endActivity(activity) }
   try! await checkGatewaySessions()
+  let button = app.status.button!
+  let icon = button.image!
+  precondition(icon.size == NSSize(width: 18, height: 18) && !icon.isTemplate)
+  let fixture = app.hosts[2]
+  fixture.apply(Counts(busy_count: 0, attention_count: 1, waiting_count: 1))
+  precondition(button.image === icon && button.title == " 1")
+  fixture.apply(Counts(busy_count: 0, attention_count: 1, waiting_count: 0))
+  precondition(button.image === icon && button.title.isEmpty)
+  await fixture.connect()
   func pause(_ seconds: Int) async { try? await Task.sleep(for: .seconds(seconds)) }
   func capture(_ name: String) async {
     await pause(2)
