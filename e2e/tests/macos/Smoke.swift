@@ -11,6 +11,15 @@ func smoke(_ app: App) async {
   let button = app.status.button!
   let icon = button.image!
   precondition(icon.size == NSSize(width: 18, height: 18) && !icon.isTemplate)
+  let pixels = NSBitmapImageRep(data: icon.tiffRepresentation!)!
+  func pixel(_ x: Int, _ y: Int) -> NSColor {
+    pixels.colorAt(x: x * pixels.pixelsWide / 18, y: y * pixels.pixelsHigh / 18)!.usingColorSpace(.sRGB)!
+  }
+  precondition(pixel(2, 2).alphaComponent == 0)
+  for (x, y) in [(9, 9), (1, 12), (16, 11), (14, 16), (3, 16)] {
+    let color = pixel(x, y)
+    precondition(color.alphaComponent > 0.4 && color.redComponent > 0.9 && color.greenComponent > 0.7 && color.blueComponent < 0.2)
+  }
   let fixture = app.hosts[2]
   fixture.apply(Counts(busy_count: 0, attention_count: 1, waiting_count: 1))
   precondition(button.image === icon && button.title == " 1")

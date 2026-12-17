@@ -63,10 +63,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     memoryPressure.activate()
     let menu = NSMenu()
     status.menu = menu
-    let icon = NSApp.applicationIconImage.copy() as! NSImage
-    icon.size = NSSize(width: 18, height: 18)
-    icon.accessibilityDescription = "Splash Mini"
-    status.button?.image = icon
+    status.button?.image = statusIcon()
     for (i, host) in hosts.enumerated() {
       let item = menu.addItem(
         withTitle: host.name, action: #selector(choose), keyEquivalent: String(i + 1))
