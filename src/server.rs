@@ -4,6 +4,7 @@
 use crate::acp::actor::Status;
 use crate::acp::model::Entry;
 use crate::hub::{Error, SessionView, Sessions};
+use crate::store::AttentionKind;
 use elyra::testing::TestShell;
 use http::{Request, Response, StatusCode};
 use parking_lot::Mutex;
@@ -471,6 +472,7 @@ struct ServerInfo<'a> {
     base_path: &'a str,
     busy_count: usize,
     attention_count: usize,
+    waiting_count: usize,
 }
 
 #[derive(Serialize)]
@@ -1011,12 +1013,13 @@ impl WebServer {
         }
     }
 
-    async fn state_counts(&self) -> (usize, usize) {
+    async fn state_counts(&self) -> (usize, usize, usize) {
         let Ok(sessions) = self.sessions.list().await else {
-            return (0, 0);
+            return (0, 0, 0);
         };
         let mut busy = 0usize;
         let mut attention = 0usize;
+        let mut waiting = 0usize;
         for s in sessions {
             if s.record.archived {
                 continue;
@@ -1024,11 +1027,15 @@ impl WebServer {
             if matches!(s.status, Status::Running | Status::AwaitingPermission) {
                 busy += 1;
             }
-            if s.record.attention.is_some() {
+            if let Some(item) = s.record.attention {
                 attention += 1;
+                match item.kind {
+                    AttentionKind::Permission | AttentionKind::Failed => waiting += 1,
+                    AttentionKind::Review => {}
+                }
             }
         }
-        (busy, attention)
+        (busy, attention, waiting)
     }
 
     async fn send_attachments(&self, body: Vec<u8>) -> Response<Vec<u8>> {
@@ -1330,7 +1337,7 @@ impl WebServer {
                     self.mobile_prompt(request.body()).await
                 }
             } else if path == "/__server/state" && request.method() == "GET" {
-                let (busy_count, attention_count) = self.state_counts().await;
+                let (busy_count, attention_count, waiting_count) = self.state_counts().await;
                 match serde_json::to_string(&ServerInfo {
                     name: &self.name,
                     instance: &self.instance,
@@ -1339,6 +1346,7 @@ impl WebServer {
                     base_path: &self.base_path,
                     busy_count,
                     attention_count,
+                    waiting_count,
                 }) {
                     Ok(body) => response(StatusCode::OK, "application/json", body),
                     Err(_) => response(
@@ -1987,6 +1995,7 @@ mod tests {
         assert_eq!(state["base_path"], "/hosts/mac");
         assert_eq!(state["busy_count"], 0);
         assert_eq!(state["attention_count"], 0);
+        assert_eq!(state["waiting_count"], 0);
 
         // Only the explicit POST renews the cookie, and it requires cookie auth.
         let cookie_pair = format!("{}={token}", srv.cookie_name());

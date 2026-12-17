@@ -91,8 +91,11 @@ alive while switching between already-opened hosts in the same window. Send or c
 unfinished messages before closing the window or quitting.
 
 Only signed-in hosts poll their own /__server/state every 30 seconds using
-the applicable cookies. The native request refuses redirects. Notifications
-are opt-in and compare consecutive attention counts, so a brief request or a
+the applicable cookies. The native request refuses redirects. The badge counts
+permission requests and failures (waiting). Completed turns appear separately
+as "to review". Older servers show a combined attention count and do not
+contribute to the badge or alerts. Opt-in notifications compare consecutive
+waiting counts, so a brief request or a
 replacement at the same count may be missed. No conversation text is included.
 
 ## Menu standby

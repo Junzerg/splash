@@ -24,6 +24,18 @@ private final class FixtureStorage: SessionStorage {
 @MainActor
 func checkGatewaySessions() async throws {
   let base = URL(string: "https://splash.example.test/")!
+  let host = Host("Fixture", base, gateway: BrowserSession())
+  var badges: [Int] = []
+  host.summaryChanged = { [weak host] _ in badges.append(host!.waiting) }
+  host.apply(Counts(busy_count: 2, attention_count: 29, waiting_count: 1))
+  precondition(host.summary == "2 running · 1 waiting · 28 to review")
+  host.apply(Counts(busy_count: 0, attention_count: 29, waiting_count: 0))
+  precondition(host.summary == "0 running · 0 waiting · 29 to review")
+  let legacyCounts = Data(#"{"busy_count":0,"attention_count":29}"#.utf8)
+  host.apply(try JSONDecoder().decode(Counts.self, from: legacyCounts))
+  precondition(host.summary == "0 running · 29 attention")
+  precondition(badges == [1, 0, 0])
+
   let routes = Routes(
     loopback: URL(string: "http://127.0.0.1/")!, gateway: base,
     directory: FileManager.default.temporaryDirectory)

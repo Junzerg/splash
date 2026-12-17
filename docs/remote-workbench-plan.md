@@ -65,7 +65,7 @@ junzerg.cn Nginx (https://splash.junzerg.cn)
   - `Authorization: Bearer <token>` accepted alongside the cookie
   - `/login` throttled after 5 failed attempts in a 60s rolling window (`429 Too Many Requests`)
 - `GET <base_path>/__server/state`:
-  - Returns `{ name, instance, token, version, base_path, busy_count, attention_count }`
+  - Returns `{ name, instance, token, version, base_path, busy_count, attention_count, waiting_count }`
 - `read_file` workspace command:
   - Returns `image_data_url` (`data:image/<type>;base64,...`) for `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` up to 8 MiB.
 - Browser caching:

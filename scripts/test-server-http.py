@@ -208,6 +208,7 @@ with tempfile.TemporaryDirectory(prefix='splash-http-sub-') as directory:
             assert info['base_path'] == '/hosts/mac'
             assert info['busy_count'] == 0
             assert info['attention_count'] == 0
+            assert info['waiting_count'] == 0
         mobile = urllib.request.Request(
             url + '/hosts/mac/__mobile/v1/projects',
             headers={'Host': 'splash.junzerg.cn', 'Authorization': f'Bearer {token}'},
