@@ -97,6 +97,7 @@
     inst.exited = false;
     inst.ready = true;
     drain(id);
+    void sendInput(id, inst);
     return true;
   }
 
@@ -117,6 +118,7 @@
       inst.lastSeq = snapshot.seq;
       inst.ready = true;
       drain(id);
+      void sendInput(id, inst);
     }));
   }
 
@@ -150,7 +152,6 @@
         void attach(id, inst).then((attached) => {
           if (!attached || !isCurrent(id, inst)) return;
           inst.restarting = false;
-          void sendInput(id, inst);
         }).catch(() => {
           if (!isCurrent(id, inst)) return;
           inst.restarting = false;
@@ -159,17 +160,14 @@
         return;
       }
       inst.input += data;
-      void sendInput(id, inst);
+      // The user can start typing before the shell has opened.
+      if (inst.ready) void sendInput(id, inst);
     });
     term.onResize(({ cols, rows }) => {
       if (isCurrent(id, inst) && inst.ready) api.term_resize(id, cols, rows).catch(() => {});
     });
     instances.set(id, inst);
     return inst;
-  }
-
-  export function focusTerminal(id: string) {
-    instances.get(id)?.term.focus();
   }
 
   /** Release a terminal whose session left the client. Switching sessions
@@ -199,21 +197,18 @@
     let inst = instances.get(id);
     const fresh = !inst;
     if (!inst) inst = create(id);
-    if (current && current !== inst) current.el.remove();
+    // Session events can replace the view while the same shell is mounted.
+    // Reparenting its DOM node would blur the active terminal input.
+    if (current === inst && inst.el.parentElement === box) return;
+    current?.el.remove();
     box.appendChild(inst.el);
     current = inst;
     const i = inst;
+    if (fresh) i.term.open(i.el);
     document.fonts.ready.then(() => {
       if (!isCurrent(id, i)) return;
-      if (fresh) {
-        i.term.open(i.el);
-        void attach(id, i).then((attached) => {
-          if (attached && isCurrent(id, i)) i.term.focus();
-        }).catch(() => {});
-      } else {
-        i.fit.fit();
-        i.term.focus();
-      }
+      if (fresh) void attach(id, i).catch(() => {});
+      else if (i.el.isConnected) i.fit.fit();
     });
   });
 

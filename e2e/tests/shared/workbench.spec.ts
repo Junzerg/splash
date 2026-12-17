@@ -201,6 +201,63 @@ test("the log shows the agent's JSON-RPC traffic and filters it", async ({ splas
   await expect(app.sessionTab("log")).toHaveCount(0);
 });
 
+test("an agent finishing with the terminal open leaves the chat draft focused", async ({ splash }) => {
+  const { app, page, world } = splash;
+  world.agents.flags("claude", "--hold-first-prompt", "../control/release-prompt");
+  await app.newSession({ where: "in_place" });
+  await app.send("Check the calculator");
+  await app.expectStatus("running");
+  await app.terminalToggle.click();
+  await expect(new Workbench(page).terminalScreen).toContainText(/\S/);
+  await app.composer.fill("继续");
+  writeFileSync(join(world.control, "release-prompt"), "");
+  await app.expectStatus("idle");
+  await expect(app.composer).toBeFocused();
+  await page.keyboard.insertText("输入");
+  await expect(app.composer).toHaveValue("继续输入");
+});
+
+for (const action of ["open", "restart"] as const) {
+  test(`a delayed terminal ${action} leaves typing and the caret in chat`, async ({ splash }) => {
+    const { app, page } = splash;
+    await app.newSession({ where: "in_place" });
+    const bench = new Workbench(page);
+    if (action === "restart") {
+      await app.terminalToggle.click();
+      await expect(bench.terminalScreen).toContainText(/\S/);
+    }
+
+    const command = action === "open" ? "**/__cmd/term_open" : "**/__cmd/term_close";
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route(command, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    const opened = page.waitForResponse("**/__cmd/term_open");
+    try {
+      const pending = page.waitForRequest(command);
+      await (action === "open" ? app.terminalToggle : bench.restartTerminal).click();
+      await pending;
+      if (action === "open") {
+        // Input sent before the shell is ready must reach it in order.
+        await page.keyboard.type("echo attached-$((6*7))");
+        await page.keyboard.press("Enter");
+      }
+      await app.composer.fill("chat draft");
+      await page.keyboard.press("ArrowLeft");
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await opened;
+    await expect(bench.terminalScreen).toContainText(action === "open" ? "attached-42" : /\S/);
+    await expect(app.composer).toBeFocused();
+    await page.keyboard.insertText("中");
+    await expect(app.composer).toHaveValue("chat draf中t");
+  });
+}
+
 test("the terminal runs a shell in the session's folder", async ({ splash }) => {
   const { app, page, world } = splash;
   await app.newSession({ where: "in_place" });

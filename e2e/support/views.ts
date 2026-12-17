@@ -242,6 +242,9 @@ export class Workbench {
   get terminalInput() {
     return this.terminal.locator(".xterm");
   }
+  get restartTerminal() {
+    return testId(this.page, "terminal-restart");
+  }
   get hideTerminal() {
     return testId(this.page, "terminal-hide");
   }

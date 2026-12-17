@@ -83,9 +83,10 @@ export function toggleRight() {
  *  while it has focus hands focus back to the session. */
 export function toggleBottom() {
   const hadFocus = !!document.getElementById(TERMINAL_PANE)?.contains(document.activeElement);
-  layout.bottomOpen = !layout.bottomOpen;
+  if (!layout.bottomOpen) return openTerminal();
+  layout.bottomOpen = false;
   saveLayout();
-  if (!layout.bottomOpen && hadFocus) tick().then(focusSession);
+  if (hadFocus) tick().then(focusSession);
 }
 
 /** Open or select a side panel tab. When `asked` is false (a turn finished),
@@ -103,4 +104,6 @@ export function showSideTab(tab: SideTab, asked = true) {
 export function openTerminal() {
   layout.bottomOpen = true;
   saveLayout();
+  // Focus only on an explicit open, never from a delayed shell or font callback.
+  tick().then(() => document.getElementById(TERMINAL_PANE)?.querySelector("textarea")?.focus({ preventScroll: true }));
 }

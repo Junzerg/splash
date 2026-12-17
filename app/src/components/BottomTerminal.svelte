@@ -1,14 +1,14 @@
 <script lang="ts">
   // The terminal under the session: a resizable pane holding the session's
   // shell, with a bar to restart or hide it.
-  import TerminalPane, { focusTerminal } from "./TerminalPane.svelte";
+  import TerminalPane, { dropTerminal } from "./TerminalPane.svelte";
   import Splitter from "./Splitter.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import Toolbar from "./ui/Toolbar.svelte";
   import PathLabel from "./ui/PathLabel.svelte";
   import { api, type SessionView } from "../bindings";
   import { withKey } from "../lib/keybindings.svelte";
-  import { layout, saveLayout, clamp, toggleBottom, TERMINAL_PANE } from "../lib/layout.svelte";
+  import { layout, saveLayout, clamp, openTerminal, toggleBottom, TERMINAL_PANE } from "../lib/layout.svelte";
 
   let { session }: { session: SessionView } = $props();
   let el: HTMLDivElement | undefined = $state();
@@ -37,16 +37,15 @@
     return () => observer.disconnect();
   });
 
-  function restartShell() {
+  let generation = $state(0);
+  async function restartShell() {
     const id = session.id;
-    const hadFocus = !!el?.contains(document.activeElement);
-    api.term_close(id).then(() => {
-      layout.bottomOpen = false;
-      setTimeout(() => {
-        layout.bottomOpen = true;
-        if (hadFocus) setTimeout(() => focusTerminal(id), 50);
-      }, 30);
-    });
+    await api.term_close(id);
+    dropTerminal(id);
+    if (!el?.isConnected || session.id !== id) return;
+    const restore = el.contains(document.activeElement);
+    generation++;
+    if (restore) openTerminal();
   }
 </script>
 
@@ -63,7 +62,7 @@
       </span>
     {/snippet}
   </Toolbar>
-  <div class="bottom-body"><TerminalPane session={session.id} /></div>
+  <div class="bottom-body">{#key generation}<TerminalPane session={session.id} />{/key}</div>
 </div>
 
 <style>
