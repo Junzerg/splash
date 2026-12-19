@@ -1,6 +1,9 @@
 <script lang="ts">
   // One transcript entry, drawn by kind. Thoughts and agent notices fold; a
   // thought stays open while it streams.
+  import { toast } from "@elyra/runtime";
+  import { hostedMemos, notebook, saveMemo } from "../../lib/memos.svelte";
+  import { showError } from "../../lib/system";
   import AttachmentCard from "../AttachmentCard.svelte";
   import Markdown from "./Markdown.svelte";
   import ToolCall from "./ToolCall.svelte";
@@ -15,6 +18,13 @@
   let { entry, session, inActivity = false, toolCaption }: {
     entry: Entry; session: Pick<SessionView, "id" | "cwd" | "status">; inActivity?: boolean; toolCaption?: string;
   } = $props();
+  async function remember(content: string) {
+    try {
+      await saveMemo(content);
+      toast("Saved to Memos");
+    } catch (error) { showError(error); }
+  }
+
   let open = $state(false);
   let thoughtOpen = $state<boolean>();
 </script>
@@ -33,6 +43,11 @@
 {:else if entry.kind === "agent"}
   <div class="agent">
     <Markdown text={entry.text} streaming={entry.streaming} session={session.id} />
+    {#if hostedMemos && !entry.streaming && entry.text.trim()}
+      {@const reply = entry.text}
+      <button class="plain remember" data-testid="entry-save-memo" disabled={notebook.saving}
+        onclick={() => remember(reply)}>Save to Memos</button>
+    {/if}
   </div>
 {:else if entry.kind === "thought"}
   {@const shown = thoughtOpen ?? entry.streaming}
@@ -94,6 +109,8 @@
   .attachments { display: flex; flex-wrap: wrap; gap: 6px; }
   .user-text + .attachments { margin-top: 8px; }
   .user:first-child { margin-top: 0; }
+  .remember { margin-top: 6px; color: var(--muted); font-size: var(--fs-xs); }
+  .remember:is(:hover, :focus-visible) { color: var(--accent); }
   .agent { margin: 14px 0; font-size: var(--fs-md); }
   @media (max-width: 600px) { .user { max-width: 92%; } }
   .thought {

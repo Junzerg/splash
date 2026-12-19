@@ -163,12 +163,23 @@ export function focusFirst(root: HTMLElement) {
 // ── the message box ──────────────────────────────────────────────────────────
 
 // Each mounted Composer's textarea (the playground can show a second one).
-const composers = new Set<HTMLTextAreaElement>();
+const composers = new Map<HTMLTextAreaElement, string>();
 
 /** Composer registers its textarea while mounted; call the result to unregister. */
-export function registerComposer(el: HTMLTextAreaElement): () => void {
-  composers.add(el);
+export function registerComposer(el: HTMLTextAreaElement, session: string): () => void {
+  composers.set(el, session);
   return () => composers.delete(el);
+}
+
+/** Append a quotation without submitting or replacing a pending prompt. */
+export function quoteMemo(session: string, content: string) {
+  for (const [box, id] of composers) {
+    if (id !== session || box.disabled || !box.getClientRects().length) continue;
+    box.value += (box.value ? "\n\n" : "") + "From Memos:\n" + content.replace(/^/gm, "> ") + "\n";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
+  return false;
 }
 
 /** True for a Composer's textarea. */
@@ -176,7 +187,7 @@ export const isComposer = (el: EventTarget | null) => composers.has(el as HTMLTe
 
 /** Focus the message box that's showing. False when none is. */
 export function focusComposer(): boolean {
-  const box = [...composers].find((el) => el.getClientRects().length > 0);
+  const box = [...composers.keys()].find((el) => el.getClientRects().length > 0);
   box?.focus();
   return !!box;
 }

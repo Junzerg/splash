@@ -30,7 +30,7 @@
   let lastId = "";
   let sending = $state<Record<string, boolean>>({});
 
-  $effect(() => input && registerComposer(input));
+  $effect(() => input && registerComposer(input, session.id));
 
   // Each session keeps its draft: pick it up on arriving, keep it as it changes.
   $effect(() => {

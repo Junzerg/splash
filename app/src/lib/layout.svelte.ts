@@ -92,6 +92,7 @@ export function toggleBottom() {
  *  keep the user's open/closed panel state instead of opening the panel
  *  uninvited. */
 export function showSideTab(tab: SideTab, asked = true) {
+  if (!asked && layout.rightTab === "memos") return;
   if (asked) {
     if (viewport.narrow) viewport.overlayOpen = true;
     else layout.rightOpen = true;

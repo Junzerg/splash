@@ -23,6 +23,12 @@ Splash is an early personal project. Native CI covers macOS (Apple silicon and I
 
 ## Screenshots
 
+**Memos · Linux Chromium, hosted Splash Web** · Save a finished reply as a private memo, search by text or exact #tag, and quote a note into the current draft. Confirm the audience before saving edits to a shared note. These captures use an isolated Splash server, a fixture agent, a synthetic gateway identity and a local Memos 0.24.0 database. See [gateway setup](deploy/cloud-junzerg/oidc/memos.md).
+
+[<img src="screenshots/workbench/memos-library.jpg" width="390" alt="Memos beside a conversation, with a saved reply and a note quoted in the draft">](screenshots/workbench/memos-library.jpg)
+[<img src="screenshots/workbench/memos-editor.jpg" width="390" alt="Writing a private memo with a testing tag while reviewing an agent reply">](screenshots/workbench/memos-editor.jpg)
+[<img src="screenshots/workbench/memos-visibility.jpg" width="390" alt="Editing a public memo with Save disabled until the author confirms who can read it">](screenshots/workbench/memos-visibility.jpg)
+
 **Native iPhone · Projects, chat images and Codex activity** · iPhone 17 Pro simulator, iOS 26.2. These captures use an isolated Splash Server, two synthetic projects and a replay of the Codex team fixture. The test pauses delivery of new activity through a local proxy to show the offline state.
 
 Swipe right or long-press a project to pin it. Recent activity and Name sort the remaining projects. The iPhone refreshes preferences from the current host while Projects is visible. Reload Web to see changes made on the phone.

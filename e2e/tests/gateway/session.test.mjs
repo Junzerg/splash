@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import tls from "node:tls";
+import { memoGateway } from "../../../deploy/cloud-junzerg/oidc/memos.mjs";
 import { sessions } from "../../../deploy/cloud-junzerg/oidc/session.mjs";
 
 const b64url = (value) => Buffer.from(value).toString("base64url");
@@ -139,13 +140,18 @@ test("multiple devices stay signed in when OIDC replaces prior access tokens for
     origin,
     clientId,
     clientSecret,
-    subjects: [allowedSub],
+    subjects: [allowedSub, "sub-colleague"],
     lifetime,
     now: () => clock,
   });
 
+  const tokenFile = join(dir, "memos.token");
+  writeFileSync(tokenFile, "fixture");
+  const notes = memoGateway({ origin, browser: store, memos: { subject: allowedSub, tokenFile } },
+    async url => Response.json(url.endsWith("/auth/status") ? { name: "users/1" } : { memos: [] }));
   const gateway = createHttpServer(async (req, res) => {
     const url = new URL(req.url, origin);
+    if (url.pathname === "/oidc/memos") return notes(req, res);
     if (url.pathname === "/oidc/login") return await store.start(res, "/hosts/mac/");
     if (url.pathname === store.callback) return await store.finish(req, res);
     if (url.pathname === "/oidc/logout") return store.logout(req, res);
@@ -155,6 +161,12 @@ test("multiple devices stay signed in when OIDC replaces prior access tokens for
   await once(gateway, "listening");
   t.after(() => gateway.close());
   const base = `http://127.0.0.1:${gateway.address().port}`;
+
+  const listNotes = session => fetch(base + "/oidc/memos", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: `__Host-splash=${session}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "list" }),
+  });
 
   async function signIn(existingSessionCookie = "") {
     const start = await fetch(`${base}/oidc/login`, { redirect: "manual" });
@@ -181,6 +193,7 @@ test("multiple devices stay signed in when OIDC replaces prior access tokens for
   assert.equal(chrome.status, 303);
   assert.ok(chrome.session);
   assert.equal(await store.verify(chrome.session), 204);
+  assert.equal(store.subject(chrome.session), allowedSub);
   assert.equal(userinfoCalls, 1);
 
   // 2. Device 2 (Mac Splash Mini) signs in using the same OIDC client.
@@ -193,6 +206,7 @@ test("multiple devices stay signed in when OIDC replaces prior access tokens for
 
   // Both devices stay valid without extra userinfo calls.
   assert.equal(await store.verify(chrome.session), 204);
+  assert.equal((await listNotes(chrome.session)).status, 200);
   assert.equal(await store.verify(mini.session), 204);
   assert.equal(userinfoCalls, 2);
 
@@ -210,6 +224,7 @@ test("multiple devices stay signed in when OIDC replaces prior access tokens for
   assert.equal(chromeCancelled, true);
   assert.equal(miniCancelled, false);
   assert.equal(await store.verify(chrome.session), 401);
+  assert.equal((await listNotes(chrome.session)).status, 401);
   assert.equal(await store.verify(mini.session), 204);
 
   // 4. Re-signing in on Device 2 replaces only its own previous session cookie.
@@ -229,6 +244,14 @@ test("multiple devices stay signed in when OIDC replaces prior access tokens for
   assert.equal(await store.verify(miniReauth.session), 204);
   rejectUserinfo = false;
 
+  // A second valid Splash identity cannot use the owner's personal notebook.
+  currentSub = "sub-colleague";
+  const colleague = await signIn();
+  assert.equal(colleague.status, 303);
+  assert.equal(await store.verify(colleague.session), 204);
+  assert.equal((await listNotes(colleague.session)).status, 403);
+  assert.equal((await listNotes(miniReauth.session)).status, 200);
+
   // 6. Disallowed subject is rejected with 403.
   currentSub = "sub-stranger";
   const forbidden = await signIn();
@@ -242,4 +265,5 @@ test("multiple devices stay signed in when OIDC replaces prior access tokens for
   clock += lifetime * 1000 + 1;
   assert.equal(await store.verify(miniReauth.session), 401);
   assert.equal(expiredCancelled, true);
+  assert.equal((await listNotes(miniReauth.session)).status, 401);
 });
