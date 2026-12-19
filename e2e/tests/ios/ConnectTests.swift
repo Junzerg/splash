@@ -1004,6 +1004,25 @@ final class ConnectTests: XCTestCase {
         XCTAssertTrue(resultCell.waitForExistence(timeout: 5))
         capture("ios-conversation", in: app)
         if !reconnect {
+            resultCell.press(forDuration: 0.8)
+            let select = app.buttons["ios-message-select"].firstMatch
+            XCTAssertTrue(select.waitForExistence(timeout: 4))
+            capture("ios-message-menu", in: app)
+            select.tap()
+            let message = app.textViews["ios-message-text"]
+            XCTAssertTrue(message.waitForExistence(timeout: 5))
+            let word = message.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: 72, dy: 26))
+            word.press(forDuration: 0.8)
+            let copySelection = app.menuItems["Copy"].firstMatch
+            XCTAssertTrue(copySelection.waitForExistence(timeout: 4))
+            capture("ios-message-selection", in: app)
+            copySelection.tap()
+            if environment["SPLASH_IOS_CONTROL_URL"] != nil {
+                try await control("verify-selection", environment)
+            }
+            app.buttons["ios-message-done"].tap()
+            XCTAssertTrue(message.waitForNonExistence(timeout: 4))
             app.buttons["ios-session-menu"].tap()
             let files = app.buttons["ios-files"]
             XCTAssertTrue(files.waitForExistence(timeout: 5))

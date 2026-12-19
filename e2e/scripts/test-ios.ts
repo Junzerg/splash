@@ -252,6 +252,10 @@ const control = createServer(async (req, res) => {
         assert.equal(result.status, 200, await result.text());
         break;
       }
+      case "/verify-selection":
+        assert.ok(simulator);
+        assert.equal(simctl("pbpaste", simulator), "Calculator");
+        break;
       case "/verify-continuation": {
         assert.equal(process.env.SPLASH_IOS_CONTINUATION, "1");
         const snapshot = await fetch(backend.url + "/__mobile/v1/conversation?session=fixture-calculator", {

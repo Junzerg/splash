@@ -489,3 +489,17 @@ NUC 使用新建临时目录和测试库副本，对照大小写不同的 Demo �
 ### 区分手动关联与 Git 自动识别
 
 主机仓库列表增加兼容性字段 has_manual_links。重新生成绑定并验证移动 API，从自动识别的仓库开始，添加第二个项目手动关联，再解除手动关联，核对原项目仍在。34 个前端单元测试和两组 HTTP 测试通过。SwiftUI 从仓库详情添加主机目录后更新项目列表，解除手动关联前显示确认。首轮创建新 Issue 后 PR 已移出列表的可访问区域，增加滚动步骤复测。
+
+### 选取消息中的部分文字
+
+长按用户消息或助手回复后点 Select text，打开只读的原文窗口。长按文字可拖动系统手柄跨段落和代码块选择，保留 Markdown 标记。窗口固定打开时的内容，避免流式更新重置选区。Copy message 仍复制整条消息。
+
+run-X7CjZB，iOS 26.5 后台模拟器执行 just ios-test 通过，未配置网关的测试跳过。对合成回复长按后选取 Calculator，点击系统 Copy，通过 simctl pbpaste 核对只取得该词。已检查[菜单](../screenshots/ios/ios-message-menu.png)和[选区](../screenshots/ios/ios-message-selection.png)，无启动中的模拟器。尚未在真机验收。
+
+### 2026-12-19 · 局部复制内测准备
+
+已获内部上传授权。当前工作区相对上次内测 01550fc 的 iOS 变化只有 ConversationView.swift。候选归档位于本机 `target/ios-testflight-selection.ujaPD9/Splash.xcarchive`，0.1.0（6），构建号待核对 App Store Connect。开发签名校验通过。Mac 锁屏时 Xcode 无法从钥匙串读取账户（-25308），分发导出失败，未上传。需解锁后核对 Xcode 账户、真机验收和线上构建号，再使用同目录的 ExportOptions.plist 和 UploadOptions.plist 进行仅限内部测试的导出、上传，检查 Splash Owner 分组。
+
+### 2026-12-19 · 0.1.0 (6) 内测上传成功
+
+机主确认线上最新为构建 5。解锁后重新导出成功，确认正式 Bundle ID、生产推送权限、不可调试和 TestFlight Internal Only。iPhone 15 Pro 通过 USB 运行独立离线 QA，以原版 ConversationView 加载两条合成消息。首次被系统弹窗打断，处理 QA 提示后 test.yrPEHm 真机 XCTest 36.925 秒通过，检查两张选区截图，助手和用户各选中一个词并点击 Copy。移除 QA 和 Runner 后核对正式版仍为 0.1.0 (5)。未接触个人对话。新加坡时间 11:01:29 Xcode 确认构建 6 上传成功，Apple 开始处理。当前浏览器连接不可用，尚未核实处理完成、加密问卷状态或加入 Splash Owner。请沿用此构建，不重复上传。

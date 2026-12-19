@@ -351,6 +351,10 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
     <td width="50%" valign="top"><strong>Expanded activity</strong><br><a href="screenshots/ios/ios-conversation-activity.png"><img src="screenshots/ios/ios-conversation-activity.png" alt="Expanded 12-second activity with a progress message and a file read showing its input and output" width="240"></a></td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><strong>Message actions · iOS simulator</strong><br><a href="screenshots/ios/ios-message-menu.png"><img src="screenshots/ios/ios-message-menu.png" alt="Long press menu for selecting text or copying the whole calculator reply" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Copy part of a reply · iOS simulator</strong><br><a href="screenshots/ios/ios-message-selection.png"><img src="screenshots/ios/ios-message-selection.png" alt="Native selection handles around one word in a synthetic Markdown reply" width="240"></a></td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><strong>Compose on iPhone</strong><br><a href="screenshots/ios/ios-conversation-compose.png"><img src="screenshots/ios/ios-conversation-compose.png" alt="A synthetic message draft and send button above the iPhone keyboard" width="240"></a></td>
     <td width="50%" valign="top"><strong>Dark mode and large text</strong><br><a href="screenshots/ios/ios-conversation-dark-large-text.png"><img src="screenshots/ios/ios-conversation-dark-large-text.png" alt="Native iPhone conversation in dark mode at an accessibility text size, with session status still visible beside a long project name" width="240"></a></td>
   </tr>

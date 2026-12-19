@@ -113,7 +113,28 @@ struct ConversationEntry: Decodable {
     }
 }
 
+// Snapshot the message so incoming tokens cannot reset a selection in progress.
+private struct MessageSelection: Identifiable, UIViewRepresentable {
+    let id = UUID()
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textContainerInset = UIEdgeInsets(top: 16, left: 15, bottom: 24, right: 15)
+        view.text = text
+        view.accessibilityIdentifier = "ios-message-text"
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {}
+}
+
 struct ConversationView: View {
+    @State private var messageSelection: MessageSelection?
     @Environment(\.scenePhase) private var scenePhase
     let session: ProjectSession
     let management: SessionManagement?
@@ -196,6 +217,12 @@ struct ConversationView: View {
                                         .background(matchBackground(block))
                                         .contextMenu {
                                             if let text = entry.text {
+                                                if !text.isEmpty {
+                                                    Button("Select text", systemImage: "selection.pin.in.out") {
+                                                        messageSelection = MessageSelection(text: text)
+                                                    }
+                                                    .accessibilityIdentifier("ios-message-select")
+                                                }
                                                 Button("Copy message", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
                                                 if operations != nil {
                                                     ForEach(Self.paths(text), id: \.self) { path in
@@ -365,6 +392,17 @@ struct ConversationView: View {
                     catch { sendIssue = error.localizedDescription }
                 }
             }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .sheet(item: $messageSelection) { selection in
+            NavigationStack {
+                selection
+                    .navigationTitle("Select text")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        Button("Done") { messageSelection = nil }
+                            .accessibilityIdentifier("ios-message-done")
+                    }
+            }
         }
         .sheet(isPresented: $managing) {
             if let management, let operations {
@@ -777,7 +815,6 @@ struct ConversationView: View {
                     }
                     if let text = entry.text, !text.isEmpty {
                         Text(markingMatches(AttributedString(text), finding ? term : ""))
-                            .textSelection(.enabled)
                             .accessibilityIdentifier("ios-conversation-user")
                     }
                 }
