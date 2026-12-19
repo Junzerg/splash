@@ -32,6 +32,22 @@ export type SidebarGroup<S, P> = {
   archived: S[];
 };
 
+export const PROJECT_PAGE_SIZE = 5;
+
+/** Keep the selection outside the page without using up a recent session's slot. */
+export function visibleGroup<S extends SessionLike, P>(group: SidebarGroup<S, P>, limit: number, current: string | null) {
+  const all = group.sessions;
+  if (!group.project || all.length <= PROJECT_PAGE_SIZE) {
+    return { ...group, limit, hidden: 0, canShrink: false };
+  }
+
+  const selected = current === null ? -1 : all.findIndex((session) => session.id === current);
+  const sessions = all.slice(0, limit);
+  if (selected >= limit) sessions.push(all[selected]);
+  const collapsedCount = PROJECT_PAGE_SIZE + (selected >= PROJECT_PAGE_SIZE ? 1 : 0);
+  return { ...group, sessions, limit, hidden: all.length - sessions.length, canShrink: sessions.length > collapsedCount };
+}
+
 const DAY_MS = 86_400_000;
 const startOfDay = (ms: number) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d; };
 /** Monday of the week `ms` falls in, at local midnight. */
@@ -65,11 +81,12 @@ function weekGroup(ms: number, now: Date) {
 
 /**
  * The sidebar's groups, in display order. By project: pins first, then recent
- * activity or name, with sessions as given. By day or week: only periods that
+ * activity or name, with newest sessions first. By day or week: only periods that
  * have sessions, newest first, each session by last activity; archived
  * sessions gather in one closing group.
  */
 export function groupSessions<S extends SessionLike, P extends ProjectLike>(by: GroupBy, sessions: S[], projects: P[], now: number, sort: ProjectSort = "recent", pins: string[] = []): SidebarGroup<S, P>[] {
+  const recent = (a: S, b: S) => b.updated_at - a.updated_at;
   if (by === "project") {
     // Projects arrive in name order. Stable sorting keeps that order for ties.
     const rank = new Map(pins.map((id, i) => [id, i]));
@@ -92,6 +109,7 @@ export function groupSessions<S extends SessionLike, P extends ProjectLike>(by: 
         latest.set(g.id, Math.max(latest.get(g.id) ?? -Infinity, s.updated_at));
       }
     }
+    for (const group of groups) group.sessions.sort(recent);
     return groups.sort((a, b) => {
       const pinned = (rank.get(a.id) ?? pins.length) - (rank.get(b.id) ?? pins.length);
       if (pinned || sort === "name") return pinned;
@@ -99,7 +117,6 @@ export function groupSessions<S extends SessionLike, P extends ProjectLike>(by: 
     });
   }
   const today = new Date(now);
-  const recent = (a: S, b: S) => b.updated_at - a.updated_at;
   const groups = new Map<string, SidebarGroup<S, P>>();
   for (const s of sessions.filter((s) => !s.archived).sort(recent)) {
     const ms = s.updated_at * 1000;

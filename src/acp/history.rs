@@ -14,10 +14,10 @@ use crate::{
 use agent_client_protocol::{
     schema::{
         v1::{
-            AgentCapabilities, ClientCapabilities, CloseSessionRequest, DeleteSessionRequest,
-            ForkSessionRequest, Implementation, InitializeRequest, ListSessionsRequest,
-            LoadSessionRequest, RequestPermissionOutcome, RequestPermissionRequest,
-            RequestPermissionResponse, SessionId,
+            AgentCapabilities, ClientCapabilities, CloseSessionRequest, ForkSessionRequest,
+            Implementation, InitializeRequest, ListSessionsRequest, LoadSessionRequest,
+            RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+            SessionId,
         },
         ProtocolVersion,
     },
@@ -91,7 +91,6 @@ pub enum Request {
     },
     Load(ExternalSession),
     Inspect,
-    Delete(String),
     Fork(ExternalSession),
 }
 
@@ -169,10 +168,6 @@ pub async fn read(
                         }).collect();
                     }
                     Request::List { .. } | Request::Inspect => {}
-                    Request::Delete(id) => {
-                        if !caps.delete { return Err(unsupported("This agent does not support deleting saved sessions")); }
-                        cx.send_request(DeleteSessionRequest::new(id)).block_task().await?;
-                    }
                     request @ (Request::Load(_) | Request::Fork(_)) => {
                         if !caps.load { return Err(unsupported("This agent cannot replay saved history")); }
                         let fork = matches!(request, Request::Fork(_));

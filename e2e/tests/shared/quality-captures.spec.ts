@@ -77,7 +77,7 @@ test("agent history actions menu", async ({ splash }) => {
   await capture(page, `quality-${harness}-history-refresh`);
   await history.manage();
   await capture(page, `quality-${harness}-history-management`);
-  await history.deleteAgentHistoryButton.click();
+  await history.removeLocalButton.click();
   await expect(history.confirmation).toBeVisible();
   await capture(page, `quality-${harness}-history-delete`);
   await history.closeDialog.click();
@@ -181,4 +181,46 @@ test.describe("sign-in capture", () => {
     await expect(settings.handshake).toHaveAttribute("data-state", "sign-in");
     await capture(page, "agent-sign-in-required");
   });
+});
+
+test("project session paging and local archive cleanup", async ({ splash, page }) => {
+  const { app, world, harness } = splash;
+  test.skip(harness !== "desktop", "Capture the desktop sidebar");
+  await page.setViewportSize({ width: 1280, height: 760 });
+  const ids = [];
+  for (const title of [
+    "Import sample data", "Draft release notes", "Fix table sorting", "Update keyboard hints",
+    "Review search filters", "Add export tests", "Improve error messages", "Sync project settings",
+    "Polish empty states", "Refine chart labels", "Check mobile layout", "Build activity view",
+  ]) {
+    ids.push(await app.newSession());
+    await app.prompt(title);
+  }
+  await app.projectPin(world.repo).click();
+  await splash.addProject(world.folder("Design notes", {}));
+  await app.dialogChoice("agent", "claude").click();
+  await app.dialogStart.click();
+  await expect(app.newSessionDialog).toBeHidden();
+  await app.expectStatus("idle");
+  await app.prompt("Review navigation icons");
+  await app.activeAgentsCloseIdle.click();
+  await expect(app.activeAgentsPanel).toHaveCount(0);
+  const sidebar = async (state: string) => {
+    await page.mouse.move(600, 400);
+    await app.sidebar.screenshot({ path: `../screenshots/project-sessions-${state}.png`, animations: "disabled" });
+  };
+  await app.sessionRowById(ids[11]).click();
+  await sidebar("recent");
+  await app.projectMore.click();
+  await sidebar("more");
+  await app.sessionRowById(ids[3]).click();
+  await app.projectLess.click();
+  await sidebar("selected");
+  for (const id of ids.slice(9, 12)) await app.contextMenu(app.sessionRowById(id), "Archive");
+  await expect(app.archivedCount).toHaveText("3");
+  await app.archivedToggle.click();
+  await app.contextMenu(app.archivedToggle, "Delete all archived sessions…");
+  await expect(app.ui.modal).toBeVisible();
+  await page.mouse.move(1100, 400);
+  await capture(page, "project-archive-delete", "disabled");
 });

@@ -29,6 +29,16 @@ Splash is an early personal project. Native CI covers macOS (Apple silicon and I
 [<img src="screenshots/workbench/memos-editor.jpg" width="390" alt="Writing a private memo with a testing tag while reviewing an agent reply">](screenshots/workbench/memos-editor.jpg)
 [<img src="screenshots/workbench/memos-visibility.jpg" width="390" alt="Editing a public memo with Save disabled until the author confirms who can read it">](screenshots/workbench/memos-visibility.jpg)
 
+**Projects sidebar · Linux Chromium, splash-web desktop harness** · Two isolated demo projects contain 12 and 1 synthetic conversations. Each project starts with its five most recently updated sessions. **More** shows the hidden count and reveals five more at a time. **Less** returns to the first five and keeps an older selection visible. Each project remembers its expansion until reload. Number shortcuts follow the visible rows.
+
+[<img src="screenshots/project-sessions-recent.png" width="200" alt="Five recent sessions with seven more hidden">](screenshots/project-sessions-recent.png)
+[<img src="screenshots/project-sessions-more.png" width="200" alt="Ten sessions with More (2) and Less controls">](screenshots/project-sessions-more.png)
+[<img src="screenshots/project-sessions-selected.png" width="200" alt="An older selected session remains below the five recent sessions after choosing Less">](screenshots/project-sessions-selected.png)
+
+Right-click **Archived** under a project to review the count and estimated message and attachment size before deleting local copies. This example uses three archived fixture conversations in the same Linux Chromium harness.
+
+[<img src="screenshots/project-archive-delete.jpg" width="480" alt="Confirm local deletion of three archived sessions while keeping agent history, project files and Git branches">](screenshots/project-archive-delete.jpg)
+
 **Native iPhone · Projects, chat images and Codex activity** · iPhone 17 Pro simulator, iOS 26.2. These captures use an isolated Splash Server, two synthetic projects and a replay of the Codex team fixture. The test pauses delivery of new activity through a local proxy to show the offline state.
 
 Swipe right or long-press a project to pin it. Recent activity and Name sort the remaining projects. The iPhone refreshes preferences from the current host while Projects is visible. Reload Web to see changes made on the phone.
@@ -531,12 +541,12 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Inspect native history and capabilities</strong><br>
+      <strong>Inspect native history and capabilities · Linux Chromium</strong><br>
       <a href="screenshots/quality-audit/quality-desktop-history-management.jpg"><img src="screenshots/quality-audit/quality-desktop-history-management.jpg" alt="Agent history metadata and workspace folders, with the agent's supported actions under Agent details" width="100%"></a>
     </td>
     <td width="50%" valign="top">
-      <strong>Delete agent history with confirmation</strong><br>
-      <a href="screenshots/quality-audit/quality-desktop-history-delete.jpg"><img src="screenshots/quality-audit/quality-desktop-history-delete.jpg" alt="Explicit confirmation to delete native agent history while keeping the saved Splash transcript" width="100%"></a>
+      <strong>Confirm local removal · Linux Chromium</strong><br>
+      <a href="screenshots/quality-audit/quality-desktop-history-delete.jpg"><img src="screenshots/quality-audit/quality-desktop-history-delete.jpg" alt="Confirmation to remove a local transcript and attachments while preserving agent history" width="100%"></a>
     </td>
   </tr>
   <tr>
@@ -978,7 +988,7 @@ future work; they are not needed for the server-over-SSH setup above.
 - **Existing agent history.** Browse all installed agents and folders together, with independent loading, errors, pagination, and cached lists. Search and sort loaded results, preview their transcripts and workspace folders, then add or update a local copy.
 - **Needs attention.** Permissions, connection failures, and completed turns stay in a persistent queue. Open the conversation, reconnect or recheck the agent, and mark finished work reviewed.
 - **Review.** See the latest response, failed tools, changed files, and an associated PR when available. Open every changed file as a diff, send feedback, or ask the agent to review its work.
-- **History controls.** Refresh conversations continued outside Splash, preserve additional workspace folders, disconnect gracefully, and choose between removing a local copy or deleting agent history. Fork a conversation into a separate approach or prepare a review draft when the agent supports it.
+- **History controls.** Refresh conversations continued outside Splash, preserve additional workspace folders, disconnect gracefully, and remove local copies while preserving agent history. Fork a conversation into a separate approach or prepare a review draft when the agent supports it.
 - **Resume.** Cached conversations open without starting an agent. Continue or send a message to reconnect using `session/resume` or `session/load` when supported. A failed reconnect preserves the original session ID and history, with the unsent draft available to retry.
 - **Settings.** Per-agent status and version, a connection test that sends no prompt, extra launch arguments, read-only lists of each agent's skills, commands and MCP servers, and rebindable shortcuts.
 - **Log.** Each session's JSON-RPC traffic, kept in memory for the current run.
@@ -1036,16 +1046,18 @@ silently dropping folders.
 
 **Disconnect agent** uses `session/close` when advertised, with a bounded wait
 and process termination as a fallback. Stop an active turn before disconnecting.
-**Manage history** shows the source metadata and separate removal actions:
+**Manage history** shows source metadata and lets you remove a disconnected local copy.
+In Projects, right-click a session and choose **Delete…** to remove its Splash transcript,
+attachments, queued prompts and search entries. Deleting a session with its own worktree
+also removes that worktree. Splash asks before discarding uncommitted changes and
+protects worktrees still in use by other sessions. Git branches and agent history stay intact.
 
-- **Remove local copy** removes Splash's transcript while keeping provider
-  history and external folders. Deleting an owned worktree session also removes
-  its worktree; a worktree shared by a fork must be kept until that fork is
-  archived or removed.
-- **Delete agent history** requires confirmation and advertised
-  [`session/delete`](https://agentclientprotocol.com/protocol/v1/session-delete)
-  support. The conversation disappears from the agent's list; storage erasure
-  depends on the agent. Splash retains a read-only local transcript.
+**Archive** stops the agent, removes an owned worktree and keeps a read-only local
+conversation. Right-click **Archived** under one project and choose **Delete all archived
+sessions…** to remove the local copies in the confirmation. Sessions archived later stay
+in the list. SQLite reuses empty pages. After five seconds without queued writes, Splash
+compacts the database if at least 1 MiB and 20% of pages are free. Disk savings can
+differ from the estimated size of messages and attachments.
 
 **Fork conversation** creates a new native conversation from the provider's
 current context and links it to its parent. **Try another approach** opens the

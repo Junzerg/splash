@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { groupByFrom, groupSessions, pinnedIds } from "../src/lib/sidebar-groups.ts";
+import { groupByFrom, groupSessions, pinnedIds, visibleGroup } from "../src/lib/sidebar-groups.ts";
 
 // Wednesday 2 December 2026, 15:00 local time.
 const now = new Date(2026, 11, 2, 15, 0, 0).getTime();
@@ -30,8 +30,8 @@ test("an unknown or missing preference groups by project", () => {
   assert.equal(groupByFrom("week"), "week");
 });
 
-test("by project: every project, sessions in the order given, archives apart", () => {
-  const groups = groupSessions("project", sessions, [...projects, { id: "c", name: "empty", path: "/code/empty" }], now);
+test("by project: every project, newest sessions first, archives apart", () => {
+  const groups = groupSessions("project", [...sessions].reverse(), [...projects, { id: "c", name: "empty", path: "/code/empty" }], now);
   assert.deepEqual(shape(groups), [
     ["a", ["today-late", "yesterday", "sunday", "october"], ["old"]],
     ["b", ["today-early", "monday", "last-monday", "last-year"], []],
@@ -95,4 +95,20 @@ test("project activity ignores archives, breaks ties by name and leaves empty pr
   assert.deepEqual(groupSessions("project", rows, all, now, "name", ["c"]).map(g => g.id), ["c", "a", "b"]);
   assert.deepEqual(pinnedIds('["c", null, "c", "a"]'), ["c", "a"]);
   assert.deepEqual(pinnedIds("invalid"), []);
+});
+
+test("project limits keep the current session once and count only hidden rows", () => {
+  const rows = Array.from({ length: 12 }, (_, i) => session(String(i), "a", i));
+  const [group] = groupSessions("project", rows, projects, now);
+  const page = visibleGroup(group, 5, "0");
+  assert.deepEqual(page.sessions.map((s) => s.id), ["11", "10", "9", "8", "7", "0"]);
+  assert.equal(page.hidden, 6);
+  assert.equal(page.canShrink, false);
+  assert.equal(visibleGroup(group, 5, "11").hidden, 7);
+  assert.equal(visibleGroup(group, 10, "3").hidden, 2);
+  assert.equal(visibleGroup(group, 10, "3").canShrink, true);
+  assert.equal(visibleGroup(group, 15, "0").sessions.length, 12);
+  assert.equal(visibleGroup(group, 5, null).sessions.length, 5);
+  const [day] = groupSessions("day", rows, projects, now);
+  assert.equal(visibleGroup(day, 5, null).sessions.length, 12);
 });

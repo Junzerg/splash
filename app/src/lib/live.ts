@@ -4,7 +4,7 @@
 // (lib/workspace.svelte), not when its files change.
 import { channel } from "../bindings";
 import { writeTerm } from "../components/TerminalPane.svelte";
-import { applyAgent, applyProject, applySession } from "./sessions.svelte";
+import { applyAgent, applyProject, applySession, sessionsRemoved } from "./sessions.svelte";
 import { applyTranscript } from "./transcripts.svelte";
 
 let installed = false;
@@ -12,6 +12,7 @@ export function installLive() {
   if (installed) return;
   installed = true;
   channel("session").subscribe(applySession);
+  channel("sessions_removed").subscribe((ids) => { if (ids) sessionsRemoved(ids); });
   channel("transcript").subscribe(applyTranscript);
   channel("agents").subscribe(applyAgent);
   channel("project").subscribe(applyProject);

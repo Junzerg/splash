@@ -289,3 +289,53 @@ async fn settings_reject_stale_writes_across_connections() {
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn deletion_reclaims_large_gaps_after_idle_and_preserves_search() {
+    let (store, dir) = open().await;
+    let project = store
+        .add_project("/tmp/compact", "compact", false)
+        .await
+        .unwrap();
+    let old = record(&project.id);
+    let keep = record(&project.id);
+    for (row, text) in [
+        (&old, " ".repeat(2 * 1024 * 1024)),
+        (&keep, "Retained transcript".to_string()),
+    ] {
+        store
+            .save_import(
+                row,
+                &[Entry::User {
+                    text,
+                    attachments: vec![],
+                }],
+            )
+            .await
+            .unwrap();
+    }
+    let key = format!("session.github.{}", old.id);
+    store.set_setting(&key, "old").await.unwrap();
+    store.delete_session(&old.id).await.unwrap();
+    assert!(!store.settings().await.unwrap().contains_key(&key));
+    let path = dir.join("t.db");
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let len = std::fs::metadata(&path).unwrap().len();
+            if len > 4096
+                && len < 1024 * 1024
+                && std::fs::metadata(dir.join("t.db-wal")).map_or(true, |m| m.len() < 1024 * 1024)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("idle compaction should shrink the database and WAL");
+    let hits = store.search_sessions("retained").await.unwrap();
+    assert_eq!(hits[0].session_id, keep.id);
+    store.delete_session(&keep.id).await.unwrap();
+    assert!(store.search_sessions("retained").await.unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

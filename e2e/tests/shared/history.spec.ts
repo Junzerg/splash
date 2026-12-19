@@ -1,12 +1,12 @@
 // Agent history: finding the conversations agents saved, previewing and adding
-// them, refreshing, forking and deleting them, and Manage history's local
+// them, refreshing, forking, and Manage history's local
 // removals. The agents replay fixtures/e2e/history_*.jsonl (support/history.ts).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../../fixtures.ts";
 import { App } from "../../support/app.ts";
 import { branchExists } from "../../support/git.ts";
-import { deletedState, History, historyAgents, rewriteHistory } from "../../support/history.ts";
+import { History, historyAgents, rewriteHistory } from "../../support/history.ts";
 import { Library } from "../../support/views.ts";
 
 test.beforeEach(({ world }) => historyAgents(world));
@@ -433,59 +433,19 @@ test.describe("a saved conversation", () => {
     expect(world.agents.requests("claude", "session/fork")).toHaveLength(2);
   });
 
-  test("deleting it from the agent's history keeps a read-only local copy", async ({ splash }) => {
-    const { app, world, db } = splash;
+  test("a connected imported session must disconnect before local removal", async ({ splash }) => {
+    const { app, world } = splash;
     const history = new History(app);
-    const state = deletedState(world);
-    world.agents.flags("claude", "--state", state, "--fail-delete");
-    const id = await history.importSession("Fix the subtract sign", world.repo);
-
-    // A connected agent has to be disconnected first.
+    await history.importSession("Fix the subtract sign", world.repo);
     await app.continueButton.click();
     await app.expectStatus("idle");
     await history.manage();
-    await expect(history.disconnectFirst).toHaveText("Disconnect the agent before changing its saved history.");
-    await expect(history.deleteAgentHistoryButton).toBeDisabled();
     await expect(history.removeLocalButton).toBeDisabled();
     await history.closeDialog.click();
-    await expect(history.dialog("manage")).toBeHidden();
     await history.disconnect();
-
-    // The agent refuses: nothing changes.
     await history.manage();
-    await expect(history.agentSessionId).toHaveText("native-1");
-    await history.deleteAgentHistoryButton.click();
-    const confirm = history.confirmation;
-    await expect(confirm).toHaveAttribute("data-confirm", "native");
-    await expect(history.confirmTitle).toHaveText("Delete from agent history?");
-    await history.confirmButton.click();
-    await expect(history.dialogError).toContainText("Delete failed");
-    expect(source(db.session(id)!.source_json).deleted).toBe(false);
-
-    world.agents.flags("claude", "--state", state);
-    await history.confirmButton.click();
-    await expect(history.notice).toHaveText("Removed from agent history. Your local transcript is still available.");
-    await expect(confirm).toHaveCount(0);
-    await expect(history.deleteAgentHistoryButton).toHaveCount(0);
-    await history.closeDialog.click();
-
-    await expect(history.bar).toHaveAttribute("data-sync", "deleted");
-    await expect(app.composer).toBeDisabled();
-    await expect(app.composer).toHaveAttribute("placeholder", "Agent history was deleted. This local copy is read-only.");
-    await history.openMenu();
-    await expect(history.refreshButton).toHaveCount(0);
-    await expect(history.forkButton).toHaveCount(0);
-    await expect(app.continueButton).toHaveCount(0);
-    await expect(app.entries("agent").last()).toContainText("subtract(a, b) is a minus b");
-    expect(world.agents.requests("claude", "session/delete").map((r) => r.params.sessionId)).toEqual(["native-1", "native-1"]);
-    await expect.poll(() => source(db.session(id)!.source_json).deleted).toBe(true);
-    expect(JSON.parse(readFileSync(state, "utf8"))).toEqual(["native-1"]);
-
-    // The agent no longer lists it.
-    await history.open();
-    await history.find({ agent: "claude", folder: world.repo });
-    await history.expectListed("claude", 1);
-    await expect(history.rowTitles).toHaveText(["Document the helpers"]);
+    await expect(history.removeLocalButton).toBeEnabled();
+    expect(world.agents.requests("claude", "session/delete")).toEqual([]);
   });
 });
 
@@ -497,7 +457,7 @@ test.describe("Manage history", () => {
     const { cwd, branch } = db.session(id)!;
 
     await history.manage();
-    await expect(history.disconnectFirst).toHaveText("Disconnect the agent before changing its saved history.");
+    await expect(history.disconnectFirst).toHaveText("Disconnect the agent before removing the local copy.");
     // Delete local session… (the worktree goes too), not Remove local copy….
     await expect(history.removeLocalButton).toHaveAttribute("data-worktree", "true");
     await expect(history.removeLocalButton).toBeDisabled();
@@ -508,7 +468,7 @@ test.describe("Manage history", () => {
     await history.removeLocalButton.click();
     await expect(history.confirmation).toHaveAttribute("data-confirm", "local");
     await expect(history.confirmTitle).toHaveText("Delete local session?");
-    await expect(history.confirmMessage).toContainText("This deletes the local transcript and its worktree.");
+    await expect(history.confirmMessage).toContainText("This deletes the local transcript, attachments and worktree.");
     await history.confirmButton.click();
 
     await expect(app.sessionRow("New session")).toHaveCount(0);
@@ -563,7 +523,7 @@ test.describe("Manage history", () => {
     await history.removeLocalButton.click();
     await expect(history.confirmation).toHaveAttribute("data-confirm", "local");
     await expect(history.confirmTitle).toHaveText("Remove local copy?");
-    await expect(history.confirmMessage).toContainText("This removes the transcript from Splash.");
+    await expect(history.confirmMessage).toContainText("This removes the transcript and attachments from Splash.");
     await history.confirmButton.click();
 
     await expect(app.sessionRow("Document the helpers")).toHaveCount(0);

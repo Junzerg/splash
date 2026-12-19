@@ -178,8 +178,8 @@ test("deleting a worktree session removes it, its transcript and its folder", as
   const { cwd, branch } = db.session(id)!;
   writeFileSync(join(cwd, "scratch.txt"), "work in progress\n");
 
-  await app.contextMenu(app.sessionRow("What does subtract do?"), "Remove local session…");
-  await expect(app.ui.modal).toContainText(`Remove "What does subtract do?" from Splash?`);
+  await app.contextMenu(app.sessionRow("What does subtract do?"), "Delete…");
+  await expect(app.ui.modal).toContainText(`Delete “What does subtract do?” from Splash?`);
   await app.confirm("Delete");
   await expect(app.ui.modal).toContainText("The worktree has uncommitted changes. Delete anyway and permanently discard them?");
   await app.confirm("Discard & delete");
@@ -197,7 +197,7 @@ test("deleting an in-place session leaves the project's files alone", async ({ s
   const id = await app.newSession({ where: "in_place" });
   writeFileSync(join(world.repo, "unsaved.txt"), "unsaved work\n");
 
-  await app.contextMenu(app.sessionRow("New session"), "Remove local session…");
+  await app.contextMenu(app.sessionRow("New session"), "Delete…");
   await app.confirm("Delete");
   await expect(app.sessionRow("New session")).toHaveCount(0);
   expect(db.session(id)).toBeUndefined();
@@ -256,3 +256,35 @@ function agentAlive(pid: number) {
     return false;
   }
 }
+
+test("deleting a project archive keeps active sessions and agent history", async ({ splash, page }) => {
+  const { app, db, world } = splash;
+  const ids = [];
+  for (const title of ["Review the data import", "Check keyboard navigation"]) {
+    const id = await app.newSession();
+    ids.push(id);
+    await app.prompt(title);
+    await app.contextMenu(app.sessionRowById(id), "Archive");
+    await expect(app.archivedCount).toHaveText(String(ids.length));
+  }
+  const keep = await app.newSession();
+  await app.prompt("Plan the next release");
+  await app.contextMenu(app.archivedToggle, "Delete all archived sessions…");
+  await expect(app.ui.modal).toContainText("Delete 2 archived sessions from “repo”?");
+  await expect(app.ui.modal).toContainText(/about [\d.]+ (B|KB|MB) of local messages and attachments/);
+  await app.confirm("Cancel");
+  expect(db.sessions()).toHaveLength(3);
+  await app.archivedToggle.click();
+  await app.sessionRowById(ids[0]).click();
+  await app.contextMenu(app.archivedToggle, "Delete all archived sessions…");
+  await app.confirm("Delete");
+  await expect(app.archivedToggle).toHaveCount(0);
+  await expect(app.welcome).toBeVisible();
+  await expect(app.sessionRowById(keep)).toBeVisible();
+  expect(db.sessions().map((s) => s.id)).toEqual([keep]);
+  for (const id of ids) expect(db.entries(id)).toEqual([]);
+  expect(world.agents.requests("claude", "session/delete")).toEqual([]);
+  await page.reload();
+  await expect(app.sessionRows).toHaveCount(1);
+  await expect(app.archivedToggle).toHaveCount(0);
+});

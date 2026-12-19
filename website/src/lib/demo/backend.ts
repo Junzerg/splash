@@ -406,7 +406,15 @@ const commands: Record<string, Handler> = {
 	rename_session: (id: string, title: string) => (patch(id, { title, title_override: true }), null),
 	archive_session: (id: string) => (patch(id, { archived: true, attention: null }), null),
 	disconnect_session: (id: string) => (patch(id, { status: 'exited' }), null),
+	archived_session_bytes: (_project: string, ids: string[]) =>
+		ids.reduce((total, id) => total + new TextEncoder().encode(JSON.stringify(log(id).entries)).length, 0),
+	delete_archived_sessions: (project: string, ids: string[]) => {
+		sessions = sessions.filter((s) => !(s.project_id === project && s.archived && ids.includes(s.id)));
+		for (const id of ids) delete logs[id];
+		return null;
+	},
 	delete_session: (id: string) => {
+		delete logs[id];
 		sessions = sessions.filter((s) => s.id !== id);
 		return null;
 	},

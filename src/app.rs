@@ -372,9 +372,11 @@ async fn session_history_capabilities(
 async fn disconnect_session(ctx: Ctx, id: String) -> elyra::Result<()> {
     Ok(ctx.get::<Sessions>().disconnect(&id).await?)
 }
+/// Compatibility for older clients. Never forward deletion to an agent.
 #[command]
 async fn delete_agent_history(ctx: Ctx, id: String) -> elyra::Result<SessionView> {
-    Ok(ctx.get::<Sessions>().delete_native(&id).await?)
+    let _ = (ctx, id);
+    Err(elyra::Error::command("Splash only deletes local sessions."))
 }
 #[command]
 async fn fork_session(ctx: Ctx, id: String) -> elyra::Result<SessionView> {
@@ -502,6 +504,26 @@ async fn rename_session(ctx: Ctx, id: String, title: String) -> elyra::Result<()
 #[command]
 async fn archive_session(ctx: Ctx, id: String, force: bool) -> elyra::Result<()> {
     Ok(ctx.get::<Sessions>().archive(&id, force).await?)
+}
+
+#[command]
+async fn archived_session_bytes(ctx: Ctx, project: String, ids: Vec<String>) -> elyra::Result<i64> {
+    Ok(ctx
+        .get::<Sessions>()
+        .archived_session_bytes(&project, &ids)
+        .await?)
+}
+
+#[command]
+async fn delete_archived_sessions(
+    ctx: Ctx,
+    project: String,
+    ids: Vec<String>,
+) -> elyra::Result<()> {
+    Ok(ctx
+        .get::<Sessions>()
+        .delete_archived_sessions(&project, &ids)
+        .await?)
 }
 
 #[command]
@@ -734,6 +756,7 @@ pub(crate) fn build_with_hub(data_dir: PathBuf, folders: Vec<String>) -> (App, H
         .bind_as::<Customize>(hub.customize.clone())
         .provider(OpenArgs(folders))
         .event::<SessionView>("session")
+        .event::<Vec<String>>("sessions_removed")
         .event::<TranscriptEvent>("transcript")
         .event::<AgentStatus>("agents")
         .event::<RpcLine>("rpc")
@@ -791,6 +814,8 @@ pub(crate) fn build_with_hub(data_dir: PathBuf, folders: Vec<String>) -> (App, H
             set_option,
             rename_session,
             archive_session,
+            archived_session_bytes,
+            delete_archived_sessions,
             delete_session,
             rpc_log,
             watch_rpc,

@@ -981,6 +981,7 @@ async function checkSessionActions() {
     }
     const checked = await action({ ...source, command: "probe" });
     assert.equal(checked.details.capabilities.fork, true);
+    assert.equal(checked.details.capabilities.delete, false);
     await action({ ...source, command: "refresh" });
     const { child } = await action({ ...source, command: "fork" });
     const forked = await action({ ...management, session: child.id });
@@ -1000,8 +1001,8 @@ async function checkSessionActions() {
     assert.equal(connected.session.status, "idle");
     assert.equal(connected.deleted, false);
     await action({ ...copy, command: "disconnect" });
-    assert.equal((await action({ ...copy, command: "delete_native" })).details.deleted, true);
-    await action({ ...copy, command: "fork" }, 409);
+    await action({ ...copy, command: "delete_native" }, 409);
+    assert.equal((await action(copy)).details.deleted, false);
     assert.equal((await action({ ...copy, command: "remove" })).removed, true);
     assert.equal((await action(source)).details.deleted, false);
     assert.deepEqual(notifications(), observed);

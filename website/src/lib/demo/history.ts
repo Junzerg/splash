@@ -317,19 +317,10 @@ function projectFor(cwd: string): Project {
 
 function refresh(id: string): SessionView {
 	const s = lookup(id);
-	if (!['exited', 'error'].includes(s.status)) fail('Disconnect this session before refreshing, forking, or deleting its agent history.');
+	if (!['exited', 'error'].includes(s.status)) fail('Disconnect this session before refreshing, forking, or removing its local copy.');
 	const now = seconds();
 	const updated = s.source?.updated_at ?? new Date(s.updated_at * 1000).toISOString();
 	const result: SessionView = { ...s, source: { ...s.source, capabilities: s.meta.history_capabilities ?? capabilities(s.agent_id), updated_at: updated, synced_updated_at: updated, last_synced_at: now, deleted: false } };
-	known.set(id, result);
-	return result;
-}
-
-function deleteNative(id: string): SessionView {
-	const s = lookup(id);
-	if (!['exited', 'error'].includes(s.status)) fail('Disconnect this session before refreshing, forking, or deleting its agent history.');
-	if (s.source?.deleted) fail('This conversation was deleted from the agent. The local copy is read-only.');
-	const result: SessionView = { ...s, source: { ...s.source, deleted: true } };
 	known.set(id, result);
 	return result;
 }
@@ -338,6 +329,5 @@ export const historyCommands: Record<string, Handler> = {
 	discover_sessions: (agent_id: string, cwd: string, cursor: string | null) => discover(agent_id, cwd, cursor),
 	preview_session: (agent_id: string, session: ExternalSession) => preview(agent_id, session),
 	import_session: (token: string) => importSession(token),
-	refresh_session_history: (id: string) => refresh(id),
-	delete_agent_history: (id: string) => deleteNative(id)
+	refresh_session_history: (id: string) => refresh(id)
 };

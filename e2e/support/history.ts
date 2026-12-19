@@ -301,17 +301,12 @@ export class History {
     const dialog = this.dialog();
     return testId(dialog, "history-disconnect-first");
   }
-  /** Delete agent history… */
-  get deleteAgentHistoryButton() {
-    const dialog = this.dialog();
-    return testId(dialog, "history-delete-agent");
-  }
   /** Delete local session… (`data-worktree`: the worktree goes too) or Remove local copy… */
   get removeLocalButton() {
     const dialog = this.dialog();
     return testId(dialog, "history-remove-local");
   }
-  /** The confirmation; `data-confirm` is `native` (agent history), `local`, or `dirty` (uncommitted changes). */
+  /** The confirmation; `data-confirm` is `local` or `dirty` (uncommitted changes). */
   get confirmation() {
     const dialog = this.dialog();
     return testId(dialog, "history-confirm");

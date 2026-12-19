@@ -305,7 +305,7 @@ impl WebServer {
                         return Ok(json!({"child": MobileSession::from(s.fork_history(id).await?)}))
                     }
                     Command::DeleteNative => {
-                        s.delete_native(id).await?;
+                        return Err(Error::Other("Splash only deletes local sessions.".into()));
                     }
                     Command::Remove | Command::Discard => {
                         let force = matches!(command, Command::Discard);
@@ -322,7 +322,13 @@ impl WebServer {
                     .meta
                     .history_capabilities
                     .as_ref()
-                    .or(r.source.capabilities.as_ref());
+                    .or(r.source.capabilities.as_ref())
+                    .cloned()
+                    .map(|mut caps| {
+                        // Older mobile clients show a native delete button for this flag.
+                        caps.delete = false;
+                        caps
+                    });
                 let parent = r
                     .parent_id
                     .as_deref()
