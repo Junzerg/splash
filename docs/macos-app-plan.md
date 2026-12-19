@@ -143,6 +143,14 @@ xcrun notarytool store-credentials splash-mini --team-id 72C7R8A855 --apple-id "
 macos/package.sh --check
 ```
 
+For SSH sessions where the default credential store needs UI interaction,
+use a private interactive shell. Run `security unlock-keychain "$HOME/Library/Keychains/login.keychain-db"`
+and enter the local keychain password at the prompt. Set
+`export APPLE_NOTARY_KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"`,
+then add `--keychain "$APPLE_NOTARY_KEYCHAIN"` to the store-credentials command.
+Keep the same variable set for preflight and packaging. Signing key access
+can require separate approval even after credential storage succeeds.
+
 The preflight checks the identity and notary profile. If multiple Developer ID
 Application identities match, set `SIGN_IDENTITY` to the intended fingerprint.
 Set `APPLE_NOTARY_PROFILE` to use another existing Keychain profile. A locked

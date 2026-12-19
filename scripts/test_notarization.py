@@ -142,7 +142,12 @@ class NotarizationTests(unittest.TestCase):
                       dict(FIXTURE_GATEKEEPER_FAILURE="1"), dict(FIXTURE_BAD_INSTALL="1")):
             self.assertNotEqual(mini(**flags).returncode, 0)
             self.assertEqual(image.read_bytes(), b"last good build")
-        result = mini()
+        keychain = str(self.root / "login keychain.db")
+        result = mini(APPLE_NOTARY_KEYCHAIN=keychain)
+        for command in ("history", "submit"):
+            args = self.calls("xcrun", "notarytool", command)[-1]
+            self.assertEqual(args[args.index("--keychain") + 1], keychain)
+            self.assertEqual(args[args.index("--keychain-profile") + 1], "isolated-fixture")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(image.read_bytes(), b"fixture DMG ticket")
         self.assertIn(hashlib.sha256(image.read_bytes()).hexdigest(), (output / "index.html").read_text())

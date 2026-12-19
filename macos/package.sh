@@ -9,6 +9,10 @@ case ${1:-} in
     *) echo "Usage: macos/package.sh [--check|--no-build]" >&2; exit 2 ;;
 esac
 profile=${APPLE_NOTARY_PROFILE:-splash-mini}
+notary_args=(--keychain-profile "$profile")
+if [[ -n ${APPLE_NOTARY_KEYCHAIN:-} ]]; then
+    notary_args+=(--keychain "$APPLE_NOTARY_KEYCHAIN")
+fi
 team=72C7R8A855
 identity=$(security find-identity -v -p codesigning |
     awk -v team="$team" -v wanted="${SIGN_IDENTITY:-}" '
@@ -17,7 +21,7 @@ if [[ -z "$identity" || "$identity" == *$'\n'* ]]; then
     echo "Expected one Developer ID Application identity for team $team. Set SIGN_IDENTITY to its fingerprint if needed." >&2
     exit 1
 fi
-xcrun notarytool history --keychain-profile "$profile" --output-format json >/dev/null
+xcrun notarytool history "${notary_args[@]}" --output-format json >/dev/null
 [[ ${1:-} != --check ]] || exit 0
 
 app='Splash Mini.app'
@@ -45,7 +49,7 @@ codesign --verify --strict "$image"
 
 # Submit the outer container once. Apple also scans the enclosed application.
 status=0
-xcrun notarytool submit "$image" --keychain-profile "$profile" --wait --timeout 30m \
+xcrun notarytool submit "$image" "${notary_args[@]}" --wait --timeout 30m \
     --output-format json >"$stage/result.json" || status=$?
 cat "$stage/result.json"
 if [[ $status != 0 || $(plutil -extract status raw "$stage/result.json") != Accepted ]]; then
