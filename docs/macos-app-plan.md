@@ -12,10 +12,10 @@ or agents.
 
 Open the [authenticated download page](https://splash.junzerg.cn/download/) on
 either Mac. Check the displayed SHA-256 against the downloaded image, quit
-any old instance and drag Splash Mini to Applications. Build 202612190920 used
-an Apple Development identity and has no notarization. Check the download page
-for the status of the current build. Keep Gatekeeper enabled. The DMG includes
-the client only.
+any old instance and drag Splash Mini to Applications. Build 202612190951
+uses Developer ID Application signing and a stapled Apple notarization ticket
+on the DMG. macOS may still ask you to confirm the first launch of a downloaded
+app. Keep Gatekeeper enabled. The DMG includes the client only.
 
 ## Build and use
 
@@ -107,8 +107,15 @@ request. Redirects are refused. The workbench receives the status and JSON,
 never the cookie. If sign-in expires, visit a gateway host in Mini and then
 refresh Memos on MacBook. Remote panes use the existing same-origin endpoint.
 
-The internal 0.2.5 build 202612190920 passed universal image verification and
-the installed Apple silicon readiness check. Intel was cross-compiled only.
+The internal 0.2.5 build 202612190951 includes the attachment picker fix
+from `a608527`. Apple accepted submission `aa1c76f5-ecaa-4727-8ade-04692ff730f4`.
+Gatekeeper accepted both the universal DMG and its installed app as Notarized
+Developer ID. The installed Apple silicon app reached workbench readiness
+against the isolated server. Intel was cross-compiled only. The deployed
+image and download page matched the local files. The browser download test
+used the fixture gateway. The final DMG SHA-256 is
+`473da980d3e423db14c9a578831507fa0eda9a44ae7bbc36efc83bdf7a0a4fa4`.
+
 Run `SPLASH_MINI_MEMOS_ONLY=1 e2e/tests/macos/run.sh` after building the
 debug server to check pagination and quote a synthetic note in WKWebView.
 
