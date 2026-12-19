@@ -900,9 +900,24 @@ impl Sessions {
     /// Stop the agent and, for worktree sessions, remove the worktree (the
     /// branch stays). Refuses a dirty worktree unless `force`.
     pub async fn archive(&self, id: &str, force: bool) -> Result<()> {
+        self.archive_checked(id, force, false).await
+    }
+
+    pub(crate) async fn archive_checked(
+        &self,
+        id: &str,
+        force: bool,
+        disconnected_only: bool,
+    ) -> Result<()> {
         let _guard = self.startup_lock.lock().await;
         self.store().await?;
+        if disconnected_only {
+            self.require_disconnected(id)?;
+        }
         let record = self.record(id)?;
+        if record.archived {
+            return Ok(());
+        }
         self.remove_worktree(&record, force).await?;
         let _queue_guard = self.queue_lock.lock().await;
         self.stop(id);

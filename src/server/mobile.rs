@@ -25,6 +25,7 @@ enum Lifecycle {
     Refresh,
     Fork,
     DeleteNative,
+    Archive,
     Remove,
     Discard,
 }
@@ -32,6 +33,13 @@ enum Lifecycle {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
+    Archived {
+        project: String,
+    },
+    DeleteArchived {
+        project: String,
+        sessions: Vec<String>,
+    },
     Github {
         action: forge::GithubAction,
     },
@@ -240,6 +248,26 @@ impl WebServer {
         let s = &self.sessions;
         let w = &self.workspace;
         Ok(match action {
+            Archived { project } => {
+                let items: Vec<_> = s
+                    .list()
+                    .await?
+                    .into_iter()
+                    .filter(|v| v.record.project_id == project && v.record.archived)
+                    .map(MobileSession::from)
+                    .collect();
+                let ids: Vec<_> = items.iter().map(|v| v.id.clone()).collect();
+                let bytes = if ids.is_empty() {
+                    0
+                } else {
+                    s.archived_session_bytes(&project, &ids).await?
+                };
+                json!({"items": items, "bytes": bytes})
+            }
+            DeleteArchived { project, sessions } => {
+                s.delete_archived_sessions(&project, &sessions).await?;
+                Value::Null
+            }
             Github { action } => self.github_action(action).await?,
             Notifications {
                 host,
@@ -304,6 +332,10 @@ impl WebServer {
                     Command::Fork => {
                         return Ok(json!({"child": MobileSession::from(s.fork_history(id).await?)}))
                     }
+                    Command::Archive => {
+                        s.archive_checked(id, false, true).await?;
+                        return Ok(json!({"removed":true}));
+                    }
                     Command::DeleteNative => {
                         return Err(Error::Other("Splash only deletes local sessions.".into()));
                     }
@@ -335,7 +367,13 @@ impl WebServer {
                     .and_then(|p| s.record(p).ok())
                     .filter(|p| !p.archived && p.project_id == project)
                     .map(|p| json!({"id":p.id,"title":p.title}));
+                let bytes = s
+                    .store()
+                    .await?
+                    .local_bytes(std::slice::from_ref(&r.id))
+                    .await?;
                 json!({"details":{
+                    "local_bytes": bytes,
                     "session":{"id":r.id,"title":r.title,"agent_id":r.agent_id,"status":view.status},"native_id":r.agent_session_id,
                     "deleted":r.source.deleted,"capabilities":caps,"parent":parent,
                     "directory":r.cwd,"folders":r.additional_directories,"owns_worktree": !r.external && r.isolation == Isolation::Worktree,

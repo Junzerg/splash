@@ -1262,6 +1262,7 @@ impl WebServer {
                     Ok(projects) => {
                         let body = MobileProjects {
                             features: &[
+                                "local_archive",
                                 "agent_management",
                                 "project_management",
                                 "search",
