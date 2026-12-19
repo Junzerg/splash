@@ -143,3 +143,101 @@ test("Web and mobile share project ordering and ignore a removed pin", async ({ 
   await expect(app.projectRows).toHaveCount(1);
   await expect(app.projectRows.first()).toHaveAttribute("data-pinned", "true");
 });
+
+test("projects reveal five more sessions at a time and keep the selection on collapse", async ({ splash, page }) => {
+  const { app } = splash;
+  const ids: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    ids.unshift(await app.newSession());
+    if (i === 4) await expect(app.projectMore).toHaveCount(0);
+  }
+  await expect(app.sessionRows).toHaveCount(5);
+  await expect(app.projectMore).toHaveText("More (7)");
+  await app.projectMore.click();
+  await expect(app.sessionRows).toHaveCount(10);
+  await expect(app.projectMore).toHaveText("More (2)");
+  await expect(app.projectLess).toBeVisible();
+  await app.projectMore.click();
+  await expect(app.projectMore).toHaveCount(0);
+  await expect(app.sessionRows).toHaveCount(12);
+  await expect(app.projectLess).toBeFocused();
+  await app.sessionRowById(ids[11]).click();
+  await app.projectLess.click();
+  await expect(app.projectMore).toBeFocused();
+  await expect(app.sessionRows).toHaveCount(6);
+  await expect(app.sessionRows.last()).toHaveAttribute("aria-current", "page");
+  await expect(app.projectMore).toHaveText("More (6)");
+  await expect(app.projectLess).toHaveCount(0);
+  await page.keyboard.press(app.key("Meta+1"));
+  await expect.poll(() => app.sessionId()).toBe(ids[0]);
+  await expect(app.sessionRows).toHaveCount(5);
+  await app.groupBy("day");
+  await expect(app.sessionRows).toHaveCount(12);
+  await expect(app.projectMore).toHaveCount(0);
+
+  // A second project follows the five visible rows, even with older sessions hidden.
+  await app.groupBy("project");
+  await app.projectPin(splash.world.repo).click();
+  await splash.addProject(splash.world.folder("notes", {}));
+  await app.dialogChoice("agent", "claude").click();
+  await app.dialogStart.click();
+  await expect(app.newSessionDialog).toBeHidden();
+  await expect(app.sessionRows).toHaveCount(6);
+  const notes = await app.sessionId();
+  await page.keyboard.press(app.key("Meta+1"));
+  await expect.poll(() => app.sessionId()).toBe(ids[0]);
+  await page.keyboard.press(app.key("Meta+6"));
+  await expect.poll(() => app.sessionId()).toBe(notes);
+  await app.projectMore.click();
+  await expect(app.sessionRows).toHaveCount(11);
+  await page.reload();
+  await expect(app.sessionRows).toHaveCount(6);
+});
+
+test("More and Less stay reachable and expand only their own project", async ({ splash, page }) => {
+  const { app, db, world } = splash;
+  const notes = world.folder("notes", {});
+  await splash.addProject(notes);
+  await app.dialogCancel.click();
+  await app.projectPin(world.repo).click();
+  const repoId = db.projects().find((p) => p.path === world.repo)!.id;
+  const notesId = db.projects().find((p) => p.path === notes)!.id;
+  const ids = [];
+  for (let i = 0; i < 7; i++) ids.push(await app.newSession({ project: repoId }));
+  for (let i = 0; i < 6; i++) await app.newSession({ project: notesId });
+  await app.activeAgentsCloseIdle.click();
+  await expect(app.activeAgentsPanel).toHaveCount(0);
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await expect(app.sessionRows).toHaveCount(10);
+  await expect(app.projectMoreFor(repoId)).toHaveAttribute("data-remaining", "2");
+  await app.projectMoreFor(notesId).click();
+  await expect(app.projectLessFor(notesId)).toBeInViewport({ ratio: 1 });
+  await expect(app.sessionRows).toHaveCount(11);
+  await app.projectMoreFor(repoId).click();
+  await expect(app.sessionRows).toHaveCount(13);
+  await app.projectLessFor(notesId).click();
+  await expect(app.projectToggle(notes)).toBeInViewport();
+  await expect(app.projectLessFor(repoId)).toHaveCount(1);
+  await expect(app.sessionRows).toHaveCount(12);
+  await app.projectLessFor(repoId).click();
+  await expect(app.sessionRows).toHaveCount(10);
+  await app.contextMenu(app.sessionRowById(ids[6]), "Archive");
+  await expect(app.archivedCount).toHaveText("1");
+  await expect(app.projectMoreFor(repoId)).toHaveAttribute("data-remaining", "1");
+  await expect(app.sessionRowById(ids[1])).toBeVisible();
+  await expect(app.sessionRows).toHaveCount(10);
+});
+
+test("reading an older session preserves order until a new turn moves it to the top", async ({ splash }) => {
+  const { app } = splash;
+  const oldest = await app.newSession();
+  for (let i = 0; i < 6; i++) await app.newSession();
+  await app.activeSessionRow(oldest).click();
+  await expect(app.sessionRows).toHaveCount(6);
+  await expect(app.sessionRows.last()).toHaveAttribute("data-session-id", oldest);
+  await expect(app.projectMore).toHaveAttribute("data-remaining", "1");
+  await app.prompt("Resume this older conversation");
+  await expect(app.sessionRows.first()).toHaveAttribute("data-session-id", oldest);
+  await expect(app.sessionRows).toHaveCount(5);
+  await expect(app.projectMore).toHaveAttribute("data-remaining", "2");
+});

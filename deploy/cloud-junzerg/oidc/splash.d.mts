@@ -6,6 +6,7 @@ export function splashIdentity(options: {
   issuer: string;
   lifetime: number;
   webRoot?: string;
+  memos?: { subject: string; tokenFile: string };
   web: Client;
   hosts: Record<string, Client & { upstream: string }>;
 }): Promise<Server>;

@@ -143,5 +143,6 @@ export async function sessions({ issuer, origin, clientId, clientSecret, subject
     res.writeHead(204).end()
   }
   return { callback, start, finish, verify, logout, track, closeHost,
+    subject: id => active.get(id)?.sub,
     expiresAt: id => active.get(id)?.until ?? 0, read: req => cookie(req.headers.cookie, name) }
 }

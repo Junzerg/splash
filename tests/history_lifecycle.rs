@@ -288,8 +288,8 @@ async fn refresh_replaces_history_and_fts_preserves_identity_rename_and_native_d
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn failed_refresh_and_delete_preserve_the_local_copy() {
-    let h = Harness::new(&["--fail-delete"]);
+async fn failed_refresh_preserves_the_local_copy() {
+    let h = Harness::new(&[]);
     let saved = h.import().await;
     let id = &saved.record.id;
     let snap = h.hub.sessions.transcript(id).await.unwrap();
@@ -306,7 +306,6 @@ async fn failed_refresh_and_delete_preserve_the_local_copy() {
         h.hub.sessions.transcript(id).await.unwrap().entries,
         snap.entries
     );
-    assert!(h.hub.sessions.delete_native(id).await.is_err());
     assert!(!h.hub.sessions.record(id).unwrap().source.deleted);
     assert_eq!(
         h.hub.core.store().await.unwrap().entries(id).await.unwrap(),
@@ -323,7 +322,6 @@ async fn reconnect_preserves_roots_and_close_is_used_before_history_operations()
     h.wait_status(id, Status::Idle).await;
     assert!(h.hub.sessions.refresh_history(id).await.is_err());
     assert!(h.hub.sessions.fork_history(id).await.is_err());
-    assert!(h.hub.sessions.delete_native(id).await.is_err());
     assert_eq!(
         h.requests("session/resume")[0]["params"]["additionalDirectories"],
         json!([h.root])
@@ -335,41 +333,46 @@ async fn reconnect_preserves_roots_and_close_is_used_before_history_operations()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn native_delete_removes_listing_but_keeps_files_and_read_only_local_history() {
+async fn archived_delete_is_scoped_to_the_confirmed_local_copies() {
     let h = Harness::new(&[]);
-    let saved = h.import().await;
-    let id = &saved.record.id;
-    let deleted = h.hub.sessions.delete_native(id).await.unwrap();
-    assert!(deleted.record.source.deleted);
-    assert_eq!(
-        deleted.record.agent_session_id,
-        saved.record.agent_session_id
-    );
-    assert_eq!(
-        h.hub
-            .core
-            .store()
-            .await
-            .unwrap()
-            .entries(id)
-            .await
-            .unwrap()
-            .len(),
-        2
-    );
-    assert!(h.hub.sessions.prompt(id, "do not send").await.is_err());
-    assert!(h.hub.sessions.refresh_history(id).await.is_err());
-    let page = h
-        .hub
-        .sessions
-        .discover("fake", h.cwd.to_str().unwrap(), None)
+    let saved = h.import().await.record;
+    let sessions = &h.hub.sessions;
+    let ids = vec![saved.id.clone()];
+    let project = &saved.project_id;
+    assert!(sessions
+        .delete_archived_sessions(project, &ids)
+        .await
+        .is_err());
+    sessions.archive(&saved.id, false).await.unwrap();
+    let size = sessions
+        .archived_session_bytes(project, &ids)
         .await
         .unwrap();
-    assert!(page.sessions.is_empty());
+    assert!(size > 0);
+    assert!(sessions
+        .delete_archived_sessions("other", &ids)
+        .await
+        .is_err());
+    let stale = vec![saved.id.clone(), "missing".to_owned()];
+    assert!(sessions
+        .delete_archived_sessions(project, &stale)
+        .await
+        .is_err());
+    assert!(sessions.record(&saved.id).is_ok());
+    sessions
+        .delete_archived_sessions(project, &ids)
+        .await
+        .unwrap();
+    assert!(sessions.record(&saved.id).is_err());
+    assert!(sessions
+        .delete_archived_sessions(project, &ids)
+        .await
+        .is_err());
     assert!(h.cwd.join("keep.txt").exists());
-    h.hub.sessions.delete(id, false).await.unwrap();
-    assert!(h.cwd.join("keep.txt").exists());
-    assert_eq!(h.requests("session/delete").len(), 1);
+    assert!(h.requests("session/delete").is_empty());
+    let imported = h.import().await.record;
+    assert_ne!(imported.id, saved.id);
+    assert_eq!(imported.agent_session_id, saved.agent_session_id);
 }
 
 #[tokio::test(flavor = "multi_thread")]

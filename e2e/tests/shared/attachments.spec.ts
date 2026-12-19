@@ -123,7 +123,7 @@ test("images and files reach the agent and stay available in chat history", asyn
   await expect(attachments.sent).toHaveCount(3);
   await expect(app.turnEnds()).toHaveCount(2);
 
-  await app.contextMenu(app.sessionRowById(id), "Remove local session…");
+  await app.contextMenu(app.sessionRowById(id), "Delete…");
   await app.confirm("Delete");
   await expect.poll(() => db.query("SELECT id FROM attachments WHERE session_id = ?", id)).toHaveLength(0);
   await expect.poll(() => existsSync(deliveryPath)).toBe(false);

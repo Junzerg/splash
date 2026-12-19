@@ -725,6 +725,9 @@ export const api = {
   archive_session(id: string, force: boolean): Promise<null> {
     return invoke("archive_session", id, force);
   },
+  archived_session_bytes(project: string, ids: string[]): Promise<number> {
+    return invoke("archived_session_bytes", project, ids);
+  },
   browse_folders(path: string | null): Promise<FolderListing> {
     return invoke("browse_folders", path);
   },
@@ -745,6 +748,9 @@ export const api = {
   },
   delete_agent_history(id: string): Promise<SessionView> {
     return invoke("delete_agent_history", id);
+  },
+  delete_archived_sessions(project: string, ids: string[]): Promise<null> {
+    return invoke("delete_archived_sessions", project, ids);
   },
   delete_session(id: string, force: boolean): Promise<null> {
     return invoke("delete_session", id, force);
@@ -943,6 +949,7 @@ export type ElyraEvents = {
   "project": Project;
   "rpc": RpcLine;
   "session": SessionView;
+  "sessions_removed": string[];
   "term": TermEvent;
   "transcript": TranscriptEvent;
   "workspace": WorkspaceEvent;

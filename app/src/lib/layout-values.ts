@@ -1,4 +1,4 @@
-export type SideTab = "files" | "details" | "review";
+export type SideTab = "files" | "details" | "review" | "memos";
 
 const defaults = {
   left: 260,
@@ -24,7 +24,7 @@ export function restoredLayout(value: unknown): typeof defaults {
   const open = (key: "leftOpen" | "rightOpen" | "bottomOpen") =>
     typeof saved[key] === "boolean" ? saved[key] as boolean : defaults[key];
   // "changes" was a tab of its own before the Review tab took its list.
-  const tabs: readonly unknown[] = ["files", "details", "review"];
+  const tabs: readonly unknown[] = ["files", "details", "review", "memos"];
   return {
     left: size("left", 200, 420),
     right: size("right", 220, 720),

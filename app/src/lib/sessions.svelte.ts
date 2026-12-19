@@ -8,6 +8,7 @@ import { applyPrefsSnapshot, prefs, prefsSnapshotMarker, setPref } from "./prefs
 import { showSideTab } from "./layout.svelte";
 import { showError, notifyUser } from "./system";
 import { errorMessage } from "./format";
+import { agentHistory } from "./agent-history.svelte";
 import { attachmentDrafts } from "./attachments.svelte";
 import { serverMode, serverUnavailable } from "./server.svelte";
 import { pickServerFolder } from "./folder-picker.svelte";
@@ -15,7 +16,7 @@ import { configureTranscripts, dropTranscript, newTranscript, openTranscript } f
 import { dropTabs, ensureTabs, openTab, openPaths } from "./tabs.svelte";
 import { dropWorkspace, ensureWorkspace, refreshWorkspace } from "./workspace.svelte";
 import { dropTerminal } from "../components/TerminalPane.svelte";
-import { groupByFrom, groupSessions, pinnedIds, type ProjectSort, type GroupBy } from "./sidebar-groups";
+import { groupByFrom, groupSessions, pinnedIds, PROJECT_PAGE_SIZE, visibleGroup, type ProjectSort, type GroupBy } from "./sidebar-groups";
 
 type AgentUpgradeTarget = { id: string; method: InstallMethod; version: string };
 type AgentUpgrade = { state: "queued" | "pending" | "finished" | "failed" | "skipped"; message: string };
@@ -73,7 +74,15 @@ export function setProjectPinned(id: string, pinned: boolean) {
 
 /** The sidebar's groups, in display order. `app.collapsed` is keyed by their ids. */
 const groups = $derived(groupSessions(sidebarGroupBy(), app.sessions, app.projects, clock.now, projectSort(), pinnedProjects()));
-export const sidebarGroups = () => groups;
+const projectLimits = $state<Record<string, number>>({});
+export function setProjectLimit(id: string, limit: number) {
+  projectLimits[id] = limit;
+}
+
+const visibleGroups = $derived(groups.map((group) =>
+  visibleGroup(group, projectLimits[group.id] ?? PROJECT_PAGE_SIZE, currentId())
+));
+export const sidebarGroups = () => visibleGroups;
 
 /** Sessions in sidebar order, for ⌘1–9. */
 export function orderedSessions() {
@@ -314,9 +323,24 @@ export async function createSession(projectId: string, agentId: string, isolatio
 
 export async function deleteSession(id: string, force = false) {
   await api.delete_session(id, force);
-  app.sessions = app.sessions.filter((s) => s.id !== id);
-  forgetSession(id);
-  if (currentId() === id) app.view = { kind: "welcome" };
+  sessionsRemoved([id]);
+}
+
+export async function deleteArchivedSessions(project: string, ids: string[]) {
+  await api.delete_archived_sessions(project, ids);
+  sessionsRemoved(ids);
+}
+
+// The command result and the broadcast can arrive in either order.
+export function sessionsRemoved(ids: string[]) {
+  const removed = new Set(ids);
+  const matches = app.sessions.filter((s) => removed.has(s.id));
+  if (!matches.length) return;
+  for (const agent of new Set(matches.map((s) => s.agent_id))) agentHistory.invalidate(agent);
+  for (const s of matches) forgetSession(s.id);
+  app.sessions = app.sessions.filter((s) => !removed.has(s.id));
+  const selected = currentId();
+  if (selected && removed.has(selected)) app.view = { kind: "welcome" };
 }
 
 /** Drop everything the UI keeps for a session. */
@@ -326,6 +350,7 @@ function forgetSession(id: string) {
   dropWorkspace(id);
   dropTerminal(id);
   delete drafts[id];
+  delete prefs[`session.github.${id}`];
   delete attachmentDrafts[id];
   delete previousStatus[id];
   delete app.unread[id];

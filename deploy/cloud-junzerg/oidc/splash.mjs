@@ -2,12 +2,14 @@ import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { mobileAuth } from '../mobile-auth.mjs'
+import { memoGateway } from './memos.mjs'
 import { sessions } from './session.mjs'
 import { webGateway } from './web.mjs'
 
-export async function splashIdentity({ origin, issuer, lifetime, web, hosts, webRoot, now }) {
+export async function splashIdentity({ origin, issuer, lifetime, web, hosts, webRoot, memos, now }) {
   const site = options => sessions({ ...options, origin, issuer, lifetime, now })
   const browser = await site(web)
+  const notes = memoGateway({ origin, browser, memos })
   const callbacks = new Map([[browser.callback, browser]])
   const identities = new Map()
   const routes = {}
@@ -28,6 +30,7 @@ export async function splashIdentity({ origin, issuer, lifetime, web, hosts, web
       if (url.origin !== origin) return res.writeHead(400).end()
       const callback = callbacks.get(url.pathname)
       if (callback) return await callback.finish(req, res)
+      if (req.url === '/oidc/memos') return await notes(req, res)
       if (req.url === '/oidc/logout') return browser.logout(req, res)
       if (req.method === 'GET' && req.url === '/oidc/login') return await browser.start(res)
       if (/^\/hosts\/[^/]+\/__mobile\/v1\/auth\//.test(url.pathname)) return await mobile(req, res)

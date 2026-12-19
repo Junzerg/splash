@@ -368,12 +368,28 @@ enum Write {
         json: String,
     },
     Barrier(tokio::sync::oneshot::Sender<()>),
+    Reclaim,
 }
 
 #[derive(Clone)]
 pub struct Store {
     db: Database,
     writer: mpsc::UnboundedSender<Write>,
+}
+
+// SQLite reuses small gaps. Only rewrite the file for meaningful savings.
+// Never report a failed maintenance pass as a failed user deletion.
+async fn reclaim_pages(pool: &sqlx::AnyPool) -> std::result::Result<(), sqlx::Error> {
+    let (free, pages, size): (i64, i64, i64) = sqlx::query_as(
+        "SELECT freelist_count, page_count, page_size FROM pragma_freelist_count, pragma_page_count, pragma_page_size",
+    ).fetch_one(pool).await?;
+    if free * size >= 1024 * 1024 && free * 5 >= pages {
+        sqlx::query("VACUUM").execute(pool).await?;
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -576,7 +592,24 @@ impl Store {
         let (writer, mut rx) = mpsc::unbounded_channel::<Write>();
         let pool = db.pool().clone();
         tokio::spawn(async move {
-            while let Some(w) = rx.recv().await {
+            // Coalesce deletes. A stream of transcript checkpoints defers maintenance.
+            let mut reclaim = false;
+            loop {
+                let next = if reclaim {
+                    match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            reclaim = false;
+                            if let Err(e) = reclaim_pages(&pool).await {
+                                eprintln!("splash: database compaction deferred: {e}");
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    rx.recv().await
+                };
+                let Some(w) = next else { break };
                 let result = match w {
                     Write::Entries { session, entries } => {
                         write_entries(&pool, &session, entries).await
@@ -620,6 +653,10 @@ impl Store {
                             .execute(&pool)
                             .await
                             .map(|_| ())
+                    }
+                    Write::Reclaim => {
+                        reclaim = true;
+                        continue;
                     }
                     Write::Barrier(done) => {
                         let _ = done.send(());
@@ -810,12 +847,58 @@ impl Store {
         Ok(())
     }
 
+    /// Logical bytes, excluding shared search indexes and database page overhead.
+    pub(crate) async fn local_bytes(&self, ids: &[String]) -> Result<i64> {
+        self.settle().await;
+        sqlx::query_scalar(
+            "WITH selected AS (SELECT value FROM json_each(?))
+             SELECT COALESCE((SELECT SUM(length(CAST(data AS BLOB))) FROM entries WHERE session_id IN selected), 0)
+                  + COALESCE((SELECT SUM(length(data)) FROM attachments WHERE session_id IN selected), 0)
+                  + COALESCE((SELECT SUM(length(CAST(queue AS BLOB))) FROM pending_prompts WHERE session_id IN selected), 0)",
+        )
+        .bind(serde_json::to_string(ids).map_err(err)?)
+        .fetch_one(self.db.pool())
+        .await
+        .map_err(err)
+    }
+
     pub async fn delete_session(&self, id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE id = ?")
-            .bind(id)
-            .execute(self.db.pool())
+        self.delete_sessions(&[id.to_owned()], None).await
+    }
+
+    pub(crate) async fn delete_sessions(
+        &self,
+        ids: &[String],
+        archived_project: Option<&str>,
+    ) -> Result<()> {
+        self.settle().await;
+        let selected = serde_json::to_string(ids).map_err(err)?;
+        let mut tx = self.db.pool().begin().await.map_err(err)?;
+        // Cascades remove attachments, queued prompts and entries. The entries
+        // delete trigger clears the search index in this same transaction.
+        let removed = sqlx::query(
+            "DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))
+             AND (? IS NULL OR (project_id = ? AND archived = 1))",
+        )
+        .bind(&selected)
+        .bind(archived_project)
+        .bind(archived_project)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?
+        .rows_affected();
+        if removed != ids.len() as u64 {
+            return Err(Error::Other(
+                "The session list changed. Refresh and try again.".into(),
+            ));
+        }
+        sqlx::query("DELETE FROM settings WHERE key IN (SELECT 'session.github.' || value FROM json_each(?))")
+            .bind(selected)
+            .execute(&mut *tx)
             .await
             .map_err(err)?;
+        tx.commit().await.map_err(err)?;
+        let _ = self.writer.send(Write::Reclaim);
         Ok(())
     }
 

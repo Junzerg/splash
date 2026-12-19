@@ -1,5 +1,7 @@
 # Splash Remote Workbench Plan (`splash.junzerg.cn`)
 
+> **2026-12-19 deployment** · [Memos](../deploy/cloud-junzerg/oidc/memos.md) now uses the Web gateway's OIDC subject. Keep the Memos service credential and the gateway module when deploying. A short-lived compatibility rule matches only two old client builds. Remove it after the Linux hosts have loaded their staged binaries and the Mac workbench has shipped its build.
+
 Sanitized living design, deployment, and relay document for running Splash as a lightweight dual-host remote coding workbench across **MacBook** (Swift / iOS builds + `xcrun simctl` screenshots) and **peng-nuc** (Linux full-stack development), accessed via Chrome / iPad over `https://splash.junzerg.cn`.
 
 The [iPhone app plan](iphone-app-plan.md) describes how the Mac workbench

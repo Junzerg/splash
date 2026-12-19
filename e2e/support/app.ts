@@ -134,6 +134,10 @@ export class App {
   projectToggle(path: string) {
     return testId(this.projectRow(path), "sidebar-project-toggle");
   }
+  get projectMore() { return testId(this.page, "sidebar-more"); }
+  get projectLess() { return testId(this.page, "sidebar-less"); }
+  projectMoreFor(id: string) { return testId(this.page, "sidebar-more", { "project-id": id }); }
+  projectLessFor(id: string) { return testId(this.page, "sidebar-less", { "project-id": id }); }
   /** The sidebar's list; `data-group-by` is how it groups sessions. */
   get sidebarGroups() {
     return testId(this.page, "sidebar-groups");
@@ -271,10 +275,11 @@ export class App {
   }
 
   /** Start a session through the New session dialog and wait until the agent is ready. */
-  async newSession(options: { agent?: AgentId; where?: "worktree" | "in_place"; folders?: string[] } = {}) {
+  async newSession(options: { project?: string; agent?: AgentId; where?: "worktree" | "in_place"; folders?: string[] } = {}) {
     const before = await this.page.evaluate(() => location.hash);
     await this.newSessionButton.click();
     await expect(this.newSessionDialog).toBeVisible();
+    if (options.project) await this.dialogChoice("project", options.project).click();
     const agent = this.dialogChoice("agent", options.agent ?? "claude");
     await expect(agent).toBeEnabled();
     await agent.click();

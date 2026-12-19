@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { contextMenu, confirm } from "@elyra/runtime";
   import { openGithub, openActions, openLibrary, openAttention } from "../lib/route.svelte";
   import AgentIcon from "./AgentIcon.svelte";
@@ -10,10 +11,10 @@
   import NavItem from "./ui/NavItem.svelte";
   import AddButton from "./ui/AddButton.svelte";
   import { shortcut, withKey } from "../lib/keybindings.svelte";
-  import { errorMessage, statusLabel } from "../lib/format";
-  import { app, agentById, pickFolder, removeProject, openSession, orderedSessions, currentId, deleteSession, disconnectSession, disconnectIdleSessions, projectById, sidebarGroupBy, setSidebarGroupBy, projectSort, setProjectSort, pinnedProjects, setProjectPinned, sidebarGroups } from "../lib/sessions.svelte";
+  import { bytes, errorMessage, plural, statusLabel } from "../lib/format";
+  import { app, agentById, pickFolder, removeProject, openSession, orderedSessions, currentId, deleteArchivedSessions, deleteSession, disconnectSession, disconnectIdleSessions, projectById, sidebarGroupBy, setSidebarGroupBy, projectSort, setProjectSort, pinnedProjects, setProjectPinned, setProjectLimit, sidebarGroups } from "../lib/sessions.svelte";
   import { activeSessions, idleActiveSessions, summarizeActiveByAgent } from "../lib/active-sessions";
-  import { GROUP_BY, type GroupBy } from "../lib/sidebar-groups";
+  import { GROUP_BY, PROJECT_PAGE_SIZE, type GroupBy } from "../lib/sidebar-groups";
   import type { SessionView } from "../bindings";
   import { openSettings } from "../lib/customize.svelte";
   import { showError } from "../lib/system";
@@ -44,6 +45,17 @@
   const sort = $derived(projectSort());
   const pins = $derived(new Set(pinnedProjects()));
   const groups = $derived(sidebarGroups());
+
+  async function resizeProject(id: string, limit: number, button: HTMLButtonElement) {
+    const project = button.closest(".project");
+    setProjectLimit(id, limit);
+    await tick();
+    // Less and the last More disappear. Keep keyboard focus on the remaining action.
+    if (!button.isConnected) project?.querySelector<HTMLButtonElement>(".paging button")?.focus({ preventScroll: true });
+    // Reveal the new rows without losing the paging actions below the fold.
+    if (limit === PROJECT_PAGE_SIZE) project?.querySelector(".project-row")?.scrollIntoView({ block: "nearest" });
+    project?.querySelector(".paging")?.scrollIntoView({ block: "nearest" });
+  }
 
   function chooseSession(id: string) {
     closeLeftOverlay();
@@ -77,20 +89,45 @@
     ]);
   }
 
+  function archiveMenu(e: MouseEvent, project: string, archived: SessionView[]) {
+    const ids = archived.map((s) => s.id);
+    const name = projectById(project)?.name;
+    if (!name || !ids.length) return;
+    contextMenu(e, [{
+      label: "Delete all archived sessions…",
+      action: async () => {
+        try {
+          const size = await api.archived_session_bytes(project, ids);
+          const count = plural(ids.length, "archived session");
+          const message = `Delete ${count} from “${name}”? Splash will remove about ${bytes(size)} of local messages and attachments. Agent history, project files and Git branches will stay. This cannot be undone.`;
+          if (await confirm(message, { danger: true, confirmLabel: "Delete" })) {
+            await deleteArchivedSessions(project, ids);
+          }
+        } catch (e) {
+          showError(e);
+        }
+      },
+    }]);
+  }
+
   function sessionMenu(e: MouseEvent, id: string, title: string, archived: boolean, status?: SessionView["status"]) {
     contextMenu(e, [
       { label: "Open", action: () => openSession(id) },
       ...(!archived && status === "idle"
-        ? [{ label: "Disconnect agent", action: () => void disconnectSession(id) }]
+        ? [{ label: "Disconnect", action: () => void disconnectSession(id) }]
         : []),
       ...(archived
         ? []
         : [{ label: "Archive", action: () => archive(id) }]),
       { separator: true },
       {
-        label: "Remove local session…",
+        label: "Delete…",
         action: async () => {
-          if (await confirm(`Remove "${title}" from Splash? The local transcript and any owned worktree are removed. The agent’s saved history and Git branch remain.`, { danger: true, confirmLabel: "Delete" }))
+          const session = app.sessions.find((s) => s.id === id);
+          if (!session) return;
+          const owned = !session.archived && !session.external && session.isolation === "worktree";
+          const scope = owned ? "local messages, attachments and the worktree" : "local messages and attachments";
+          if (await confirm(`Delete “${title}” from Splash? This removes ${scope}. Agent history and Git branches will stay.`, { danger: true, confirmLabel: "Delete" }))
             await removeSession(id);
         },
       },
@@ -257,7 +294,10 @@
 
   {#snippet archivedRows(key: string, archived: SessionView[], indent: number)}
     {#if archived.length}
-      <NavItem data-testid="sidebar-archived" label="Archived" {indent} dense muted expanded={!!showArchived[key]} onclick={() => (showArchived[key] = !showArchived[key])}>
+      <NavItem data-testid="sidebar-archived" label="Archived" {indent} dense muted
+        data-project-id={groupBy === "project" ? key : undefined}
+        oncontextmenu={groupBy === "project" ? (e) => archiveMenu(e, key, archived) : undefined}
+        expanded={!!showArchived[key]} onclick={() => (showArchived[key] = !showArchived[key])}>
         {#snippet lead()}<Chevron open={!!showArchived[key]} />{/snippet}
         {#snippet trail()}<span class="t-count" data-testid="sidebar-archived-count">{archived.length}</span>{/snippet}
       </NavItem>
@@ -318,6 +358,23 @@
               {#if p}<NavItem data-testid="sidebar-no-sessions" label="No sessions yet" indent={24} dense muted onclick={() => (app.newSession = { projectId: p.id })} />{/if}
             {/each}
           {/if}
+          {#if p && (g.hidden || g.canShrink)}
+            <div class="paging">
+              {#if g.hidden}
+                <button class="plain focus-inset" data-testid="sidebar-more" data-project-id={p.id} data-remaining={g.hidden}
+                  aria-label={`Show more sessions in ${p.name} (${g.hidden} remaining)`}
+                  onclick={(e) => resizeProject(g.id, g.limit + PROJECT_PAGE_SIZE, e.currentTarget)}>
+                  <Chevron down /> More ({g.hidden})
+                </button>
+              {/if}
+              {#if g.canShrink}
+                <button class="plain focus-inset" data-testid="sidebar-less" data-project-id={p.id} aria-label={`Show fewer sessions in ${p.name}`}
+                  onclick={(e) => resizeProject(g.id, PROJECT_PAGE_SIZE, e.currentTarget)}>
+                  <span class="up"><Chevron down /></span> Less
+                </button>
+              {/if}
+            </div>
+          {/if}
           <!-- A project's archive nests under it; by day or week one archive closes the list. -->
           {@render archivedRows(g.id, g.archived, p ? 24 : 8)}
         {/if}
@@ -340,6 +397,13 @@
 </aside>
 
 <style>
+  .paging { display: flex; padding-left: 16px; gap: 4px; }
+  .paging button {
+    display: flex; align-items: center; gap: 8px; padding: 0 8px; height: var(--row-h-sm);
+    border-radius: var(--radius); font-size: var(--fs-sm); color: var(--muted);
+  }
+  .paging button:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
+  .up { display: inline-flex; transform: rotate(180deg); }
   .goal { display: inline-flex; color: var(--muted); }
   .goal[data-status="active"] { color: var(--accent); }
   .goal[data-status="complete"] { color: var(--ok); }

@@ -248,7 +248,10 @@ impl Sessions {
             .get(id)
             .is_some_and(|l| !matches!(l.status, Status::Exited | Status::Error))
         {
-            return Err(Error::Other("Disconnect this session before refreshing, forking, or deleting its agent history.".into()));
+            return Err(Error::Other(
+                "Disconnect this session before refreshing, forking, or removing its local copy."
+                    .into(),
+            ));
         }
         self.stop(id);
         Ok(())
@@ -537,34 +540,6 @@ impl Sessions {
         self.records.lock().insert(id.into(), record);
         self.emit(id);
         Ok(result.page.capabilities)
-    }
-
-    pub async fn delete_native(&self, id: &str) -> Result<SessionView> {
-        let _guard = self.startup_lock.lock().await;
-        self.store().await?;
-        self.require_disconnected(id)?;
-        let mut record = self.record(id)?;
-        let info = native_info(&record)?;
-        let (args, agent) = self.profile(&record).await?;
-        let launch = if Path::new(&record.cwd).is_dir() {
-            PathBuf::from(&record.cwd)
-        } else {
-            dirs::home_dir().unwrap_or_else(std::env::temp_dir)
-        };
-        let extra = split_args(&args)?;
-        history::read(
-            agent,
-            &launch,
-            &extra,
-            history::Request::Delete(info.session_id),
-        )
-        .await?;
-        record.source.deleted = true;
-        self.store().await?.queue_source(id, &record.source);
-        self.store().await?.settle().await;
-        self.records.lock().insert(id.into(), record.clone());
-        self.emit(id);
-        Ok(self.view(record))
     }
 
     pub async fn fork_history(&self, id: &str) -> Result<SessionView> {

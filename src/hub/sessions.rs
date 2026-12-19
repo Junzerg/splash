@@ -253,7 +253,9 @@ impl Sessions {
         for sid in ids {
             self.records.lock().remove(&sid);
             self.prompt_queues.lock().remove(&sid);
-            self.remove_attachment_copies(&sid);
+            if let Err(error) = self.remove_attachment_copies(&sid) {
+                eprintln!("splash: {error}");
+            }
         }
         Ok(())
     }
@@ -617,12 +619,12 @@ impl Sessions {
         std::path::absolute(&dir).unwrap_or(dir)
     }
 
-    fn remove_attachment_copies(&self, id: &str) {
+    fn remove_attachment_copies(&self, id: &str) -> Result<()> {
         match std::fs::remove_dir_all(self.attachment_directory(id)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                eprintln!("Couldn't remove attachment copies: {error}")
-            }
-            _ => {}
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::Io(format!(
+                "Could not remove local attachment copies: {error}"
+            ))),
+            _ => Ok(()),
         }
     }
 
@@ -914,6 +916,49 @@ impl Sessions {
         Ok(())
     }
 
+    fn check_archived(&self, project: &str, ids: &[String]) -> Result<()> {
+        let records = self.records.lock();
+        if ids.is_empty()
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+            || !ids.iter().all(|id| {
+                records
+                    .get(id)
+                    .is_some_and(|r| r.project_id == project && r.archived)
+            })
+        {
+            return Err(Error::Other(
+                "The archive changed. Refresh and try again.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn archived_session_bytes(&self, project: &str, ids: &[String]) -> Result<i64> {
+        let store = self.store().await?;
+        self.check_archived(project, ids)?;
+        store.local_bytes(ids).await
+    }
+
+    pub async fn delete_archived_sessions(&self, project: &str, ids: &[String]) -> Result<()> {
+        let _guard = self.startup_lock.lock().await;
+        let store = self.store().await?;
+        self.check_archived(project, ids)?;
+        let _queue = self.queue_lock.lock().await;
+        // Archive already removed owned worktrees. Never touch a directory
+        // that may have been recreated at the old path since then.
+        // These are delivery copies. Keep all originals in SQLite if the
+        // filesystem refuses cleanup, so the user can fix it and retry.
+        for id in ids {
+            self.remove_attachment_copies(id)?;
+        }
+        store.delete_sessions(ids, Some(project)).await?;
+        for id in ids {
+            self.forget_session(id);
+        }
+        self.core.emit("sessions_removed", &ids);
+        Ok(())
+    }
+
     /// Delete a session, refusing to discard worktree changes unless `force`.
     pub async fn delete(&self, id: &str, force: bool) -> Result<()> {
         self.delete_checked(id, force, false).await
@@ -930,20 +975,27 @@ impl Sessions {
         if disconnected_only {
             self.require_disconnected(id)?;
         }
-        if let Ok(record) = self.record(id) {
+        let record = self.record(id)?;
+        if !record.archived {
             self.remove_worktree(&record, force).await?;
         }
         let _queue_guard = self.queue_lock.lock().await;
         self.stop(id);
+        self.remove_attachment_copies(id)?;
         self.store().await?.delete_session(id).await?;
-        self.remove_attachment_copies(id);
+        self.forget_session(id);
+        self.core.emit("sessions_removed", &[id]);
+        Ok(())
+    }
+
+    fn forget_session(&self, id: &str) {
         self.records.lock().remove(id);
         self.prompt_queues.lock().remove(id);
         self.mirrors.lock().remove(id);
         self.rpc.lock().remove(id);
         self.auto_titled.lock().remove(id);
+        self.watching_rpc.lock().remove(id);
         self.conversation_changed(id);
-        Ok(())
     }
 
     /// For worktree sessions: stop the agent and remove the worktree (the

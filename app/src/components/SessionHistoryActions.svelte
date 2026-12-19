@@ -28,7 +28,7 @@
   let error = $state("");
   let notice = $state("");
   let panel = $state<"manage" | "fork" | null>(null);
-  let confirm = $state<"native" | "local" | "dirty" | null>(null);
+  let confirm = $state<"local" | "dirty" | null>(null);
   let menuOpen = $state(false);
   let menuRoot: HTMLDivElement | undefined = $state();
   let menuTrigger: HTMLButtonElement | undefined = $state();
@@ -44,7 +44,8 @@
   const newer = $derived(sourceIsNewer(source));
   const parent = $derived(app.sessions.find((s) => s.id === session.parent_id));
   const actionHint = $derived(!disconnected ? "Disconnect the agent first." : "");
-  const localLabel = $derived(session.isolation === "worktree" && !session.external ? "Delete local session" : "Remove local copy");
+  const ownsWorktree = $derived(!session.archived && session.isolation === "worktree" && !session.external);
+  const localLabel = $derived(ownsWorktree ? "Delete local session" : "Remove local copy");
   const busyLabel = $derived(busy === "refresh" ? "Refreshing history…" : busy === "capabilities" ? "Checking history support…" : busy === "disconnect" ? "Disconnecting agent…" : "");
   const date = (value: string | null | undefined) => value ? (Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : value) : "Not reported";
   $effect(() => {
@@ -113,7 +114,7 @@
   function onPointerDown(e: PointerEvent) {
     if (menuOpen && menuRoot && !menuRoot.contains(e.target as Node)) menuOpen = false;
   }
-  async function run(action: "refresh" | "disconnect" | "capabilities" | "delete" | "remove" | "discard" | "fork" | "review") {
+  async function run(action: "refresh" | "disconnect" | "capabilities" | "remove" | "discard" | "fork" | "review") {
     if (busy) return;
     const id = session.id;
     const agentId = session.agent_id;
@@ -131,15 +132,10 @@
       } else if (action === "capabilities") {
         const capabilities = await api.session_history_capabilities(id);
         applySession({ ...session, source: { ...session.source, capabilities } });
-      } else if (action === "delete") {
-        applySession(await api.delete_agent_history(id));
-        agentHistory.invalidate(agentId); confirm = null;
-        notice = "Removed from agent history. Your local transcript is still available.";
       } else if (action === "remove" || action === "discard") {
         // A dirty worktree needs a second, explicit confirmation.
         try { await deleteSession(id, action === "discard"); }
         catch (e) { if (errorMessage(e) !== "dirty") throw e; confirm = "dirty"; return; }
-        agentHistory.invalidate(agentId);
       } else {
         const child = await api.fork_session(id);
         applySession(child); agentHistory.invalidate(agentId);
@@ -191,18 +187,17 @@
           <dt>Agent activity</dt><dd>{date(source.updated_at)}</dd>
           <dt>Last synced</dt><dd>{source.last_synced_at ? new Date(source.last_synced_at * 1000).toLocaleString() : "Not synced yet"}</dd>
         </dl>
-        {#if caps || source.metadata_json}<details data-testid="history-agent-details"><summary>Agent details</summary>{#if caps}<p class="supports" data-testid="history-agent-supports">Agent supports: {[caps.list && "List", caps.load && "Refresh", caps.resume && "Resume", caps.close && "Close", caps.delete && "Delete", caps.fork && "Fork (experimental)", caps.additional_directories && "Extra folders"].filter(Boolean).join(" · ") || "No history actions advertised"}</p>{/if}{#if source.metadata_json}<pre>{source.metadata_json}</pre>{/if}</details>{/if}
-        {#if !disconnected}<p data-testid="history-disconnect-first">Disconnect the agent before changing its saved history.</p>{/if}
+        {#if caps || source.metadata_json}<details data-testid="history-agent-details"><summary>Agent details</summary>{#if caps}<p class="supports" data-testid="history-agent-supports">Agent supports: {[caps.list && "List", caps.load && "Refresh", caps.resume && "Resume", caps.close && "Close", caps.fork && "Fork (experimental)", caps.additional_directories && "Extra folders"].filter(Boolean).join(" · ") || "No history actions advertised"}</p>{/if}{#if source.metadata_json}<pre>{source.metadata_json}</pre>{/if}</details>{/if}
+        {#if !disconnected}<p data-testid="history-disconnect-first">Disconnect the agent before removing the local copy.</p>{/if}
         {#if confirm}
           <div class="confirmation" role="group" aria-label="Confirm deletion" data-testid="history-confirm" data-confirm={confirm}>
-            <h3 data-testid="history-confirm-title">{confirm === "native" ? "Delete from agent history?" : confirm === "dirty" ? "Discard uncommitted changes?" : `${localLabel}?`}</h3>
-            <p data-testid="history-confirm-message">{confirm === "native" ? "The agent will remove this conversation from its session list. It may delete or archive its stored data. Splash keeps your local transcript as a read-only copy." : confirm === "dirty" ? "The worktree has uncommitted changes. Delete anyway and permanently discard them? Keeping the branch does not preserve uncommitted changes." : session.isolation === "worktree" && !session.external ? "This deletes the local transcript and its worktree. The Git branch and agent's saved conversation remain." : "This removes the transcript from Splash. Your files and the agent’s saved conversation remain."}</p>
-            <div class="buttons"><button class="btn" data-testid="history-confirm-cancel" disabled={!!busy} onclick={() => confirm = null}>Cancel</button><button class="btn danger" data-testid="history-confirm-delete" disabled={!!busy || !disconnected || serverUnavailable()} onclick={() => run(confirm === "native" ? "delete" : confirm === "dirty" ? "discard" : "remove")}>{busy ? "Working…" : confirm === "native" ? "Delete from agent history" : confirm === "dirty" ? "Discard & delete" : localLabel}</button></div>
+            <h3 data-testid="history-confirm-title">{confirm === "dirty" ? "Discard uncommitted changes?" : `${localLabel}?`}</h3>
+            <p data-testid="history-confirm-message">{confirm === "dirty" ? "The worktree has uncommitted changes. Delete anyway and permanently discard them? Keeping the branch does not preserve uncommitted changes." : ownsWorktree ? "This deletes the local transcript, attachments and worktree. Agent history and the Git branch will stay." : "This removes the transcript and attachments from Splash. Project files and agent history will stay."}</p>
+            <div class="buttons"><button class="btn" data-testid="history-confirm-cancel" disabled={!!busy} onclick={() => confirm = null}>Cancel</button><button class="btn danger" data-testid="history-confirm-delete" disabled={!!busy || !disconnected || serverUnavailable()} onclick={() => run(confirm === "dirty" ? "discard" : "remove")}>{busy ? "Working…" : confirm === "dirty" ? "Discard & delete" : localLabel}</button></div>
           </div>
         {:else}
           <div class="buttons management">
-            {#if native && caps?.delete}<button class="btn" data-testid="history-delete-agent" disabled={!!busy || !disconnected} onclick={() => confirm = "native"}>Delete agent history…</button>{/if}
-            <button class="btn" data-testid="history-remove-local" data-worktree={session.isolation === "worktree" && !session.external} disabled={!!busy || !disconnected} onclick={() => confirm = "local"}>{localLabel}…</button>
+            <button class="btn" data-testid="history-remove-local" data-worktree={ownsWorktree} disabled={!!busy || !disconnected} onclick={() => confirm = "local"}>{localLabel}…</button>
             {#if native}<button class="btn ghost" data-testid="history-recheck" disabled={!!busy || serverUnavailable()} onclick={() => run("capabilities")}>{busy === "capabilities" ? "Checking…" : "Recheck support"}</button>{/if}
           </div>
         {/if}
