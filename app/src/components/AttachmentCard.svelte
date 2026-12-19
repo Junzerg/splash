@@ -24,7 +24,7 @@
 
   $effect(() => {
     const element = card;
-    if (!element || !image || visible) return;
+    if (!element || !image || visible || element.closest("[data-find-probe]")) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) visible = true;
     }, { rootMargin: "160px" });
@@ -59,8 +59,13 @@
     }).catch(() => { if (open) failed = true; });
   }
 
-  function download() {
-    if (file) downloadAttachment(session, file).catch(showError);
+  let downloading = $state(false);
+  async function download() {
+    if (!file || downloading) return;
+    downloading = true;
+    try { await downloadAttachment(session, file); }
+    catch (error) { showError(error); }
+    finally { downloading = false; }
   }
 </script>
 
@@ -80,7 +85,7 @@
   {#if onremove}
     <IconButton size="sm" icon="close" title="Remove attachment" label={"Remove " + name} data-testid="attachment-remove" onclick={onremove} />
   {:else if file}
-    <IconButton size="sm" icon="download" title="Download attachment" label={"Download " + name} data-testid="attachment-download" onclick={download} />
+    <IconButton size="sm" icon="download" title="Download attachment" label={"Download " + name} data-testid="attachment-download" loading={downloading} onclick={download} />
   {/if}
 </div>
 
@@ -88,7 +93,7 @@
   <Modal label={name} width="1000px" height="80vh" data-testid="attachment-preview" onclose={() => open = false}>
     <ModalHeader title={name} onclose={() => open = false}>
       {#if file}
-        <IconButton size="sm" icon="download" title="Download original" onclick={download} />
+        <IconButton data-testid="attachment-original-download" size="sm" icon="download" title="Download original" loading={downloading} onclick={download} />
       {/if}
       <button class="btn sm" data-testid="attachment-zoom" type="button" disabled={!source || failed} onclick={() => actual = !actual}>{actual ? "Fit" : "100%"}</button>
     </ModalHeader>

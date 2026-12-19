@@ -78,6 +78,10 @@ test("images and files reach the agent and stay available in chat history", asyn
   await expect(attachments.preview).toBeVisible();
   await expect(attachments.original).toBeVisible();
   await expect.poll(() => attachments.original.evaluate((element) => element.querySelector("img")?.naturalWidth)).toBe(900);
+  const [original] = await Promise.all([page.waitForEvent("download"), attachments.downloadOriginal.click()]);
+  expect(original.suggestedFilename()).toBe("addition-test.png");
+  expect(readFileSync(await original.path()).equals(image)).toBe(true);
+  await expect(attachments.preview).toBeVisible();
   await attachments.zoom.click();
   if (captureDocs) await capture(page, "workbench/chat-attachment-preview");
 
@@ -99,6 +103,13 @@ test("images and files reach the agent and stay available in chat history", asyn
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("calculator-test.log");
   expect(readFileSync((await download.path())!).equals(log)).toBe(true);
+
+  if (harness === "web") {
+    await page.route("**/__attachments/**?download", route => route.fulfill({ status: 404 }), { times: 1 });
+    await attachments.open(1).click();
+    await expect(app.ui.errorToasts.last()).toContainText("This attachment is no longer available.");
+    await expect(attachments.sent).toHaveCount(2);
+  }
 
   // This session is stopped after the server restart. Dropping and sending a
   // file uses the same reconnect path as a text reply.

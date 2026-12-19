@@ -5,8 +5,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { api, type SessionView } from "../bindings";
-  import { app, applySession, deleteSession, drafts, openSession } from "../lib/sessions.svelte";
-  import { openTranscript } from "../lib/transcripts.svelte";
+  import { app, applySession, currentId, deleteSession, drafts, openSession } from "../lib/sessions.svelte";
+  import { dropTranscript, openTranscript } from "../lib/transcripts.svelte";
   import { agentHistory } from "../lib/agent-history.svelte";
   import { sourceIsNewer } from "../lib/session-history";
   import { errorMessage } from "../lib/format";
@@ -122,7 +122,9 @@
     try {
       if (action === "refresh") {
         applySession(await api.refresh_session_history(id));
-        await openTranscript(id);
+        // A slow refresh may finish after the user moved to another session.
+        if (currentId() === id) await openTranscript(id);
+        else dropTranscript(id);
         notice = "History refreshed from the agent.";
       } else if (action === "disconnect") {
         await api.disconnect_session(id);

@@ -1,3 +1,4 @@
+import { saveLink } from "./download";
 import { api, type Attachment } from "../bindings";
 import { serverBasePath, serverMode } from "./server.svelte";
 
@@ -67,15 +68,23 @@ export async function attachmentImage(session: string, file: Attachment, thumbna
 }
 
 export async function downloadAttachment(session: string, file: Attachment) {
-  let url = attachmentUrl(session, file) + "?download";
-  if (!serverMode) {
+  let blob: Blob;
+  if (serverMode) {
+    // Attachments are capped at 20 MiB. Check the actual response before
+    // saving so an expired login or a missing file cannot become a download.
+    const response = await fetch(attachmentUrl(session, file) + "?download", { cache: "no-store" });
+    if (response.status === 401) globalThis.dispatchEvent(new Event("splash:auth-required"));
+    if (response.status === 404) throw new Error("This attachment is no longer available.");
+    if (!response.ok || !response.headers.get("content-disposition")?.startsWith("attachment")) {
+      throw new Error("Could not download the attachment. Check your connection and try again.");
+    }
+    blob = await response.blob();
+    if (blob.size !== file.size) throw new Error("Incomplete attachment. Try downloading it again.");
+  } else {
     const data = await api.read_attachment(session, file.id, false);
     const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
-    url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    blob = new Blob([bytes], { type: "application/octet-stream" });
   }
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = file.name;
-  link.click();
-  if (!serverMode) setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const url = URL.createObjectURL(blob);
+  try { saveLink(url, file.name); } finally { setTimeout(() => URL.revokeObjectURL(url), 60_000); }
 }

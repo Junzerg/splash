@@ -1,11 +1,13 @@
 <script lang="ts">
   import { copyContent, openExternal, showError } from "../../lib/system";
+  import { downloadWorkspaceFile } from "../../lib/download";
   import { downloadAttachment } from "../../lib/attachments.svelte";
   import { currentId } from "../../lib/sessions.svelte";
   import { openTab } from "../../lib/tabs.svelte";
   import { transcripts } from "../../lib/transcripts.svelte";
   import { readWorkspaceFile } from "../../lib/workspace-reads";
   import { renderMarkdown, renderStreamingBlocks } from "../../lib/markdown";
+  import { mountMath } from "../../lib/math";
   import { mountDiagrams } from "../../lib/mermaid";
 
   // While a reply is still arriving, render it block by block (finished
@@ -25,13 +27,17 @@
   // joined HTML is unchanged.
   $effect(() => {
     void blocks;
+    if (root?.closest("[data-find-probe]")) return;
     for (const pre of root?.querySelectorAll("pre") ?? []) {
       pre.tabIndex = 0;
       pre.classList.add("scroll-region");
       pre.setAttribute("role", "region");
       pre.setAttribute("aria-label", "Code");
     }
-    if (root) mountDiagrams(root);
+    if (root) {
+      mountMath(root);
+      mountDiagrams(root);
+    }
   });
 
   function fileLinkPath(href: string) {
@@ -47,7 +53,7 @@
   // Keep a clickable file label until a visible image has actually decoded.
   $effect(() => {
     void blocks;
-    if (streaming || !root || !session || session !== currentId()) return;
+    if (streaming || !root || root.closest("[data-find-probe]") || !session || session !== currentId()) return;
     const id = session;
     const links = root.querySelectorAll<HTMLButtonElement>("button.workspace-image");
     if (!links.length) return;
@@ -94,6 +100,8 @@
     const filename = location.at(-1) ?? "";
     if (location.at(-3) === "agent-attachments" && location.at(-2) === id) {
       const fileId = filename.split(".")[0];
+      const earlier = transcripts[id]?.earlier?.attachments.find(file => file.id === fileId);
+      if (earlier) return downloadAttachment(id, earlier);
       for (const entry of transcripts[id]?.entries ?? []) {
         if (entry.kind !== "user") continue;
         const file = entry.attachments?.find((attachment) => attachment.id === fileId);
@@ -104,8 +112,14 @@
     const match = /^(.*?\S):(\d+)(?::\d+)?$/.exec(path);
     const filePath = match?.[1] ?? path;
     const line = match ? Number(match[2]) : undefined;
-    await readWorkspaceFile(id, filePath);
-    if (id === currentId()) openTab({ kind: "file", path: filePath, line });
+    const file = await readWorkspaceFile(id, filePath);
+    if (id !== currentId()) return;
+    // A link to a non-previewable deliverable should save the original
+    // instead of opening an empty binary or size-limit tab.
+    if (!file.image_data_url && (file.binary || file.too_large)) {
+      return downloadWorkspaceFile(id, filePath);
+    }
+    openTab({ kind: "file", path: filePath, line });
   }
 
   function copyTable(table: HTMLTableElement) {
@@ -169,6 +183,16 @@
 
 <style>
   .md { line-height: var(--lh-prose); overflow-wrap: anywhere; }
+  .md :global(.markdown-math[data-kind="display"]) {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+    padding: 0.35em 0;
+    margin: 0 0 0.85em;
+    text-align: center;
+  }
+  .md :global(.markdown-math .katex-display) { margin: 0; width: max-content; min-width: 100%; }
+  .md :global(.markdown-math .katex) { font-size: 1.1em; }
   .md :global(.workspace-image) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .md :global(.workspace-image img) { display: block; max-width: 100%; max-height: 45vh; border: 1px solid var(--border); border-radius: var(--radius); cursor: zoom-in; }
   .md.plainStrong :global(:is(strong, b)) { font-weight: inherit; }

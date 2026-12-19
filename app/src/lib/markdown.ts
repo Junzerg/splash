@@ -4,6 +4,7 @@ import DOMPurify from "dompurify";
 import { Marked, Renderer } from "marked";
 import remend from "remend";
 import { highlightCode, languageForTag } from "./highlight";
+import { mathExtension } from "./math";
 import { ICONS } from "./icons";
 
 function copyButton(kind: "table" | "code") {
@@ -16,6 +17,7 @@ function escapeAttribute(value: string) {
 }
 
 const marked = new Marked({
+  extensions: [mathExtension("block"), mathExtension("inline")],
   gfm: true,
   breaks: false,
   async: false,
@@ -80,13 +82,24 @@ function diagramBlock(source: string): string {
 }
 
 const cache = new Map<string, string>();
+// Account for both source and sanitized markup, in UTF-16 code units.
+const maxCachedChars = 2 * 1024 * 1024;
+const maxCachedBlocks = 500;
+let cachedChars = 0;
 
-export function renderMarkdown(src: string): string {
+export function renderMarkdown(src: string, transient = false): string {
   const hit = cache.get(src);
   if (hit !== undefined) return hit;
   const html = DOMPurify.sanitize(marked.parse(src) as string, { ADD_ATTR: ["target"] });
-  if (cache.size > 500) cache.clear();
+  const size = src.length + html.length;
+  if (transient || size > maxCachedChars) return html;
+  for (const [source, markup] of cache) {
+    if (cache.size < maxCachedBlocks && cachedChars + size <= maxCachedChars) break;
+    cachedChars -= source.length + markup.length;
+    cache.delete(source);
+  }
   cache.set(src, html);
+  cachedChars += size;
   return html;
 }
 
@@ -103,6 +116,9 @@ export function renderStreamingBlocks(src: string): string[] {
   return raws.map((raw, i) => {
     const last = i === raws.length - 1;
     const isCode = /^\s*(`{3,}|~{3,})/.test(raw);
-    return renderMarkdown(last && !isCode ? remend(raw) : raw);
+    // Don't retain every intermediate version of the growing tail.
+    // Link healing would turn a streaming \[ into a synthetic Markdown link.
+    const heal = last && !isCode && !raw.includes("\\[");
+    return renderMarkdown(heal ? remend(raw, { katex: false }) : raw, last);
   });
 }

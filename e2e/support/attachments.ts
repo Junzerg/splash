@@ -11,6 +11,7 @@ export class Attachments {
   get sent() { return testId(this.page, "attachment-card", { draft: "false" }); }
   get preview() { return testId(this.page, "attachment-preview"); }
   get original() { return testId(this.preview, "attachment-original"); }
+  get downloadOriginal() { return testId(this.preview, "attachment-original-download"); }
   get thumbnail() { return testId(this.sent.first(), "attachment-thumbnail"); }
   get zoom() { return testId(this.preview, "attachment-zoom"); }
   remove(index: number) { return testId(this.draft.nth(index), "attachment-remove"); }

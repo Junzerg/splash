@@ -157,6 +157,7 @@ export type AppInfo = {
 	host_os: string,
 	host_arch: string,
 	home_dir: string | null,
+	transcript_pages: boolean,
 	shell: string,
 };
 
@@ -231,6 +232,15 @@ export type Doc = {
 export type DocField = {
 	key: string,
 	value: JsonValue,
+};
+
+export type EarlierHistory = {
+	pages: number[][],
+	turns: number,
+	time: number,
+	ok: number,
+	failed: number,
+	attachments: Attachment[],
 };
 
 export type Entry = { kind: "user"; text: string; attachments?: Attachment[] } | { kind: "agent"; text: string; streaming: boolean } | { kind: "thought"; text: string; streaming: boolean } | { kind: "tool"; id: string; title: string;
@@ -661,6 +671,14 @@ export type TranscriptEvent = {
 	reset: TranscriptSnapshot | null,
 };
 
+export type TranscriptPage = {
+	start: number,
+	entries: Entry[],
+	versions: number[],
+	deferred: number[],
+	earlier: EarlierHistory,
+};
+
 /**  A transcript with per-entry versions, for (re)syncing the frontend. */
 export type TranscriptSnapshot = {
 	entries: Entry[],
@@ -901,6 +919,12 @@ export const api = {
   },
   term_write(id: string, data: string): Promise<null> {
     return invoke("term_write", id, data);
+  },
+  transcript_page(id: string, before: number | null): Promise<TranscriptPage> {
+    return invoke("transcript_page", id, before);
+  },
+  transcript_tool(id: string, index: number, tool: string, version: number): Promise<Entry> {
+    return invoke("transcript_tool", id, index, tool, version);
   },
   update_agent_cli(id: string, method: InstallMethod, expected_version: string): Promise<AgentUpgrade> {
     return invoke("update_agent_cli", id, method, expected_version);

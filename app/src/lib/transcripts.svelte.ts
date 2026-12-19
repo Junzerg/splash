@@ -1,10 +1,19 @@
-// Each open session's transcript, mirrored from Rust: loaded in full when the
-// session opens, then kept current from the transcript channel's versioned
-// changes (lib/live subscribes `applyTranscript`).
-import { api, type Entry, type TranscriptEvent } from "../bindings";
+// The current page is updated by absolute, versioned live changes. Completed
+// earlier pages are immutable and fetched as the reader approaches them.
+import { api, type EarlierHistory, type Entry, type TranscriptEvent, type TranscriptSnapshot, type TranscriptPage } from "../bindings";
+import { historyPages, pageEntries, type HistoryPage } from "./transcript-pages.svelte";
+import { TranscriptBatch } from "./transcript-batch";
 import { showError } from "./system";
 
+let paged = false;
+export function configureTranscripts(supported: boolean) {
+  paged = supported;
+}
+
 export type Transcript = {
+  start: number;
+  earlier?: EarlierHistory;
+  history: HistoryPage[];
   entries: Entry[];
   versions: number[];
   loading: boolean;
@@ -22,6 +31,21 @@ export type Transcript = {
 
 export const transcripts: Record<string, Transcript> = $state({});
 
+// Each workbench keeps its current conversation and two recent ones warm.
+// A return always fetches a snapshot. Eviction only drops the local mirror,
+// never the session, notifications, composer draft or pending attachments.
+const maxTranscripts = 3;
+const recent = new Set<string>();
+
+function markOpened(id: string) {
+  recent.delete(id);
+  recent.add(id);
+  if (recent.size > maxTranscripts) {
+    const oldest = recent.values().next().value;
+    if (oldest !== undefined) dropTranscript(oldest);
+  }
+}
+
 export type PermissionEntry = Extract<Entry, { kind: "permission" }>;
 
 /** The permission the agent is waiting on, if any. */
@@ -29,12 +53,23 @@ export const pendingPermission = (entries: Entry[]) =>
   entries.findLast((e): e is PermissionEntry => e.kind === "permission" && !e.resolution);
 
 const transcript = (loading: boolean): Transcript => ({
-  entries: [], versions: [], loading, syncing: false, queued: [], revision: 0, resyncing: false, needsResync: false,
+  start: 0, history: [], entries: [], versions: [], loading, syncing: false, queued: [], revision: 0, resyncing: false, needsResync: false,
   retryTimer: undefined, retryDelay: 0, resyncErrorReported: false,
 });
 
-/** Load a session's transcript in full (it shows as loading until then). */
+function replace(id: string, t: Transcript, snap: TranscriptSnapshot | TranscriptPage) {
+  const page = "earlier" in snap ? snap : undefined;
+  t.start = page?.start ?? 0;
+  t.history = page ? historyPages(id, page) : [];
+  t.earlier = page?.earlier;
+  t.entries = page ? pageEntries(id, page) : snap.entries;
+  t.versions = snap.versions;
+}
+
+/** Old hosts and the static demo still provide full snapshots. */
 export async function openTranscript(id: string) {
+  markOpened(id);
+  stream.flush(id);
   if (!transcripts[id]) transcripts[id] = transcript(true);
   const t = transcripts[id];
   if (t.syncing) return;
@@ -44,10 +79,9 @@ export async function openTranscript(id: string) {
   // Discard any older gap-recovery response while this authoritative load runs.
   t.revision++;
   try {
-    const snap = await api.open_session(id);
+    const snap = await (paged ? api.transcript_page(id, null) : api.open_session(id));
     if (transcripts[id] !== t) return;
-    t.entries = snap.entries;
-    t.versions = snap.versions;
+    replace(id, t, snap);
     t.loading = false;
     t.needsResync = false;
     t.retryDelay = 0;
@@ -68,17 +102,26 @@ export async function openTranscript(id: string) {
 
 /** A brand-new session's transcript: empty, nothing to load. */
 export function newTranscript(id: string) {
+  markOpened(id);
   transcripts[id] = transcript(false);
 }
 
 export function dropTranscript(id: string) {
+  recent.delete(id);
+  stream.discard(id);
   const t = transcripts[id];
   if (t?.retryTimer) clearTimeout(t.retryTimer);
   delete transcripts[id];
 }
 
-export function applyTranscript(ev: TranscriptEvent | undefined) {
-  if (!ev) return;
+export const stream = new TranscriptBatch(deliver);
+
+export function applyTranscript(ev: TranscriptEvent | undefined, foreground: boolean) {
+  if (!ev || !transcripts[ev.session]) return;
+  stream.push(ev, foreground);
+}
+
+function deliver(ev: TranscriptEvent) {
   const t = transcripts[ev.session];
   if (!t) return; // not open — it loads in full when opened
   if (t.syncing) {
@@ -90,8 +133,7 @@ export function applyTranscript(ev: TranscriptEvent | undefined) {
 
 function applyEvent(t: Transcript, ev: TranscriptEvent) {
   if (ev.reset) {
-    t.entries = ev.reset.entries;
-    t.versions = ev.reset.versions;
+    replace(ev.session, t, ev.reset);
     t.loading = false;
     t.needsResync = false;
     t.revision++;
@@ -99,19 +141,28 @@ function applyEvent(t: Transcript, ev: TranscriptEvent) {
   }
   let changed = false;
   for (const c of ev.changes) {
-    const local = t.versions[c.index] ?? 0;
+    const index = c.index - t.start;
+    if (index < 0) {
+      // An older turn was edited. Refresh its summary and invalidate any
+      // cached pages rather than applying this change to the live tail.
+      t.needsResync = true;
+      t.revision++;
+      void resync(ev.session, t);
+      continue;
+    }
+    const local = t.versions[index] ?? 0;
     if (c.op === "upsert") {
       if (c.version <= local) continue; // already have it (or the channel replayed it)
-      while (t.entries.length < c.index) {
+      while (t.entries.length < index) {
         t.entries.push({ kind: "divider", text: "" });
         t.versions.push(0);
       }
-      t.entries[c.index] = c.entry;
-      t.versions[c.index] = c.version;
+      t.entries[index] = c.entry;
+      t.versions[index] = c.version;
       changed = true;
     } else {
       if (c.version <= local) continue;
-      const e = t.entries[c.index];
+      const e = t.entries[index];
       if (c.version !== local + 1 || !e || (e.kind !== "agent" && e.kind !== "thought")) {
         t.needsResync = true;
         t.revision++;
@@ -119,7 +170,7 @@ function applyEvent(t: Transcript, ev: TranscriptEvent) {
         return;
       }
       e.text += c.delta;
-      t.versions[c.index] = c.version;
+      t.versions[index] = c.version;
       changed = true;
     }
   }
@@ -131,12 +182,11 @@ async function resync(id: string, t = transcripts[id]) {
   t.resyncing = true;
   const revision = t.revision;
   try {
-    const snap = await api.session_transcript(id);
+    const snap = await (paged ? api.transcript_page(id, null) : api.session_transcript(id));
     // Events or a newer full load arrived while this request was pending.
     // Its snapshot could be older, so let the next recovery request replace it.
     if (transcripts[id] !== t || t.revision !== revision) return;
-    t.entries = snap.entries;
-    t.versions = snap.versions;
+    replace(id, t, snap);
     t.needsResync = false;
     if (t.retryTimer) clearTimeout(t.retryTimer);
     t.retryTimer = undefined;

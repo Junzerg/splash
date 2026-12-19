@@ -1,8 +1,14 @@
 // Needs attention: permissions, failures and finished work wait in one inbox,
 // survive a restart, and background sessions announce themselves.
-import { expect, test } from "../../fixtures.ts";
+import { expect, test, type Splash } from "../../fixtures.ts";
 import { Settings } from "../../support/settings.ts";
 import { Attention } from "../../support/views.ts";
+
+async function expectCounts({ harness, page, backend }: Splash, attention: number, waiting: number) {
+  if (harness !== "web") return;
+  const counts = async () => (await page.request.get(backend.url + "/__server/state")).json();
+  await expect.poll(counts).toMatchObject({ attention_count: attention, waiting_count: waiting });
+}
 
 test("a pending permission waits in the inbox until answered", async ({ splash }) => {
   const { app, page, world } = splash;
@@ -11,6 +17,7 @@ test("a pending permission waits in the inbox until answered", async ({ splash }
   await app.send("Find calc.py");
   await app.expectStatus("awaiting_permission");
 
+  await expectCounts(splash, 1, 1);
   await app.openNav("attention");
   const attention = new Attention(page);
   const item = attention.item(id, "permission");
@@ -26,6 +33,7 @@ test("a pending permission waits in the inbox until answered", async ({ splash }
   await app.openNav("attention");
   await expect(attention.group("permission")).toHaveCount(0);
   await expect(attention.item(id, "review")).toBeVisible();
+  await expectCounts(splash, 1, 0);
 });
 
 test("a failed agent can be rechecked, reconnected or dismissed", async ({ splash }) => {
@@ -34,6 +42,7 @@ test("a failed agent can be rechecked, reconnected or dismissed", async ({ splas
   const id = await app.newSession({ where: "in_place" });
   await app.send("What does subtract do?");
   await app.expectStatus("exited");
+  await expectCounts(splash, 1, 1);
 
   await app.openNav("attention");
   const attention = new Attention(page);
@@ -52,6 +61,7 @@ test("a failed agent can be rechecked, reconnected or dismissed", async ({ splas
   await attention.dismiss(item).click();
   await expect(attention.group("failed")).toHaveCount(0);
   await expect(attention.empty).toBeVisible();
+  await expectCounts(splash, 0, 0);
 });
 
 test("attention survives a restart; a permission it interrupted waits for a reconnect", async ({ splash }) => {

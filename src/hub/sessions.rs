@@ -23,6 +23,8 @@ use crate::worktree;
 
 mod library;
 pub use library::SessionPreview;
+mod pages;
+pub use pages::TranscriptPage;
 mod pending;
 pub use pending::{PromptQueue, QueueAction, SteerDelivery};
 
@@ -575,6 +577,11 @@ impl Sessions {
 
     /// The transcript to render (the stored one if the agent hasn't run).
     pub async fn transcript(&self, id: &str) -> Result<TranscriptSnapshot> {
+        self.ensure_mirror(id).await?;
+        Ok(self.mirrors.lock().get(id).cloned().unwrap_or_default())
+    }
+
+    async fn ensure_mirror(&self, id: &str) -> Result<()> {
         let store = self.store().await?;
         if !self.mirrors.lock().contains_key(id) {
             let entries = store.entries(id).await?;
@@ -587,7 +594,7 @@ impl Sessions {
                 .entry(id.to_string())
                 .or_insert_with(|| settled_snapshot(entries));
         }
-        Ok(self.mirrors.lock().get(id).cloned().unwrap_or_default())
+        Ok(())
     }
 
     fn send(&self, id: &str, cmd: SessionCmd) -> Result<()> {

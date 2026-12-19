@@ -64,13 +64,21 @@ Agent team shows the latest turn. Tap a member for its event history. Watching m
 
 [Splash Mini for macOS](docs/macos-app-plan.md) · [Download for Mac](https://splash.junzerg.cn/download/) (gateway sign-in required)
 
+**Side-by-side sessions** · Press **⌘\\** or click the split icon beside Reconnect. Pick a second session, start a new one, or switch hosts in the right pane. Drag the divider to resize. Hiding the right pane keeps its drafts until the window closes.
+
+[<img src="screenshots/macos/split-library.png" width="310" alt="Splash Mini session picker beside the active local conversation">](screenshots/macos/split-library.png)
+[<img src="screenshots/macos/split-project.png" width="310" alt="Two Orchard sessions on MacBook with a draft in the right pane">](screenshots/macos/split-project.png)
+[<img src="screenshots/macos/split-hosts.png" width="310" alt="Local MacBook harvest summary beside a peng-nuc storage audit through the fixture gateway">](screenshots/macos/split-hosts.png)
+
+**File downloads** · Use the download arrow on an attachment, in the original image viewer, in Files or in the file preview toolbar. Mini opens a macOS Save panel. On hosts running the updated web client, links to workspace files that are too large or binary open a download directly when no preview is available.
+
 Closing Mini leaves task monitoring in the menu bar. [Lightweight standby](docs/macos-app-plan.md#menu-standby) is available when gateway cookies can be restored.
 
-The OIDC screenshot shows the live anonymous sign-in page in a fresh Apple silicon test build. Other native captures use isolated servers, a fixture gateway with a simulated identity redirect and a synthetic Orchard conversation. The browser captures show the real host shell with a fixture host and the generated download page in Chromium.
+The OIDC screenshot shows the live anonymous sign-in page in a fresh Apple silicon test build. Other native captures use isolated servers, a fixture gateway with a simulated identity redirect and synthetic Orchard conversations. The browser captures show the real host shell with a fixture host and the generated download page in Chromium.
 
 [<img src="screenshots/macos/oidc.png" width="360" alt="Unified sign-in inside Splash Mini with Go Rich 2 selected">](screenshots/macos/oidc.png)
-[<img src="screenshots/macos/local.png" width="360" alt="Automatic local login on MacBook">](screenshots/macos/local.png)
-[<img src="screenshots/macos/workbench.png" width="360" alt="Orchard conversation through the gateway">](screenshots/macos/workbench.png)
+[<img src="screenshots/macos/local.png" width="360" alt="Local MacBook chat with a log attachment, an image and a harvest data link">](screenshots/macos/local.png)
+[<img src="screenshots/macos/workbench.png" width="360" alt="Orchard attachments and file link through the fixture gateway">](screenshots/macos/workbench.png)
 [<img src="screenshots/macos/login.png" width="360" alt="Gateway host requesting its own Splash server token">](screenshots/macos/login.png)
 [<img src="screenshots/macos/go-rich-2.png" width="360" alt="Go Rich 2 requesting its own server token after switching from MacBook">](screenshots/macos/go-rich-2.png)
 [<img src="screenshots/macos/installed.png" width="360" alt="Isolated Orchard project opened from the installed universal app">](screenshots/macos/installed.png)
@@ -384,6 +392,14 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
   <tr>
     <td width="50%" valign="top"><strong>Expand a Thought and file edit</strong><br><a href="screenshots/workbench/conversation-activity-expanded.jpg"><img src="screenshots/workbench/conversation-activity-expanded.jpg" alt="A completed fixture conversation with an expanded Thought in regular weight above an inline file diff" width="100%"></a></td>
     <td width="50%" valign="top"><strong>Find text in a conversation</strong><br><a href="screenshots/workbench/conversation-activity-mobile-find.jpg"><img src="screenshots/workbench/conversation-activity-mobile-find.jpg" alt="A phone-width browser showing the find bar and highlighted matches in the visible fixture conversation" width="280"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Math in replies · Web</strong><br><a href="screenshots/workbench/math.jpg"><img src="screenshots/workbench/math.jpg" alt="A synthetic probability example with Chinese text, a fraction and a matrix in the transcript and latest reply" width="100%"></a><br><a href="screenshots/workbench/math-literals.jpg">Prices, code and invalid formulas</a></td>
+    <td width="50%" valign="top"><strong>Math in replies · Splash Mini</strong><br><a href="screenshots/macos/math.png"><img src="screenshots/macos/math.png" alt="The same synthetic example in Mini’s native WebKit view connected to an isolated Mac host" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Find in a long conversation · Web</strong><br><a href="screenshots/workbench/long-conversation-find.jpg"><img src="screenshots/workbench/long-conversation-find.jpg" alt="Search highlights build 52 in a synthetic 100-turn conversation" width="100%"></a></td>
+    <td width="50%" valign="top"><strong>Continue reading · Web</strong><br><a href="screenshots/workbench/long-conversation-reading.jpg"><img src="screenshots/workbench/long-conversation-reading.jpg" alt="Build 52 stays in view after closing search in the simulated build review" width="100%"></a></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>Live action folded</strong><br><a href="screenshots/workbench/conversation-activity-running.jpg"><img src="screenshots/workbench/conversation-activity-running.jpg" alt="A fixture agent's progress message followed by one running command summary" width="100%"></a></td>

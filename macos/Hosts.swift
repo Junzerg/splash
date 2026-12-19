@@ -4,6 +4,14 @@ import WebKit
 struct Counts: Codable {
   let busy_count: Int
   let attention_count: Int
+  // Older hosts and saved standby snapshots only have the combined count.
+  let waiting_count: Int?
+
+  var summary: String {
+    let running = "\(busy_count) running"
+    guard let waiting_count else { return "\(running) · \(attention_count) attention" }
+    return "\(running) · \(waiting_count) waiting · \(attention_count - waiting_count) to review"
+  }
 }
 
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -34,9 +42,8 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
   var isLocal: Bool { sessionStore !== gateway }
   var routeLabel: String { isLocal ? "Local" : "Gateway" }
   var summaryChanged: ((String) -> Void)?
-  private(set) var summary = "Sign in" {
-    didSet { if oldValue != summary { summaryChanged?(summary) } }
-  }
+  private(set) var summary = "Sign in"
+  private(set) var waiting = 0
   private(set) var previous: Counts?
   private var observing = false
   private var polling: Task<Void, Never>?
@@ -89,7 +96,7 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
     sessionStore = local == nil ? gateway : BrowserSession()
     if let local { await cookieStore.setCookie(local.cookie) }
     previous = nil
-    summary = "Sign in"
+    setSummary("Sign in")
     cookieStore.add(self)
     observing = true
     await refresh()
@@ -136,7 +143,7 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
       isLocal || cookies.contains(where: { $0.name == Self.gatewayCookie })
     else {
       previous = nil
-      summary = "Sign in"
+      setSummary("Sign in")
       return
     }
     let target = url.appendingPathComponent("__server/state")
@@ -163,7 +170,7 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
     }
     guard applicable.count == cookies.count else {
       previous = nil
-      summary = "Sign in"
+      setSummary("Sign in")
       return
     }
     request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: applicable)
@@ -173,26 +180,36 @@ final class Host: NSObject, WKHTTPCookieStoreObserver {
       let code = (response as? HTTPURLResponse)?.statusCode ?? 0
       if [301, 302, 303, 307, 308, 401, 403].contains(code) {
         previous = nil
-        summary = "Sign in"
+        setSummary("Sign in")
         return
       }
       guard code == 200 else { throw URLError(.badServerResponse) }
       let state = try JSONDecoder().decode(Counts.self, from: data)
-      summary = "\(state.busy_count) running · \(state.attention_count) waiting"
-      if let previous, state.attention_count > previous.attention_count,
+      let lastWaiting = previous?.waiting_count
+      apply(state)
+      if let lastWaiting, let waiting = state.waiting_count, waiting > lastWaiting,
         UserDefaults.standard.bool(forKey: "alerts")
       {
         let content = UNMutableNotificationContent()
         content.title = name
-        content.body = "\(state.attention_count) waiting for you"
+        content.body = "\(waiting) waiting for you"
         try? await UNUserNotificationCenter.current().add(
           .init(identifier: name, content: content, trigger: nil))
       }
-      previous = state
     } catch {
-      if !Task.isCancelled { summary = "Offline" }
+      if !Task.isCancelled { setSummary("Offline") }
     }
   }
 
-  var waiting: Int { summary.contains("waiting") ? previous?.attention_count ?? 0 : 0 }
+  private func setSummary(_ title: String, waiting count: Int = 0) {
+    guard title != summary || count != waiting else { return }
+    summary = title
+    waiting = count
+    summaryChanged?(title)
+  }
+
+  func apply(_ state: Counts) {
+    previous = state
+    setSummary(state.summary, waiting: state.waiting_count ?? 0)
+  }
 }

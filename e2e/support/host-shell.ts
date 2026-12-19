@@ -34,6 +34,18 @@ export class HostShell {
     return testId(this.page, "host-shell-direct");
   }
 
+  filesTab(host: Frame) {
+    return testId(testId(host, "side-tabs"), "tab", { tab: "files" });
+  }
+
+  fileRow(host: Frame, path: string) {
+    return testId(host, "file-tree-row", { path });
+  }
+
+  downloadFile(host: Frame, path: string) {
+    return testId(this.fileRow(host, path), "workspace-download");
+  }
+
   transcript(host: Frame) {
     return testId(host, "transcript");
   }
