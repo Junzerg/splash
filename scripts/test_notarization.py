@@ -21,7 +21,17 @@ state_file = Path(os.environ['FIXTURE_STATE'])
 state = json.loads(state_file.read_text())
 state['calls'].append([name, *args])
 state_file.write_text(json.dumps(state))
-if name == 'plutil' and args[0] == '-extract':
+if name == 'security':
+    print(' 1) ABCD "Apple Development: Fixture (72C7R8A855)"')
+    if not os.environ.get('FIXTURE_DEVELOPMENT_ONLY'):
+        print(' 2) 1234 "Developer ID Application: Fixture (72C7R8A855)"')
+elif name == 'lipo':
+    print('arm64 x86_64')
+elif name == 'hdiutil' and args[0] == 'create':
+    Path(args[-1]).write_bytes(b'fixture DMG')
+elif name == 'plutil' and args[0] == '-extract' and os.environ.get('FIXTURE_MINI'):
+    print({'CFBundleIdentifier': 'cn.junzerg.SplashMini', 'status': os.environ.get('FIXTURE_STATUS','Accepted')}.get(args[1], '1'))
+elif name == 'plutil' and args[0] == '-extract':
     print({'CFBundleIdentifier': 'no.helgesverre.splash', 'status': 'Accepted'}.get(args[1], '0.2.3'))
 elif name == 'ditto':
     if '-x' in args:
@@ -40,6 +50,9 @@ elif name == 'xcrun':
         if attempts <= int(os.environ.get('FIXTURE_FAILURES', '0')):
             print('Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."', file=sys.stderr)
             sys.exit(68)
+        if os.environ.get('FIXTURE_MINI'):
+            with open(args[-1], 'ab') as output:
+                output.write(b' ticket')
     elif args[:2] == ['stapler', 'validate'] and os.environ.get('FIXTURE_VALIDATE_FAILURE'):
         print('The ticket does not validate', file=sys.stderr)
         sys.exit(65)
@@ -100,6 +113,40 @@ class NotarizationTests(unittest.TestCase):
             for call in json.loads(self.state.read_text())["calls"]
             if call[: len(prefix)] == list(prefix)
         ]
+
+    def test_mini_only_publishes_verified_stapled_image(self):
+        import hashlib
+        import shutil
+        for name in ("security", "lipo", "hdiutil"):
+            (self.bin / name).symlink_to(self.bin / "codesign")
+        for name in ("macos/package.sh", "scripts/notary-retry.sh", "deploy/host-shell/download.html"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, self.root / name)
+        verify = self.root / "e2e/tests/macos/verify-dmg.sh"
+        verify.parent.mkdir(parents=True)
+        verify.write_text('#!/bin/bash\ntest -f "$1" && test -z "$FIXTURE_BAD_INSTALL"\n')
+        verify.chmod(0o755)
+        output = self.root / "target/mini-download"
+        output.mkdir(parents=True)
+        image = output / "Splash-Mini.dmg"
+        image.write_bytes(b"last good build")
+
+        def mini(**flags):
+            return subprocess.run(["bash", "macos/package.sh", "--no-build"], cwd=self.root,
+                                  env=dict(self.env, FIXTURE_MINI="1", **flags),
+                                  capture_output=True, text=True, timeout=20)
+
+        self.assertNotEqual(mini(FIXTURE_DEVELOPMENT_ONLY="1").returncode, 0)
+        self.assertFalse(self.calls("xcrun", "notarytool", "submit"))
+        for flags in (dict(FIXTURE_STATUS="Invalid"), dict(FIXTURE_VALIDATE_FAILURE="1"),
+                      dict(FIXTURE_GATEKEEPER_FAILURE="1"), dict(FIXTURE_BAD_INSTALL="1")):
+            self.assertNotEqual(mini(**flags).returncode, 0)
+            self.assertEqual(image.read_bytes(), b"last good build")
+        result = mini()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(image.read_bytes(), b"fixture DMG ticket")
+        self.assertIn(hashlib.sha256(image.read_bytes()).hexdigest(), (output / "index.html").read_text())
+        self.assertTrue(self.calls("codesign", "--force", "--sign", "1234", "--options", "runtime", "--timestamp"))
 
     def test_transient_staple_failure_retries_without_resubmitting_or_resigning(self):
         result = self.package(FIXTURE_FAILURES="2")

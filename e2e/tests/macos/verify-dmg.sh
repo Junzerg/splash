@@ -10,14 +10,15 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$root/Applications" "$root/Orchard" "$root/home" "$root/disk"
-hdiutil attach -readonly -nobrowse -mountpoint "$root/disk" target/mini-download/Splash-Mini.dmg
+hdiutil attach -readonly -nobrowse -mountpoint "$root/disk" "${1:-target/mini-download/Splash-Mini.dmg}"
 mounted=yes
 [[ $(readlink "$root/disk/Applications") == /Applications ]]
 app="$root/Applications/Splash Mini.app"
 ditto "$root/disk/Splash Mini.app" "$app"
 hdiutil detach "$root/disk"
 mounted=
-codesign --verify --strict --deep "$app"
+codesign --verify --strict --deep --all-architectures "$app"
+spctl --assess --type execute --verbose=2 "$app"
 cmp "$app/Contents/MacOS/Mini" "target/Splash Mini.app/Contents/MacOS/Mini"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 export SPLASH_DATA_DIR="$root/server"

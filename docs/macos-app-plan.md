@@ -12,10 +12,10 @@ or agents.
 
 Open the [authenticated download page](https://splash.junzerg.cn/download/) on
 either Mac. Check the displayed SHA-256 against the downloaded image, quit
-any old instance and drag Splash Mini to Applications. The internal universal
-build uses a signing certificate and has no Apple notarization. macOS may require Open
-Anyway in Privacy & Security after the first launch attempt. Do not disable
-Gatekeeper. This package includes the client only.
+any old instance and drag Splash Mini to Applications. Build 202612190920 used
+an Apple Development identity and has no notarization. Check the download page
+for the status of the current build. Keep Gatekeeper enabled. The DMG includes
+the client only.
 
 ## Build and use
 
@@ -130,10 +130,35 @@ WebKit stores or a window. Selecting a host initializes WebKit on demand.
 
 ## Internal distribution
 
+Use a Developer ID Application certificate for team `72C7R8A855` with its
+matching private key in the signing Mac's keychain. The Account Holder can
+[issue the certificate](https://developer.apple.com/account/resources/certificates/add)
+using a CSR generated on that Mac. Only the CSR and public certificate need
+to leave the Mac. Use a private terminal for the following one-time setup.
+Supply the Apple Account email and enter an app-specific password at the
+secure prompt. Never put the password in a command, shared terminal or chat.
+
+```sh
+xcrun notarytool store-credentials splash-mini --team-id 72C7R8A855 --apple-id "$APPLE_ID"
+macos/package.sh --check
+```
+
+The preflight checks the identity and notary profile. If multiple Developer ID
+Application identities match, set `SIGN_IDENTITY` to the intended fingerprint.
+Set `APPLE_NOTARY_PROFILE` to use another existing Keychain profile. A locked
+keychain may require local approval when codesign actually uses the key.
+
 Run `macos/package.sh` to build both architectures and generate the DMG and
 download page in `target/mini-download/`. The package inherits the repository
 version and uses a UTC build timestamp. It creates no GitHub release or tag.
-Run `e2e/tests/macos/verify-dmg.sh` with a built debug server to mount, copy,
+Build the debug server first, or set `SPLASH_VERIFY_SERVER` to a tested
+server binary. Packaging enables hardened runtime, timestamps the app and
+disk image, submits the signed DMG to Apple, staples the accepted ticket and
+checks Gatekeeper on the image and installed app. It runs the isolated
+readiness test before computing the final checksum. A rejection leaves the
+previous download files in place. Record the submission ID for troubleshooting.
+
+Run `e2e/tests/macos/verify-dmg.sh` again with a built debug server to mount, copy,
 detach, verify signatures and launch the packaged app against an isolated
 loopback server. Inspect screenshots/macos/installed.png for a signed-in
 Orchard project. This mode requires both SPLASH_DATA_DIR and
