@@ -10,24 +10,32 @@ export function memoGateway({ origin, browser, memos }, request = fetch) {
   // Serialize conflicting writers within this gateway. Native Memos writes
   // can still race the preflight read (0.24 has no conditional PATCH).
   const writing = new Set()
-  return async (req, res) => {
+  return async (req, res, mobile) => {
     const end = status => res.writeHead(status).end()
     if (req.method !== 'POST') return end(405)
     if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') return end(403)
-    const id = browser.read(req)
-    const status = await browser.verify(id)
+    const identity = mobile ? mobile.identity : browser
+    const id = mobile ? mobile.id : browser.read(req)
+    const status = await identity.verify(id)
     if (res.destroyed || res.writableEnded || req.aborted) return
     if (status !== 204) return end(status)
-    if (!token || !memos.subject || browser.subject(id) !== memos.subject) return end(403)
+    if (!token || !memos.subject || identity.subject(id) !== memos.subject) return end(403)
 
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-    const release = browser.track(id, '/oidc/memos', () => {
+    const cancel = () => {
       controller.abort()
       if (!res.destroyed && !res.writableEnded) end(401)
-    })
+    }
+    if (mobile?.signal.aborted) return end(401)
+    const release = identity.track(id, '/oidc/memos', cancel)
     if (!release) return end(401)
-    res.once('close', () => { controller.abort(); release() })
+    mobile?.signal.addEventListener('abort', cancel, { once: true })
+    res.once('close', () => {
+      mobile?.signal.removeEventListener('abort', cancel)
+      controller.abort()
+      release()
+    })
 
     async function api(path, method = 'GET', data) {
       const response = await request('http://127.0.0.1:5230/api/v1/' + path, {

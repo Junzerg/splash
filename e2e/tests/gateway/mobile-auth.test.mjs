@@ -296,3 +296,48 @@ test("OIDC caps exchange lifetime and the earlier mobile or OIDC deadline interr
     assert.equal((await fetch(base + "projects", { headers: auth })).status, 401);
   }
 });
+
+test("mobile Memos stays at the OIDC gateway and respects host, owner and revocation", async t => {
+  const { memoGateway } = await import("../../../deploy/cloud-junzerg/oidc/memos.mjs");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(tmpdir() + "/mobile-notes-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tokenFile = dir + "/token";
+  writeFileSync(tokenFile, "synthetic");
+  const identity = {
+    read: req => req.headers.cookie, verify: async id => id ? 204 : 401,
+    expiresAt: () => Date.now() + 60_000, subject: id => id, track: () => () => {},
+  };
+  const notes = memoGateway({ origin, memos: { subject: "owner", tokenFile } }, async (url, init) => {
+    assert.equal(init.headers.Authorization, "Bearer synthetic");
+    return Response.json(url.endsWith("auth/status") ? { name: "users/1" } : { memos: [] });
+  });
+  const backend = await listen(t, () => assert.fail("notes reached a workspace"));
+  const scope = "/__mobile/v1/auth";
+  const gateway = await listen(t, mobileAuth({
+    origin, notes, hosts: { [host]: backend, [other]: backend },
+    identities: new Map([[host + scope, identity], [other + scope, identity]]),
+  }));
+  function send(route, headers, body, project = host, method = body ? "POST" : "GET") {
+    return fetch(gateway + project + scope + "/" + route, {
+      redirect: "manual", method, body: JSON.stringify(body),
+      headers: { "X-Real-IP": "127.0.0.1", Origin: origin, "Content-Type": "application/json", ...headers },
+    });
+  }
+  async function login(cookie) {
+    const auth = await send(`authorize?challenge=${challenge}&state=${state}`, { cookie });
+    const code = new URL(auth.headers.get("location")).searchParams.get("code");
+    const { token } = await (await send("exchange", {}, { code, verifier })).json();
+    return { "X-Splash-Gateway-Session": token };
+  }
+  const user = await login("owner");
+  const list = { action: "list" };
+  assert.equal((await send("memos", { cookie: "owner" }, list)).status, 401);
+  assert.equal((await send("memos", user, list, other)).status, 401);
+  assert.equal((await send("memos", { ...await login("colleague"), cookie: "owner" }, list)).status, 403);
+  assert.equal((await send("memos", { ...user, Origin: "https://example.com" }, list)).status, 403);
+  assert.deepEqual(await (await send("memos", user, list)).json(), { items: [] });
+  assert.equal((await send("session", user, undefined, host, "DELETE")).status, 204);
+  assert.equal((await send("memos", user, list)).status, 401);
+});

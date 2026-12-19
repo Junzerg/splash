@@ -20,7 +20,7 @@ export async function splashIdentity({ origin, issuer, lifetime, web, hosts, web
     identities.set(path + '/__mobile/v1/auth', client)
     routes[path] = options.upstream
   }
-  const mobile = mobileAuth({ origin, identities, hosts: routes, now })
+  const mobile = mobileAuth({ origin, identities, hosts: routes, now, notes })
   const forward = webGateway({ origin, browser, routes, webRoot })
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')

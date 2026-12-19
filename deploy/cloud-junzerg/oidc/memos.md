@@ -4,7 +4,17 @@ Open **Memos** in the session side panel. **Save to Memos** copies a completed r
 
 Edits and deletions check the original content and visibility. If either changed, copy your draft, cancel, refresh and reopen the note. An older browser tab missing the visibility field must reload. The gateway rejects concurrent writes to the same note and includes private visibility in the same PATCH as private text. Memos 0.24.0 has no conditional update or delete here. A separate Memos client can still race the last check, so avoid editing the same memo simultaneously.
 
-The UI targets Web hosts mounted under `/hosts/<name>`. Local desktop, direct servers at the root path and native iPhone views have no Memos integration. The client sends requests only to the same origin at `POST /oidc/memos`. No agent can automatically retrieve notes through a new tool. Treat quoted text as untrusted context.
+Web hosts use the same origin at `POST /oidc/memos`. The Mac Mini app can also reach this endpoint through its authenticated gateway bridge. Direct iPhone connections have no Memos integration. No agent can automatically retrieve notes through a new tool. Treat quoted text as untrusted context.
+
+## Native iPhone client
+
+In a conversation on an OIDC gateway, open the session menu and choose **Memos**. Tap a memo to edit it or choose **Quote in chat** to append text to the unsent draft. Long-press a completed reply to save a private memo. Search by text or #tag and submit with the keyboard.
+
+This requires the updated `mobile-auth.mjs`, `oidc/splash.mjs`, `oidc/memos.mjs` and the `memos` route in [the OIDC Nginx template](nginx.conf.example). The existing Web deployment by itself does not enable native access. Plan for reauthentication if the gateway is restarted.
+
+The iPhone sends only the host-scoped gateway session header and the origin to `POST /hosts/<name>/__mobile/v1/auth/memos` with a JSON body. The gateway verifies the mobile grant and underlying OIDC account and requires the exact configured Memos subject. If subjects differ across OIDC clients, the gateway denies the request. The host server never receives this traffic. To disable access, block both the Web endpoint and the mobile Memos routes.
+
+The simulator scenario `SPLASH_IOS_TOOLS=1 just ios-test` uses a local synthetic notes API and a disposable project. The gateway suite separately exercises subject restrictions, host scope and revocation. Neither test accesses personal notes.
 
 ## Integrated gateway
 
@@ -28,7 +38,7 @@ Ship `memos.mjs` alongside `splash.mjs`, `session.mjs` and `web.mjs`. The normal
 The active gateway loads the integrated adapter in the same process as Web login. Its service drop-in adds the Memos credential. The standalone service was stopped and disabled. The Nginx OIDC route forwards requests to the gateway on loopback port 4792. A different valid Web subject receives 403. The account binding is explicit even if the Web allowlist grows.
 
 - The cloud release is under `/opt/p10/splash-memos-v2`. Preserve the service credential, the private configuration and the `mobile-auth.mjs` relative path in future rollouts. Replacing the gateway clears in-memory sessions, so plan for one sign-in per affected device.
-- NUC and Go Rich 2 have verified binaries installed for the next normal service start. Running processes were left intact to preserve active agents. The MacBook build is pending in its own workbench.
+- The build 7 rollout updated the integrated mobile gateway and added the host-scoped Memos route. The prior gateway modules and vhost are backed up under `/opt/p10/ios7-WdaWjv/backup` on the gateway. Both Linux services restarted and passed checks for authentication, the new assets and `local_archive`. See the [iPhone handoff](../../../docs/iphone-app-handoff.md) for the MacBook restart log and verification steps.
 - While those processes remain on their old builds, `legacy.conf` matches two complete, known HTML asset blocks (JS, preload and CSS together). The fingerprints start with `index-B0YouhBw.js` and `index-DbVvKCLv.js`. A different build passes through unchanged. This deployment-only compatibility rule is not part of the normal gateway template. Do not restore the generic index prefix replacement.
 - After rollout, verify the host documents load their own assets and include the Memos tab. Remove the document filter, then remove the authenticated compatibility asset locations after old tabs drain. Check Nginx configuration and reload gracefully. No Memos-specific Nginx proxy or separate process is needed.
 - The previous vhost, private gateway config and Linux binaries were backed up separately. Keep private files on their original machines. If Memos must be disabled, deny the exact API location and reload Nginx. Avoid restoring the old single-owner authentication adapter.

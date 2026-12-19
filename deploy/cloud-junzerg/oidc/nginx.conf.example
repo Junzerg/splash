@@ -16,7 +16,7 @@ location ^~ /oidc/ {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Splash-Host-Cookie "";
 }
-location ~ ^/hosts/(mac|nuc|go-rich-2)/__mobile/v1/auth/(authorize|exchange|projects|sessions|conversation|download|prompt|cancel|action|deliver|session)$ {
+location ~ ^/hosts/(mac|nuc|go-rich-2)/__mobile/v1/auth/(authorize|exchange|projects|sessions|conversation|download|prompt|cancel|action|deliver|memos|session)$ {
     limit_req zone=splash_mobile_limit burst=20 nodelay;
     limit_req_status 429;
     client_max_body_size 56m;

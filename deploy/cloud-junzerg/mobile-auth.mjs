@@ -36,7 +36,7 @@ async function readJSON(req, limit) {
   }
 }
 
-export function mobileAuth({ origin, tinyauth, hosts, identities, sessionMs = 30 * 24 * 60 * 60 * 1000, now = Date.now }) {
+export function mobileAuth({ origin, tinyauth, hosts, identities, notes, sessionMs = 30 * 24 * 60 * 60 * 1000, now = Date.now }) {
   const publicURL = new URL(origin);
   const verifyURL = identities ? null : new URL("/api/auth/nginx", tinyauth);
   // Tinyauth v5 namespaces the session cookie with the first eight digits
@@ -145,7 +145,8 @@ export function mobileAuth({ origin, tinyauth, hosts, identities, sessionMs = 30
         return json(res, { token });
       }
 
-      const writing = ["prompt", "cancel", "action", "deliver"].includes(action) && req.method === "POST";
+      const memo = action === "memos" && identity && notes;
+      const writing = (memo || ["prompt", "cancel", "action", "deliver"].includes(action)) && req.method === "POST";
       if (writing || (["projects", "sessions", "conversation", "download"].includes(action) && req.method === "GET") || (action === "session" && req.method === "DELETE")) {
         const token = req.headers["x-splash-gateway-session"];
         const key = validSecret(token) ? digest(token) : "";
@@ -194,6 +195,17 @@ export function mobileAuth({ origin, tinyauth, hosts, identities, sessionMs = 30
         if (status < 200 || status >= 300) return reply(res, identity ? 503 : 502);
         if (session.expires <= now() || sessions.get(key) !== session) return reply(res, 401);
 
+        if (memo) {
+          // The mobile grant is host-scoped. Never send a memo or a gateway
+          // credential to the workspace, or accept the browser cookie here.
+          if (request.search) return reply(res, 400);
+          const deadline = Math.min(session.until, session.expires) - now();
+          if (deadline <= 0) return reply(res, 401);
+          return await notes(req, res, {
+            identity, id: session.cookie,
+            signal: AbortSignal.any([session.revoked.signal, AbortSignal.timeout(deadline)]),
+          });
+        }
         const hostAuth = req.headers.authorization;
         if (typeof hostAuth !== "string" || !/^Bearer [0-9a-fA-F]{64}$/.test(hostAuth)) return reply(res, 403);
         const headers = { Authorization: hostAuth };
