@@ -137,6 +137,8 @@ struct ConversationView: View {
     @State private var messageSelection: MessageSelection?
     @Environment(\.scenePhase) private var scenePhase
     let session: ProjectSession
+    let memos: MemoClient?
+    @State private var memoSheet: MemoSheet?
     let management: SessionManagement?
     @State private var managing = false
     let initialEntry: Int?
@@ -222,6 +224,11 @@ struct ConversationView: View {
                                                         messageSelection = MessageSelection(text: text)
                                                     }
                                                     .accessibilityIdentifier("ios-message-select")
+                                                }
+                                                if memos != nil, entry.kind == "agent", entry.streaming != true, !text.isEmpty {
+                                                    Button("Save to Memos", systemImage: "note.text.badge.plus") {
+                                                        memoSheet = MemoSheet(text: text)
+                                                    }.accessibilityIdentifier("ios-memo-save-reply")
                                                 }
                                                 Button("Copy message", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
                                                 if operations != nil {
@@ -404,6 +411,14 @@ struct ConversationView: View {
                     }
             }
         }
+        .sheet(item: $memoSheet) { sheet in
+            if let memos {
+                MemosView(client: memos, initial: sheet.text) { text in
+                    draft.text += (draft.text.isEmpty ? "" : "\n\n") + text
+                    memoSheet = nil
+                }
+            }
+        }
         .sheet(isPresented: $managing) {
             if let management, let operations {
                 ManageSession(session: current, host: host, context: management, operations: operations)
@@ -475,6 +490,10 @@ struct ConversationView: View {
                         selectedBlock = nil
                         finding = true
                     }.accessibilityIdentifier("ios-find-open").keyboardShortcut("f")
+                    if memos != nil {
+                        Button("Memos", systemImage: "note.text") { memoSheet = MemoSheet(text: nil) }
+                            .accessibilityIdentifier("ios-memos")
+                    }
                     if operations?.terminal == true {
                         Button("Terminal", systemImage: "terminal") { showShell = true }
                             .accessibilityIdentifier("ios-terminal-open")

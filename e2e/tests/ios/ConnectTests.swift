@@ -49,6 +49,10 @@ final class ConnectTests: XCTestCase {
         let longProjects = environment["SPLASH_IOS_LONG_PROJECTS"] == "1"
         let reconnect = environment["SPLASH_IOS_RECONNECT"] == "1"
         let app = XCUIApplication()
+        if let ticket = environment["SPLASH_IOS_MEMOS_TOKEN"] {
+            app.launchEnvironment["SPLASH_IOS_MEMOS_TOKEN"] = ticket
+            app.launchEnvironment["SPLASH_IOS_MEMOS_URL"] = try XCTUnwrap(environment["SPLASH_IOS_CONTROL_URL"]) + "/hosts/test"
+        }
         app.launch()
         continueAfterFailure = false
 
@@ -607,6 +611,11 @@ final class ConnectTests: XCTestCase {
         }
         XCTAssertTrue(sessions.firstMatch.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Check calculator results"].exists)
+        if environment["SPLASH_IOS_MEMOS_TOKEN"] != nil {
+            if savePrompt.exists { dismissPasswordPrompt(in: app) }
+            exerciseMobileTools(app, sessions)
+            return
+        }
         XCTAssertEqual(sessions.count, 1)
         // Autofill can finish presenting after the project transition on a fresh simulator.
         if savePrompt.exists { dismissPasswordPrompt(in: app) }
@@ -1786,6 +1795,73 @@ final class ConnectTests: XCTestCase {
 
     private func setFixtureConnected(_ connected: Bool, environment: [String: String]) async throws {
         try await control(connected ? "reconnect" : "disconnect", environment)
+    }
+
+    private func exerciseMobileTools(_ app: XCUIApplication, _ sessions: XCUIElementQuery) {
+        func tap(_ name: String) {
+            let button = app.buttons[name].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), name)
+            if !button.isHittable { app.swipeUp() }
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5), name)
+            button.tap()
+        }
+        XCTAssertEqual(sessions.count, 5)
+        capture("ios-recent-five", in: app)
+        tap("ios-sessions-more")
+        XCTAssertTrue(app.staticTexts["Read the changelog"].waitForExistence(timeout: 5))
+        capture("ios-recent-expanded", in: app)
+        tap("ios-sessions-less")
+        XCTAssertTrue(app.staticTexts["Read the changelog"].waitForNonExistence(timeout: 5))
+        sessions.firstMatch.tap()
+        tap("ios-session-menu")
+        tap("ios-memos")
+        let memo = app.buttons["ios-memo-item"].firstMatch
+        XCTAssertTrue(memo.waitForExistence(timeout: 12))
+        tap("ios-memo-new")
+        let editor = app.textViews["ios-memo-content"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        editor.tap()
+        editor.typeText("Verify decimal input on a small screen. #release")
+        capture("ios-memo-editor", in: app)
+        tap("ios-memo-save")
+        XCTAssertTrue(memo.waitForExistence(timeout: 10))
+        XCTAssertTrue(memo.label.contains("Verify decimal"))
+        capture("ios-memos", in: app)
+        memo.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        editor.tap()
+        editor.typeText(" Ready.")
+        tap("ios-memo-save")
+        XCTAssertTrue(memo.waitForExistence(timeout: 10))
+        XCTAssertTrue(memo.label.contains("Ready"))
+        memo.tap()
+        tap("ios-memo-delete")
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(memo.waitForExistence(timeout: 10))
+        XCTAssertTrue(memo.label.contains("Check rounding"))
+        tap("ios-memo-quote")
+        let draft = app.descendants(matching: .any)["ios-conversation-draft"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 6))
+        XCTAssertTrue((draft.value as? String)?.contains("Check rounding") == true)
+        capture("ios-memo-quote", in: app)
+        tap("ios-session-menu")
+        tap("ios-session-manage")
+        tap("ios-history-archive")
+        app.alerts.buttons["Archive session"].tap()
+        tap("ios-archive-open")
+        let archived = app.buttons.matching(identifier: "ios-archive-item")
+        XCTAssertTrue(archived.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(archived.count, 2)
+        archived.firstMatch.tap()
+        capture("ios-archive-selection", in: app)
+        tap("ios-archive-delete")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertEqual(archived.count, 2)
+        tap("Select all")
+        tap("ios-archive-delete")
+        app.alerts.buttons["Delete local copies"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["ios-archive-empty"].firstMatch.waitForExistence(timeout: 10))
+        capture("ios-archive-empty", in: app)
     }
 
     private func control(_ action: String, _ environment: [String: String]) async throws {

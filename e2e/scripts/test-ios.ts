@@ -179,7 +179,29 @@ let calculatorId: string | undefined;
 let firstPushHost: string | undefined;
 const pushTest = process.env.SPLASH_IOS_PUSH === "1";
 const controlToken = randomUUID();
+const mobileTools = process.env.SPLASH_IOS_TOOLS === "1";
+const memoToken = randomUUID();
+const memos = new Map([["memos/demo", "Check rounding at the decimal boundary. #calculator"]]);
 const control = createServer(async (req, res) => {
+  if (mobileTools && req.url === "/hosts/test/__mobile/v1/auth/memos" && req.method === "POST") {
+    if (req.headers["x-splash-gateway-session"] !== memoToken || req.headers.authorization ||
+        req.headers.origin !== "http://" + req.headers.host) return void res.writeHead(401).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { action, content, previous, id, visibility, search } = JSON.parse(Buffer.concat(chunks).toString());
+    if (action === "list") {
+      const items = Array.from(memos, ([id, content]) => ({
+        id, content, visibility: "PRIVATE", tags: [], updated: "2026-12-19T09:00:00Z",
+      })).reverse().filter(note => !search || note.content.includes(search));
+      return void res.end(JSON.stringify({ items, next: "" }));
+    }
+    if (action === "create") memos.set("memos/" + randomUUID(), content);
+    else if (visibility !== "PRIVATE" || previous !== memos.get(id)) return void res.writeHead(409).end();
+    else if (action === "edit") memos.set(id, content);
+    else if (action === "delete") memos.delete(id);
+    else return void res.writeHead(400).end();
+    return void res.end("{}");
+  }
   if (req.method !== "POST" || req.headers.authorization !== `Bearer ${controlToken}`) {
     res.writeHead(404).end();
     return;
@@ -351,6 +373,13 @@ async function addFixtureSessions(backend: Backend, world: World, project: strin
           VALUES (?, ?, 'claude', ?, ?, 'in_place', ?, unixepoch() - 3600, unixepoch() - 3600)`);
         insert.run("fixture-calculator", calculator.id, backend === secondBackend ? "Second host calculation" : "Check calculator results", project, 0);
         if (continuation || team) db.exec("UPDATE sessions SET agent_id = 'codex' WHERE id = 'fixture-calculator'");
+        if (mobileTools) {
+          ["Fix the decimal keypad", "Review number formatting", "Check negative inputs", "Test rounding", "Update app icons", "Read the changelog"]
+            .forEach((title, i) => {
+              insert.run("recent-" + i, calculator.id, title, project, 0);
+              db.prepare("UPDATE sessions SET updated_at = updated_at - ? WHERE id = ?").run(60 * (i + 1), "recent-" + i);
+            });
+        }
         insert.run("fixture-notes", notes.id, "Review fixture notes", other, 0);
         insert.run("fixture-archive", calculator.id, "Archived fixture conversation", project, 1);
         const entry = db.prepare("INSERT INTO entries (session_id, idx, kind, data) VALUES (?, ?, ?, ?)");
@@ -998,7 +1027,7 @@ async function checkSessionActions() {
       assert.ok(Date.now() < untilIdle, "Fork did not reconnect");
       await delay(100);
     }
-    for (const command of ["refresh", "fork", "delete_native"]) {
+    for (const command of ["refresh", "fork", "delete_native", "archive"]) {
       await action({ ...copy, command }, 409);
     }
     const connected = (await action(copy)).details;
@@ -1007,7 +1036,16 @@ async function checkSessionActions() {
     await action({ ...copy, command: "disconnect" });
     await action({ ...copy, command: "delete_native" }, 409);
     assert.equal((await action(copy)).details.deleted, false);
-    assert.equal((await action({ ...copy, command: "remove" })).removed, true);
+    assert.ok(Number.isInteger(forked.details.local_bytes));
+    assert.equal((await action({ ...copy, command: "archive" })).removed, true);
+    const archived = await action({ kind: "archived", project });
+    assert.ok(archived.items.some((item: { id: string }) => item.id === child.id));
+    const cleanup = { kind: "delete_archived", project, sessions: [child.id] };
+    await action({ ...cleanup, project: randomUUID() }, 409);
+    await action({ ...cleanup, sessions: [child.id, imported.session.id] }, 409);
+    await action({ ...cleanup, sessions: [child.id, child.id] }, 409);
+    await action(cleanup);
+    await action(cleanup, 409);
     assert.equal((await action(source)).details.deleted, false);
     assert.deepEqual(notifications(), observed);
     const catalog = await action({ kind: "agent_catalog", refresh: true });
@@ -1211,6 +1249,7 @@ try {
         env: {
           ...process.env,
           ...gateway?.environment,
+          ...(mobileTools ? { TEST_RUNNER_SPLASH_IOS_MEMOS_TOKEN: memoToken } : {}),
           TEST_RUNNER_SPLASH_IOS_TEAM: team ? "1" : "0",
           TEST_RUNNER_SPLASH_IOS_URL: clientURL,
           TEST_RUNNER_SPLASH_IOS_BUSY: process.env.SPLASH_IOS_BUSY ?? "0",

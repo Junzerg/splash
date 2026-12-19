@@ -379,6 +379,19 @@ private struct WorkspaceView: View {
         }
     }
 
+    private var memos: MemoClient? {
+        #if DEBUG && targetEnvironment(simulator)
+        let env = ProcessInfo.processInfo.environment
+        if let value = env["SPLASH_IOS_MEMOS_URL"], let url = URL(string: value),
+           url.scheme == "http", url.host == "localhost", let token = env["SPLASH_IOS_MEMOS_TOKEN"] {
+            return MemoClient(base: url, session: token)
+        }
+        #endif
+        guard useGateway, let server = selectedGateway, server.url == credentialHost,
+              let session = gatewayCredentials?.session else { return nil }
+        return MemoClient(base: server.url, session: session)
+    }
+
     private var operations: Operations {
         let owner = currentHost?.id
         let connection = directConnection
@@ -410,7 +423,7 @@ private struct WorkspaceView: View {
 
     private func management(_ project: ProjectList.Project) -> SessionManagement? {
         guard let owner = currentHost?.id, workspace?.features?.contains("lifecycle") == true else { return nil }
-        return SessionManagement(project: project.id) { target, review in
+        return SessionManagement(project: project.id, archive: workspace?.features?.contains("local_archive") == true) { target, review in
             guard owner == currentHost?.id else { throw CancellationError() }
             guard let target else {
                 path = [.project(project)]
@@ -589,7 +602,7 @@ private struct WorkspaceView: View {
                     switch destination {
                     case .project(let project):
                         let owner = currentHost?.id
-                        ProjectSessionsView(project: project, agentManagement: workspace.features?.contains("agent_management") == true, preferences: workspace.features?.contains("preferences") == true, extraFolders: workspace.features?.contains("additional_directories") == true, searchableHistory: workspace.features?.contains("search") == true, operations: extended ? operations : nil, load: {
+                        ProjectSessionsView(project: project, localArchive: workspace.features?.contains("local_archive") == true, agentManagement: workspace.features?.contains("agent_management") == true, preferences: workspace.features?.contains("preferences") == true, extraFolders: workspace.features?.contains("additional_directories") == true, searchableHistory: workspace.features?.contains("search") == true, operations: extended ? operations : nil, load: {
                             guard owner == currentHost?.id else { throw ConnectionError.sessionExpired }
                             return try await loadSessions(project: project.id)
                         }, open: { session, entry in
@@ -599,7 +612,7 @@ private struct WorkspaceView: View {
                     case .conversation(let project, let session, let entry, let changes):
                         let owner = currentHost?.id
                         let key = DraftKey(server: owner, session: session.id)
-                        ConversationView(session: session, management: management(project), initialEntry: entry, showChanges: changes, gitDetails: workspace.features?.contains("git_info") == true, project: project.name, host: workspace.host, operations: extended ? operations : nil, draft: Binding {
+                        ConversationView(session: session, memos: memos, management: management(project), initialEntry: entry, showChanges: changes, gitDetails: workspace.features?.contains("git_info") == true, project: project.name, host: workspace.host, operations: extended ? operations : nil, draft: Binding {
                             drafts[key] ?? ConversationDraft.load(server: key.server, session: key.session)
                         } set: { value in
                             drafts[key] = value
@@ -1055,6 +1068,8 @@ private struct WorkspaceView: View {
 }
 
 private struct ProjectSessionsView: View {
+    @State private var limit = 5
+    @State private var showingArchive = false
     struct Hit: Decodable {
         let session_id: String
         let entry_index: Int
@@ -1079,6 +1094,7 @@ private struct ProjectSessionsView: View {
         } catch { if !Task.isCancelled { searchError = error.localizedDescription } }
     }
     let project: ProjectList.Project
+    let localArchive: Bool
     let agentManagement: Bool
     let preferences: Bool
     let extraFolders: Bool
@@ -1111,7 +1127,11 @@ private struct ProjectSessionsView: View {
                         .listRowBackground(Color("WorkspaceSurface"))
                 } else {
                     if let searchError { Text(searchError).foregroundStyle(.red) }
-                    ForEach(sessions.filter { query.isEmpty || hit($0) != nil || [$0.title, $0.agentID, $0.agentName, $0.id].contains(where: { $0.localizedCaseInsensitiveContains(query) }) }) { session in
+                    let visible = query.isEmpty ? Array(sessions.prefix(limit)) : sessions.filter { session in
+                        hit(session) != nil || [session.title, session.agentID, session.agentName, session.id]
+                            .contains { $0.localizedCaseInsensitiveContains(query) }
+                    }
+                    ForEach(visible) { session in
                         Button {
                             open(session, hit(session)?.entry_index)
                         } label: {
@@ -1150,6 +1170,21 @@ private struct ProjectSessionsView: View {
                         }
                         .listRowBackground(Color("WorkspaceSurface"))
                     }
+                    if query.isEmpty && sessions.count > 5 {
+                        HStack {
+                            if limit < sessions.count {
+                                Button("More (\(sessions.count - limit))", systemImage: "chevron.down") { limit += 5 }
+                                    .accessibilityIdentifier("ios-sessions-more")
+                            }
+                            if limit > 5 {
+                                Spacer()
+                                Button("Less", systemImage: "chevron.up") { limit = 5 }
+                                    .accessibilityIdentifier("ios-sessions-less")
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .listRowBackground(Color("WorkspaceSurface"))
+                    }
                 }
             } else {
                 ProgressView("Loading sessions")
@@ -1163,10 +1198,17 @@ private struct ProjectSessionsView: View {
         .searchable(text: $query, prompt: "Search sessions")
         .task(id: query) { await searchHistory() }
         .toolbar {
+            if localArchive, operations != nil {
+                Button("Archived sessions", systemImage: "archivebox") { showingArchive = true }
+                    .accessibilityIdentifier("ios-archive-open")
+            }
             if operations != nil {
                 Button("New session", systemImage: "square.and.pencil") { starting = true }
                     .accessibilityIdentifier("ios-new-session")
             }
+        }
+        .sheet(isPresented: $showingArchive) {
+            if let operations { ArchivedSessions(project: project, operations: operations) }
         }
         .sheet(isPresented: $starting) {
             if let operations {

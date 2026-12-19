@@ -328,19 +328,21 @@ struct AddHostProject: View {
 
 struct SessionManagement {
     let project: String
+    let archive: Bool
     let navigate: (String?, Bool) async throws -> Void
 }
 
 struct ManageSession: View {
     private struct Details: Decodable {
         struct Parent: Decodable { let id, title: String }
-        struct Support: Decodable { let load, resume, fork, delete: Bool }
+        struct Support: Decodable { let load, resume, fork: Bool }
         let session: ProjectSession
         let directory: String
         let folders: [String]?
         let native_id, updated_at, synced_version: String?
         let synced: Double?
         let deleted, owns_worktree: Bool
+        let local_bytes: Int64?
         let parent: Parent?
         let capabilities: Support?
         var disconnected: Bool { ["exited", "error"].contains(session.status) }
@@ -351,7 +353,7 @@ struct ManageSession: View {
         let removed, dirty: Bool?
     }
     private enum Removal: String, Identifiable {
-        case native = "Delete from agent history"
+        case archive = "Archive session"
         case local = "Remove local copy"
         case dirty = "Discard changes and delete"
         var id: String { rawValue }
@@ -386,6 +388,9 @@ struct ManageSession: View {
                     Section(host) {
                         Text(info.session.title).font(.headline)
                         LabeledContent(info.session.agentName, value: info.session.statusLabel)
+                        if let bytes = info.local_bytes {
+                            LabeledContent("Splash storage", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                        }
                         Text(info.directory).font(.caption).textSelection(.enabled)
                         ForEach(info.folders ?? [], id: \.self) { path in
                             Label(path, systemImage: "folder").font(.caption).textSelection(.enabled)
@@ -409,8 +414,9 @@ struct ManageSession: View {
                     }
                     history(info)
                     Section {
-                        if !info.deleted, info.native_id != nil, info.capabilities?.delete == true {
-                            Button("Delete from agent history", role: .destructive) { confirmation = .native }
+                        if context.archive && !info.deleted {
+                            Button("Archive session", systemImage: "archivebox") { confirmation = .archive }
+                                .accessibilityIdentifier("ios-history-archive")
                         }
                         Button(info.owns_worktree ? "Delete local session" : "Remove local copy", role: .destructive) {
                             confirmation = .local
@@ -444,11 +450,11 @@ struct ManageSession: View {
                     run("inspect")
                 }
             }
-            .alert("Confirm removal", isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }), presenting: confirmation) { choice in
+            .alert(confirmation == .archive ? "Archive session?" : "Confirm removal", isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }), presenting: confirmation) { choice in
                 Button("Cancel", role: .cancel) {}
                 Button(choice.rawValue, role: .destructive) {
                     switch choice {
-                    case .native: run("delete_native")
+                    case .archive: run("archive")
                     case .local: run("remove")
                     case .dirty: run("discard")
                     }
@@ -461,7 +467,9 @@ struct ManageSession: View {
 
     private func impact(_ choice: Removal) -> String {
         switch choice {
-        case .native: "This deletes the saved conversation in \(session.agentName). The Splash copy remains read-only."
+        case .archive: details?.owns_worktree == true
+            ? "Remove the clean worktree and keep the branch. The transcript moves to Archived sessions. Agent history stays intact."
+            : "Move the Splash copy to Archived sessions. Project files and agent history stay intact."
         case .local: details?.owns_worktree == true
             ? "Remove this worktree and local transcript. The branch and agent history remain."
             : "Remove the Splash transcript and its attachments. Files and any saved agent history remain."
@@ -533,5 +541,96 @@ struct ManageSession: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+struct ArchivedSessions: View {
+    struct Page: Decodable {
+        let items: [ProjectSession]
+        let bytes: Int64
+    }
+
+    let project: ProjectList.Project
+    let operations: Operations
+    @Environment(\.dismiss) private var dismiss
+    @State private var page: Page?
+    @State private var selection: Set<String> = []
+    @State private var confirming = false
+    @State private var busy = false
+    @State private var issue: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let issue {
+                    Text(issue).foregroundStyle(.red)
+                    Button("Reload") { Task { await load() } }
+                } else if let page {
+                    if page.items.isEmpty {
+                        ContentUnavailableView("No archived sessions", systemImage: "archivebox")
+                            .accessibilityIdentifier("ios-archive-empty")
+                    } else {
+                        Section {
+                            ForEach(page.items) { item in
+                                Button {
+                                    if !selection.insert(item.id).inserted { selection.remove(item.id) }
+                                } label: {
+                                    HStack {
+                                        Image(systemName: selection.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                        VStack(alignment: .leading) {
+                                            Text(item.title).foregroundStyle(.primary)
+                                            Text(item.agentName).font(.caption).foregroundStyle(.secondary)
+                                        }.foregroundStyle(Color.primary)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }
+                                .accessibilityIdentifier("ios-archive-item")
+                                .accessibilityAddTraits(selection.contains(item.id) ? .isSelected : [])
+                            }
+                        } header: {
+                            Text(project.name + " · " + ByteCountFormatter.string(fromByteCount: page.bytes, countStyle: .file))
+                        } footer: {
+                            Text("Deleting local copies removes their transcripts, queues and attachment copies from this host. Agent history and project files stay intact.")
+                        }
+                        Button("Delete selected (\(selection.count))", role: .destructive) { confirming = true }
+                            .disabled(selection.isEmpty).accessibilityIdentifier("ios-archive-delete")
+                    }
+                } else { ProgressView() }
+            }
+            .disabled(busy)
+            .navigationTitle("Archived sessions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .primaryAction) {
+                    if let page, !page.items.isEmpty {
+                        Button(selection.count == page.items.count ? "Deselect all" : "Select all") {
+                            selection = selection.count == page.items.count ? [] : Set(page.items.map(\.id))
+                        }.disabled(busy)
+                    }
+                }
+            }
+            .alert("Permanently delete \(selection.count) local copies?", isPresented: $confirming) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete local copies", role: .destructive) {
+                    let ids = Array(selection)
+                    Task { await load(removing: ids) }
+                }
+            } message: { Text("Only the selected Splash copies in \(project.name) will be deleted. This cannot be undone.") }
+            .task { await load() }
+        }.interactiveDismissDisabled(busy)
+    }
+
+    private func load(removing ids: [String] = []) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if !ids.isEmpty {
+                try await operations.write(.init(kind: "delete_archived", project: project.id, sessions: ids))
+            }
+            page = try await operations.read(.init(kind: "archived", project: project.id))
+            selection = []
+            issue = nil
+        } catch { issue = error.localizedDescription }
     }
 }

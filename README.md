@@ -115,6 +115,14 @@ and platform limits, and the [earlier artifact smoke-test report](docs/artifact-
 <details>
 <summary>Native iPhone workflows with isolated fixtures</summary>
 
+**Recent sessions and archive cleanup** · iOS 26.2 background simulator with an isolated server. Projects show five recent sessions at a time. Search includes collapsed sessions. On hosts with archive support, disconnect the agent and open Manage session to archive a copy. The archive button on the project screen lets you select and permanently remove local copies while keeping agent history.
+
+<a href="screenshots/ios/ios-recent-five.png"><img src="screenshots/ios/ios-recent-five.png" width="154" alt="Five recent calculator sessions and two more available"></a> <a href="screenshots/ios/ios-recent-expanded.png"><img src="screenshots/ios/ios-recent-expanded.png" width="154" alt="Expanded session list with a Less button"></a> <a href="screenshots/ios/ios-archive-selection.png"><img src="screenshots/ios/ios-archive-selection.png" width="154" alt="One selected transcript and the total archive size"></a> <a href="screenshots/ios/ios-archive-empty.png"><img src="screenshots/ios/ios-archive-empty.png" width="154" alt="Empty archive after confirmed cleanup"></a>
+
+**Memos on iPhone** · The simulator uses synthetic notes from a local test endpoint. With an [updated OIDC gateway](deploy/cloud-junzerg/oidc/memos.md), open Memos from a conversation or long-press a finished reply to save it. Quoting inserts text into the draft for review.
+
+<a href="screenshots/ios/ios-memos.png"><img src="screenshots/ios/ios-memos.png" width="154" alt="Two synthetic private memos with Edit and Quote in chat actions"></a> <a href="screenshots/ios/ios-memo-editor.png"><img src="screenshots/ios/ios-memo-editor.png" width="154" alt="Editing a new private release note on iPhone"></a> <a href="screenshots/ios/ios-memo-quote.png"><img src="screenshots/ios/ios-memo-quote.png" width="154" alt="A memo quoted in an unsent chat draft"></a>
+
 **Goals, account usage and host agents** · iPhone 17 Pro simulator, iOS 26.2. These isolated tests use scripted goal capabilities and usage data. The upgrade replaces a temporary fixture CLI. The version numbers are test values.
 
 <a href="screenshots/ios/ios-goal-active.png"><img src="screenshots/ios/ios-goal-active.png" width="154" alt="Active goal above a live plan"></a> <a href="screenshots/ios/ios-goal-details.png"><img src="screenshots/ios/ios-goal-details.png" width="154" alt="Goal time, tokens and controls"></a> <a href="screenshots/ios/ios-goal-edit.png"><img src="screenshots/ios/ios-goal-edit.png" width="154" alt="Editing an objective"></a> <a href="screenshots/ios/ios-goal-conflict.png"><img src="screenshots/ios/ios-goal-conflict.png" width="154" alt="Local draft retained after a different client edits the paused goal"></a> <a href="screenshots/ios/ios-agent-usage.png"><img src="screenshots/ios/ios-agent-usage.png" width="154" alt="Account usage"></a>
@@ -264,7 +272,7 @@ These iPhone 17 Pro simulator captures use real agents with six isolated Git pro
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>Retry sign-in on iPhone</strong><br><a href="screenshots/ios/ios-direct-connect-error.png"><img src="screenshots/ios/ios-direct-connect-error.png" alt="Native iPhone connection form displaying the error from a rejected fixture token" width="240"></a></td>
-    <td width="50%" valign="top"><strong>Sessions in a project on iPhone</strong><br><a href="screenshots/ios/ios-project-sessions.png"><img src="screenshots/ios/ios-project-sessions.png" alt="Native iPhone session list scoped to Calculator Demo with a synthetic stopped session" width="240"></a></td>
+    <td width="50%" valign="top"><strong>Sessions in a project on iPhone</strong><br><a href="screenshots/ios/ios-recent-five.png"><img src="screenshots/ios/ios-recent-five.png" alt="Calculator Demo with five recent sessions and an archive button" width="240"></a></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>New session and agent history</strong><br><a href="screenshots/ios/ios-agent-readiness.png"><img src="screenshots/ios/ios-agent-readiness.png" width="154" alt="Installed version and reasons other agents are unavailable"></a> <a href="screenshots/ios/ios-new-session.png"><img src="screenshots/ios/ios-new-session.png" alt="Calculator Demo session setup with the fixture Claude adapter and history search" width="240"></a></td>
