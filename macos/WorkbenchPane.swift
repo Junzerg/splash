@@ -176,6 +176,10 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
     config.websiteDataStore = hosts[i].store
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
     config.userContentController.addUserScript(Self.trackInteraction)
+    if i == 0, hosts[i].isLocal, !routes.verifying {
+      let notes = LocalMemos(local: hosts[i].url, store: app.gateway.store.httpCookieStore, gateway: routes.gateway)
+      config.userContentController.addScriptMessageHandler(notes, contentWorld: .page, name: "splashMemos")
+    }
     let browser = WKWebView(frame: .zero, configuration: config)
     browser.navigationDelegate = self
     browser.uiDelegate = self

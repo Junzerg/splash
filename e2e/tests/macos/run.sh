@@ -46,6 +46,13 @@ UPDATE entries SET data = json_set(data, '$.attachments',
 UPDATE entries SET data = json_set(data, '$.text', json_extract(data, '$.text') || char(10) || char(10) ||
   '[Download harvest data](%E6%94%B6%E6%88%90%20%2B%2001.bin)') WHERE session_id='s_demo' AND idx=1;
 SQL
+if [[ ${SPLASH_MINI_MEMOS_ONLY:-} == 1 ]]; then
+    sqlite3 "$root/mac/splash.db" <<'SQL'
+INSERT INTO sessions(id,project_id,agent_id,title,cwd,isolation,created_at,updated_at)
+SELECT 's_row'||value,projects.id,'codex','Harvest forecast · Block '||value,projects.path,'in_place',unixepoch()-120-value,unixepoch()-120-value
+FROM projects, json_each('[1,2,3,4,5,6,7,8,9]');
+SQL
+fi
 if [[ ${SPLASH_MINI_MATH_ONLY:-} == 1 ]]; then
     python3 - "$root/mac/splash.db" <<'PYTHON'
 import json, sqlite3, sys
@@ -77,6 +84,10 @@ python3 e2e/tests/macos/gateway.py "$root" "$macPort" "$nucPort" "$goPort" >"$ro
 pids+=($!)
 for i in {1..50}; do [[ -s "$root/gateway" ]] && break; sleep 0.1; done
 SPLASH_DATA_DIR="$root/mac" "target/Splash Mini Test.app/Contents/MacOS/Mini" "$mac" "$(cat "$root/gateway")" "$root/mac" "$(cat "$root/issuer")"
+if [[ ${SPLASH_MINI_MEMOS_ONLY:-} == 1 ]]; then
+    test -e "$root/mac/memos-passed"
+    exit 0
+fi
 if [[ ${SPLASH_MINI_MATH_ONLY:-} == 1 ]]; then
     test -e "$root/mac/math-passed"
     exit 0

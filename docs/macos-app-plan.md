@@ -98,6 +98,20 @@ contribute to the badge or alerts. Opt-in notifications compare consecutive
 waiting counts, so a brief request or a
 replacement at the same count may be missed. No conversation text is included.
 
+## Memos on MacBook
+
+The verified local MacBook workbench mounts at `/hosts/mac/`. Mini registers
+a main-frame message handler there to send JSON only to the fixed HTTPS
+gateway Memos endpoint. Only the gateway session cookie travels with the
+request. Redirects are refused. The workbench receives the status and JSON,
+never the cookie. If sign-in expires, visit a gateway host in Mini and then
+refresh Memos on MacBook. Remote panes use the existing same-origin endpoint.
+
+The internal 0.2.5 build 202612190920 passed universal image verification and
+the installed Apple silicon readiness check. Intel was cross-compiled only.
+Run `SPLASH_MINI_MEMOS_ONLY=1 e2e/tests/macos/run.sh` after building the
+debug server to check pagination and quote a synthetic note in WKWebView.
+
 ## Menu standby
 
 Closing the window immediately releases all cached web views. Reopening within ten

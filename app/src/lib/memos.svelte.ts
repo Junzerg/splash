@@ -6,9 +6,15 @@ export type Memo = { id: string; content: string; updated: string; tags: string[
 export type Library = { items: Memo[]; next: string };
 
 export async function memoRequest(action: string, fields: Record<string, string | boolean> = {}) {
-  const response = await fetch("/oidc/memos", {
+  const body = JSON.stringify({ action, ...fields });
+  const bridge = (globalThis as typeof globalThis & {
+    webkit?: { messageHandlers?: { splashMemos?: { postMessage(body: string): Promise<{ status: number; body: string }> } } };
+  }).webkit?.messageHandlers?.splashMemos;
+  const result = bridge && await bridge.postMessage(body);
+  if (result?.status === 401) throw Error("Sign in to the gateway in another Mini host, then refresh Memos.");
+  const response = result ? new Response(result.body, { status: result.status }) : await fetch("/oidc/memos", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, ...fields }), redirect: "error", cache: "no-store",
+    body, redirect: "error", cache: "no-store",
     signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) {

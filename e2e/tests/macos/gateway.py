@@ -47,6 +47,15 @@ class Gateway(http.server.BaseHTTPRequestHandler):
                 self.send_response(401)
             self.end_headers()
             return
+        if self.path == "/oidc/memos" and self.command == "POST":
+            if cookie != "fixture_gateway=ok" or self.headers.get("Origin") != gateway[:-1]:
+                self.send_error(403)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"items":[{"id":"memos/test","content":"Pick Fuji rows 8-12 on Monday. #orchard","tags":["orchard"],"visibility":"PRIVATE","updated":"2026-12-19T02:00:00Z"}],"next":""}')
+            return
         if not self.path.startswith("/hosts/"):
             self.send_error(404)
             return

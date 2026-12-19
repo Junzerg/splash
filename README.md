@@ -70,6 +70,10 @@ Agent team shows the latest turn. Tap a member for its event history. Watching m
 [<img src="screenshots/macos/split-project.png" width="310" alt="Two Orchard sessions on MacBook with a draft in the right pane">](screenshots/macos/split-project.png)
 [<img src="screenshots/macos/split-hosts.png" width="310" alt="Local MacBook harvest summary beside a peng-nuc storage audit through the fixture gateway">](screenshots/macos/split-hosts.png)
 
+**Local Memos** · Sign in once through a gateway host in Mini, then return to MacBook. The local workbench uses that sign-in for Memos. This WKWebView capture shows a synthetic note quoted into an unsent draft.
+
+[<img src="screenshots/macos/local-memos.png" width="640" alt="MacBook in Mini with five recent sessions, More (6), and a private Orchard memo quoted in chat">](screenshots/macos/local-memos.png)
+
 **File downloads** · Use the download arrow on an attachment, in the original image viewer, in Files or in the file preview toolbar. Mini opens a macOS Save panel. On hosts running the updated web client, links to workspace files that are too large or binary open a download directly when no preview is available.
 
 Closing Mini leaves task monitoring in the menu bar. [Lightweight standby](docs/macos-app-plan.md#menu-standby) is available when gateway cookies can be restored.

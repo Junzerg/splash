@@ -54,7 +54,7 @@ func smoke(_ app: App) async {
   }
   func waitFor(_ element: String, in view: WKWebView) async {
     for _ in 0..<120 {
-      if (try? await view.evaluateJavaScript("!!\(element)") as? Bool) == true { return }
+      if (try? await view.evaluateJavaScript("!!(\(element))") as? Bool) == true { return }
       try? await Task.sleep(for: .milliseconds(100))
     }
     fatalError("Missing fixture control \(element)")
@@ -152,6 +152,30 @@ func smoke(_ app: App) async {
   precondition(app.hosts[0].isLocal)
   await waitFor(firstSession, in: app.left.web!)
   try! await app.left.web!.evaluateJavaScript("\(firstSession)?.click()")
+  if process.environment["SPLASH_MINI_MEMOS_ONLY"] == "1" {
+    let view = app.left.web!
+    let cookie = HTTPCookie(properties: [.name: Host.gatewayCookie, .value: "ok", .path: "/",
+      .domain: "127.0.0.1"])!
+    await app.gateway.store.httpCookieStore.setCookie(cookie)
+    await waitFor("\(miniMore)?.dataset.remaining === '6'", in: view)
+    try! await view.evaluateJavaScript("\(miniMore).click()")
+    await waitFor("\(miniMore)?.dataset.remaining === '1'", in: view)
+    try! await view.evaluateJavaScript("\(miniLess).click()")
+    await waitFor(miniNotes, in: view)
+    try! await view.evaluateJavaScript("\(miniNotes).click()")
+    await waitFor(miniNote, in: view)
+    try! await view.evaluateJavaScript("\(miniQuote).click()")
+    await waitFor("\(draftInput)?.value.includes('#orchard')", in: view)
+    await pause(1)
+    let snapshot = try! await view.takeSnapshot(configuration: nil)
+    let png = NSBitmapImageRep(data: snapshot.tiffRepresentation!)!.representation(
+      using: .png, properties: [:])!
+    try! png.write(to: URL(fileURLWithPath: "screenshots/macos/local-memos.png"))
+    try! Data().write(to: app.routes.directory.appendingPathComponent("memos-passed"))
+    print("Verified Mini More/Less, local Memos and quote")
+    NSApp.terminate(nil)
+    return
+  }
   if mathOnly {
     let view = app.left.web!
     await waitFor(displayMath, in: view)
