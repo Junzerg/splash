@@ -1,7 +1,7 @@
-func testId(_ name: String, data: [String: String] = [:], in parent: String = "document") -> String
+func testId(_ name: String, data: [String: String] = [:], in parent: String = "document", all: Bool = false) -> String
 {
   let filter = data.map { "[data-\($0.key)=\"\($0.value)\"]" }.joined()
-  return "\(parent).querySelector('[data-testid=\"\(name)\"]\(filter)')"
+  return "\(parent).querySelector\(all ? "All" : "")('[data-testid=\"\(name)\"]\(filter)')"
 }
 let firstSession = testId("sidebar-session", data: ["session-id": "s_demo"])
 let packingSession = testId("sidebar-session", data: ["session-id": "s_pack"])
@@ -35,3 +35,8 @@ let miniLess = testId("sidebar-less")
 let miniNotes = testId("tab", data: ["tab": "memos"])
 let miniNote = testId("memos-item")
 let miniQuote = testId("memos-quote")
+let attachButton = testId("composer-attach")
+let draftCards = testId("attachment-card", data: ["draft": "true"], all: true)
+let draftNames = "Array.from(\(draftCards), card => \(testId("attachment-open", in: "card")).title)"
+let removeCSV = testId("attachment-remove", in: "\(draftCards)[\(draftNames).indexOf('Harvest.csv')]")
+let sendButton = testId("composer-send")

@@ -66,7 +66,16 @@ with sqlite3.connect(sys.argv[1]) as db:
         db.execute("UPDATE entries SET data=json_set(json_remove(data,'$.attachments'),'$.text',?) WHERE session_id='s_demo' AND idx=?", (text, idx))
 PYTHON
 fi
-env -i HOME="$root/home" PATH=/usr/bin:/bin SPLASH_DATA_DIR="$root/mac" "${SPLASH_VERIFY_SERVER:-target/debug/splash-server}" --port "${macPort}" --base-path /hosts/mac --name MacBook >"$root/mac.log" 2>&1 &
+macEnv=(PATH=/usr/bin:/bin)
+if [[ ${SPLASH_MINI_ATTACH_ONLY:-} == 1 ]]; then
+    test -x target/debug/fake-acp
+    mkdir "$root/bin"
+    for cli in codex npx npm curl; do ln -s "$PWD/e2e/fakes/agent" "$root/bin/$cli"; done
+    macEnv=(PATH="$root/bin:/usr/bin:/bin" SPLASH_PATH="$root/bin:/usr/bin:/bin"
+        SPLASH_E2E_DIR="$root/mac" SPLASH_E2E_FAKE_ACP="$PWD/target/debug/fake-acp"
+        SPLASH_E2E_FIXTURES="$PWD/fixtures")
+fi
+env -i HOME="$root/home" "${macEnv[@]}" SPLASH_DATA_DIR="$root/mac" "${SPLASH_VERIFY_SERVER:-target/debug/splash-server}" --port "${macPort}" --base-path /hosts/mac --name MacBook >"$root/mac.log" 2>&1 &
 pids[0]=$!
 curl --noproxy "*" -fsS --retry 8 --retry-connrefused --retry-delay 1 "$mac" >/dev/null
 kill "${pids[1]}"
@@ -84,6 +93,27 @@ python3 e2e/tests/macos/gateway.py "$root" "$macPort" "$nucPort" "$goPort" >"$ro
 pids+=($!)
 for i in {1..50}; do [[ -s "$root/gateway" ]] && break; sleep 0.1; done
 SPLASH_DATA_DIR="$root/mac" "target/Splash Mini Test.app/Contents/MacOS/Mini" "$mac" "$(cat "$root/gateway")" "$root/mac" "$(cat "$root/issuer")"
+if [[ ${SPLASH_MINI_ATTACH_ONLY:-} == 1 ]]; then
+    test -e "$root/mac/attach-passed"
+    python3 - "$root/mac/codex.audit.jsonl" <<'PYTHON'
+import json, pathlib, sys, time, urllib.parse
+audit = pathlib.Path(sys.argv[1])
+for _ in range(120):
+    lines = audit.read_bytes().split(b"\n")[:-1] if audit.exists() else []
+    prompts = [msg["params"]["prompt"] for msg in map(json.loads, lines) if msg.get("method") == "session/prompt"]
+    if prompts:
+        break
+    time.sleep(0.1)
+prompt, = prompts
+assert prompt[0]["text"] == "Check the Fuji count."
+file, = [block for block in prompt if block["type"] == "resource_link"]
+assert file["name"] == "收成 + 01.txt"
+path = pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(file["uri"]).path))
+assert path.read_bytes() == b"Fuji 80"
+print("PASS: fixture agent received only the retained file with its original bytes")
+PYTHON
+    exit 0
+fi
 if [[ ${SPLASH_MINI_MEMOS_ONLY:-} == 1 ]]; then
     test -e "$root/mac/memos-passed"
     exit 0

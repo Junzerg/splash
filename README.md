@@ -74,6 +74,10 @@ Agent team shows the latest turn. Tap a member for its event history. Watching m
 
 [<img src="screenshots/macos/local-memos.png" width="640" alt="MacBook in Mini with five recent sessions, More (6), and a private Orchard memo quoted in chat">](screenshots/macos/local-memos.png)
 
+**Attach files** · Click the paperclip below the message box to choose one or more files in the macOS Open panel. Cancel leaves the draft unchanged. Click × on a file to remove it before sending. This WKWebView capture shows two sample files in an isolated Orchard conversation.
+
+[<img src="screenshots/macos/attachments.png" width="640" alt="Splash Mini draft with Harvest.csv and 收成 + 01.txt, each with its own remove button">](screenshots/macos/attachments.png)
+
 **File downloads** · Use the download arrow on an attachment, in the original image viewer, in Files or in the file preview toolbar. Mini opens a macOS Save panel. On hosts running the updated web client, links to workspace files that are too large or binary open a download directly when no preview is available.
 
 Closing Mini leaves task monitoring in the menu bar. [Lightweight standby](docs/macos-app-plan.md#menu-standby) is available when gateway cookies can be restored.

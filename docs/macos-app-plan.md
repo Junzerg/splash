@@ -250,6 +250,15 @@ to each delta in order. The session and notification channels run independently.
 
 ## Native verification
 
+For the paperclip test, build the debug server as described below and run
+`cargo build --bin fake-acp`, then `SPLASH_MINI_ATTACH_ONLY=1 e2e/tests/macos/run.sh`.
+The test opens and cancels the native multi-select panel, supplies two fixture
+URLs on the second click, removes one draft attachment and checks the bytes
+received by the fixture agent. To exercise the system selection step too,
+set `SPLASH_MINI_MANUAL_PICK=1` alongside `SPLASH_MINI_ATTACH_ONLY=1` in an
+unlocked session. In the second panel, select both files in Uploads
+(`Harvest.csv` and `收成 + 01.txt`) and click Open within 90 seconds.
+
 Build the server with `cargo build --no-default-features --bin splash-server`.
 Run `e2e/tests/macos/run.sh` in a logged-in Mac session with screen capture
 available. The smoke build orders its window behind other windows and skips

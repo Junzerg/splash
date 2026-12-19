@@ -152,6 +152,60 @@ func smoke(_ app: App) async {
   precondition(app.hosts[0].isLocal)
   await waitFor(firstSession, in: app.left.web!)
   try! await app.left.web!.evaluateJavaScript("\(firstSession)?.click()")
+  if process.environment["SPLASH_MINI_ATTACH_ONLY"] == "1" {
+    let view = app.left.web!
+    let folder = app.routes.directory.appendingPathComponent("Uploads")
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try! Data("remove".utf8).write(to: folder.appendingPathComponent("Harvest.csv"))
+    try! Data("Fuji 80".utf8).write(to: folder.appendingPathComponent("收成 + 01.txt"))
+    func openPicker() async -> NSOpenPanel {
+      await waitFor(attachButton, in: view)
+      try! await view.evaluateJavaScript("\(attachButton).click()")
+      for _ in 0..<100 where app.window.attachedSheet == nil {
+        try? await Task.sleep(for: .milliseconds(100))
+      }
+      guard let panel = app.window.attachedSheet as? NSOpenPanel else {
+        fatalError("Paperclip did not present the file picker")
+      }
+      precondition(panel.allowsMultipleSelection && panel.canChooseFiles && !panel.canChooseDirectories)
+      return panel
+    }
+    let panel = await openPicker()
+    panel.cancel(nil)
+    await pause(1)
+    precondition(app.window.attachedSheet == nil)
+    await waitFor("!\(removeAttachment)", in: view)
+    print("Verified native file panel and cancellation")
+    if process.environment["SPLASH_MINI_MANUAL_PICK"] == "1" {
+      _ = await openPicker()
+      for _ in 0..<900 where app.window.attachedSheet != nil {
+        try? await Task.sleep(for: .milliseconds(100))
+      }
+    } else {
+      app.left.fixtureAttachments = ["Harvest.csv", "收成 + 01.txt"].map { folder.appendingPathComponent($0) }
+      try! await view.evaluateJavaScript("\(attachButton).click()")
+    }
+    await waitFor("\(draftNames).sort().join('|') === 'Harvest.csv|收成 + 01.txt'", in: view)
+    try! await view.evaluateJavaScript("""
+      \(draftInput).value = 'Check the Fuji count.';
+      \(draftInput).dispatchEvent(new Event('input', { bubbles: true })); void 0
+      """)
+    if process.environment["SPLASH_MINI_SKIP_CAPTURE"] != "1" {
+      await pause(1)
+      let snapshot = try! await view.takeSnapshot(configuration: nil)
+      let png = NSBitmapImageRep(data: snapshot.tiffRepresentation!)!.representation(
+        using: .png, properties: [:])!
+      try! png.write(to: URL(fileURLWithPath: "screenshots/macos/attachments.png"))
+    }
+    try! await view.evaluateJavaScript("\(removeCSV).click()")
+    await waitFor("\(draftNames).join('|') === '收成 + 01.txt'", in: view)
+    try! await view.evaluateJavaScript("\(sendButton).click()")
+    await waitFor("!\(removeAttachment) && !\(draftInput).value", in: view)
+    try! Data().write(to: app.routes.directory.appendingPathComponent("attach-passed"))
+    print("Verified multi-file attachment draft and removal")
+    NSApp.terminate(nil)
+    return
+  }
   if process.environment["SPLASH_MINI_MEMOS_ONLY"] == "1" {
     let view = app.left.web!
     let cookie = HTTPCookie(properties: [.name: Host.gatewayCookie, .value: "ok", .path: "/",

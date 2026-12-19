@@ -340,6 +340,34 @@ final class WorkbenchPane: NSViewController, WKNavigationDelegate, WKUIDelegate 
     savedFragments.removeAll()
   }
 
+  #if SMOKE
+    var fixtureAttachments: [URL]?
+  #endif
+
+  // Without this delegate WebKit cancels file inputs on macOS.
+  func webView(
+    _ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+    initiatedByFrame frame: WKFrameInfo
+  ) async -> [URL]? {
+    guard frame.isMainFrame, view === web, !hidden(index),
+      isHostPage(view.url, for: hosts[index]), let window = view.window,
+      window.attachedSheet == nil, let page = view.url
+    else { return nil }
+
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    #if SMOKE
+      if let fixtureAttachments { return fixtureAttachments }
+      panel.directoryURL = app.routes.directory.appendingPathComponent("Uploads")
+    #endif
+    guard await panel.beginSheetModal(for: window) == .OK,
+      view === web, view.url == page, !hidden(index)
+    else { return nil }
+    return panel.urls
+  }
+
   // The web client opens external conversation links with window.open.
   // Mini has no tab bar. Hand user-initiated web links to the default browser.
   func webView(
