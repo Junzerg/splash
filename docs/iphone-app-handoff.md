@@ -1,5 +1,16 @@
 # Splash iPhone 跨会话交接
 
+## 2026-12-19 · 0.1.0 (7) 已分发至 Splash Owner 内测组
+
+机主批准直接发布并切换网关和主机。构建基于 `dev/junzerg` 的 `f8c41c1` 及本次未提交改动，含项目内最近五条与 More / Less、会话菜单 Memos、已断开会话的归档与本地副本清理。只在归档命令中指定构建号 7，没有改变桌面版号。归档与输入校验记录在本机 `target/ios-internal.WdaWjv`。构建 7 已占用，勿重传。
+
+- 新加坡时间 18:16:05–18:20:39。归档、本地导出、上传分别采样 40、15、56 次，均锁屏。核对签名、生产推送、版本和 Internal Only 后使用同一归档上传成功。Apple 处理为 VALID。机主确认未用非豁免加密后，已提交该回答并分配给 Splash Owner，二次回查确认 iOS 0.1.0 (7)、IN_BETA_TESTING。构建 6 保留可用。未发外部测试或公开商店。
+- 按机主要求删除本机旧 Developer 私钥及配套 profile，旧密钥在 Apple 后台的撤销由机主负责。此后使用[云签名配置](iphone-app-plan.md#app-store-connect)。旧实验记录只描述当时状态。无需解锁桌面或修改钥匙串即可完成本次签名上传。没有测试睡眠、重启后首次登录或断电状态。
+- 已备份并更新云端 OIDC 网关三个模块和移动 Memos 路由。备份在云端 `/opt/p10/ios7-WdaWjv/backup`。配置校验通过。重启网关后原会话失效，需重新登录。三条主机路径的未登录项目读取和笔记请求均返回 401。未使用个人笔记做验证。
+- NUC 与 Go Rich 2 已完成备份、重启和检查。两台的发布目录均为 `~/.cache/splash-ios7-WdaWjv`，回退文件保存在其中的 `rollback-ios7-WdaWjv-*`。两台通过隔离 HTTP 测试，线上服务 active，鉴权、local_archive、Memos 主脚本与样式哈希已验证。
+- Mac 正式程序已通过隔离 HTTP 测试。18:32 回查 `~/.local/share/splash-rollouts/ios7-WdaWjv/rollout.log` 已记录 Verified mac 和 DEPLOYED mac。接电、合盖、锁屏时复查线上服务，登录保护、local_archive 和 Memos 资源哈希通过。临时升级任务成功后被 launchd 重复启动，旧文件哈希保护阻止了再次安装。已移除该临时任务，正式服务和 frpc 仍在运行。机主已收到 TestFlight 通知并确认可下载。
+- 模拟器测试结果见下文「远程试用三项原生功能」。机主真机仍待验收。TestFlight 更新后重新登录，先在合成项目试展开和搜索，再试 Memos 的保存、引用到草稿，以及断开会话后的归档。测试清理只选择可丢弃的 Splash 副本。
+
 ## 2026-12-14 · Projects、图片和 Agent team · 已验收，TestFlight 内测中
 
 已在含 `279c972` 和 `74498b6` 的 `dev/junzerg` 上接续。此前的 Web 对照图见[置顶](../screenshots/sidebar-project-pins.png)、[排序](../screenshots/sidebar-project-sort.png)、[图片](../screenshots/workspace-image-preview.jpg)和[团队](../screenshots/agent-team.jpg)。
@@ -503,3 +514,46 @@ run-X7CjZB，iOS 26.5 后台模拟器执行 just ios-test 通过，未配置网�
 ### 2026-12-19 · 0.1.0 (6) 内测上传成功
 
 机主确认线上最新为构建 5。解锁后重新导出成功，确认正式 Bundle ID、生产推送权限、不可调试和 TestFlight Internal Only。iPhone 15 Pro 通过 USB 运行独立离线 QA，以原版 ConversationView 加载两条合成消息。首次被系统弹窗打断，处理 QA 提示后 test.yrPEHm 真机 XCTest 36.925 秒通过，检查两张选区截图，助手和用户各选中一个词并点击 Copy。移除 QA 和 Runner 后核对正式版仍为 0.1.0 (5)。未接触个人对话。新加坡时间 11:01:29 Xcode 确认构建 6 上传成功，Apple 开始处理。当前浏览器连接不可用，尚未核实处理完成、加密问卷状态或加入 Splash Owner。请沿用此构建，不重复上传。
+
+### 2026-12-19 · 外出时的 iPhone 迭代约定
+
+采用[远程验收流程](iphone-app-plan.md)。Mac 后台模拟器尽量验证，Agent 复核结果与截图，按需请机主审阅。机主确认候选构建并明确同意上传后，使用 TestFlight Internal Only 进行真机反馈和多轮更新。此次约定没有授权新上传。
+
+待验证：在 Mac 已登录并锁屏、接电且保持唤醒时，从 iPhone 的 Mac 工作台运行模拟器测试，再用已知归档仅尝试本地导出，禁止上传。记录签名和账户认证各自的结果。若再现 -25308，优先验证独立签名配置和 App Store Connect 认证。[Apple 工程师说明](https://developer.apple.com/forums/thread/724013)的登录钥匙串解锁行为针对 SSH，尚未在 Splash 共享终端验证。不要在共享终端输入个人登录密码。系统图形确认仍可能需要本人操作。本次仅更新流程，未锁屏测试、签名或分发。
+
+### 2026-12-19 · Mac 锁屏开发实验
+
+17:20:52–17:25:35（新加坡），接电、已登录，Mac 上的命令行启动各步骤。4 份采样日志合计 132 次均检测到锁屏，含并行阶段。Xcode 27.3，iOS 源码与 2c0610f 一致。运行中的工作树有其他端改动，未验证正式网关或机主真机到本次命令的完整路径。
+
+- `just ios-build` 成功。`SPLASH_IOS_TERMINAL=1 SPLASH_IOS_ZSH=1 just ios-test` 在 iOS 26.5 隔离后台模拟器运行，run-aNTmmC，104.639 秒，5 通过、网关登录过期恢复未配置跳过、0 失败。合成项目中运行 zsh、读取 calculator.py、重新接入查看输出、结束 Shell。启动期间首张截图全黑，应用加载后直截与三张 XCTest 附件均正常，已复核。测试完成后无运行中的模拟器。
+- 另做 generic iOS Release 本机归档，开发签名通过 codesign 严格校验。诊断目录 `target/ios-locked.oO8LJe` 中的 LockedSmoke.xcarchive 复用构建号 6，仅用于本地校验，不得发布。
+- 对原构建 6 的归档使用原 ExportOptions.plist，destination=export，不带 -allowProvisioningUpdates。本地导出退出 70，Xcode 读取账户返回 -25308，随后报缺少分发签名身份。锁屏时本地可见 1 个开发身份、0 个分发身份。上次成功的分发摘要标明 Cloud Managed Apple Distribution。不能仅凭这次错误断定解锁登录钥匙串即可恢复云签名，未做同参数解锁对照。
+- 下一步单独验证受支持的非交互账户认证与分发签名，先只导出，核对分发签名和内部测试标志后再决定上传。没有解锁或修改钥匙串，没有上传，不要重传构建 6。
+
+### 2026-12-19 · 构建 6 的同参数分发对照
+
+沿用原归档和原 ExportOptions.plist，输出到不同目录，三次均为本地 export。17:21 锁屏时立即失败（-25308）。17:34:19 开始时未检测到锁屏，17:35:37 结束时已锁屏，此次成功得到 Cloud Managed Apple Distribution 签名、仅供内部测试的 0.1.0 (6) IPA。17:36:02 重新在锁屏下启动同命令又失败（-25308）。这说明已成功发起的导出可以在锁屏后完成一次，未证明仅在启动时解锁就一定足够。没有上传新包。没有验证从共享终端解锁桌面或钥匙串。要实现仅用手机发布，仍需在 Mac 锁屏时验证非交互式 Apple 身份与签名权限。
+
+### 2026-12-19 · 远程试用三项原生功能
+
+- 项目默认显示最近 5 条，More 每次展开 5 条，Less 收起，搜索覆盖折叠项。支持 local_archive 的主机显示归档入口和本地副本大小。会话断开后可确认归档。主机在启动锁下复查连接，避免误停刚被其他设备重连的会话。批量清理核对项目归属、已归档状态和重复 ID，仅清理 Splash 副本。没有新增桌面命令或共享绑定类型。
+- 会话菜单的 Memos 通过 OIDC 手机会话访问，支持私有创建、搜索、分页、编辑、删除、引用到未发送草稿及从已完成回复保存。需要同步部署[网关与路由](../deploy/cloud-junzerg/oidc/memos.md)。旧网关只支持 Web 接口。当前主机服务也要更新到支持 local_archive 的版本。未经机主确认未部署或重启在线服务。
+- 第一次 iOS 26.5 临时设备约四分钟仍未进入 XCTest，已终止本次测试并确认设备回收。17:37:56 至 17:41:17，SPLASH_IOS_RUNTIME=26.2 SPLASH_IOS_TOOLS=1 just ios-test，run-jZ2Sv0 共 62 次采样均锁屏。5 通过、1 个独立网关登录过期测试因未配置而跳过，0 失败。使用真实隔离主机和本地模拟 Memos HTTP 接口，验证展开收起、私有创建、编辑、删除、引用、归档、取消清理及全选删除。网关鉴权由单独的合成测试验证。没有直连个人笔记，没有真机或上线网关验收。截图 7 张已复核并链接 README，未遗留启动中的模拟器。
+- just frontend、just check、just ios-build、移动 API、HTTP、49 项前端和 11 项网关测试通过。just e2e --workers=2 --retries=1 共 449 首次通过，18 跳过，3 重试通过。Web projects.spec.ts:49、transcript.spec.ts:89、:105 关闭重试、单 worker 各跑两次，6 次全通过。全量测试过程中同一工作树有其他 Mac 端任务，移动归档加固后已重建并单独验证接口。仅在本机 macOS 上验证。
+- 17:41:49–17:43:56 三项功能的 generic iOS Release build 和 codesign --verify --strict --deep 均通过，所有采样均锁屏。没有更改版本或生成待上传的新内测归档。17:44 再查 simctl 无运行设备。常用目录未发现现成的 App Store Connect API 密钥，未读取个人密钥。下一步先由机主确认范围并安排不影响现有任务的上线窗口，再验证分发认证和内测安装。
+
+### 2026-12-19 · 本机签名配置位置
+
+机主已生成团队密钥。Mac 上已创建[通用目录和本地 ID 配置](iphone-app-plan.md#app-store-connect)，配置回读成功。旧的 ~/SplashSigning 目录为空，今后使用 ~/.appstoreconnect/private_keys。交接时私钥文件尚未放入，未验证 API 认证、云签名或上传。后续先按本机配置检查文件，勿要求机主把私钥发到会话。
+
+### 2026-12-19 · 首次锁屏 API 密钥验证
+
+在约定目录找到私钥，已收紧至 600，目录 700。使用本机 profile 传入 Xcode 三个 authenticationKey 参数，复用原构建 6 和 destination=export，未上传。两轮采样均锁屏。第一次未开启 -allowProvisioningUpdates，应用信息 GET 成功，导出找不到可用的分发签名。第二次开启该选项，Apple 仍接受 API 身份并返回应用信息（HTTP 200），但明确拒绝云端分发签名（Cloud signing permission error），本地也没有可用的 iOS Distribution 私钥。原账户的 -25308 仍出现在日志中。构建号重复的 409 在之前成功的同参数本地导出中也有，不能据此重传或更改构建号。
+
+无需再次索取现有密钥。需机主决定后续采用本地 Apple Distribution 签名身份配合原 API 密钥，还是单独配置具备云端分发签名权限的凭据。不要自动扩大团队授权或撤销密钥。复测先本地导出，机主明确接受新构建后才上传。
+
+### 2026-12-19 · 新团队密钥通过锁屏云签名
+
+新加坡时间 18:12:04–18:12:31，25 次采样均锁屏。复用原 0.1.0 (6) 归档和原 ExportOptions.plist，使用新团队密钥、三个 authenticationKey 参数和 -allowProvisioningUpdates。Apple 账户 GET 返回 200，Xcode 本地导出成功。默认登录账户仍报 -25308，未阻止使用新密钥。分发摘要为 Cloud Managed Apple Distribution。沙盒内 codesign 报信任链错误，在正常系统信任环境中复核同一 IPA，codesign --verify --deep --strict 通过。已核对 App 和团队标识、不可调试、生产推送、beta 权限和 TestFlight Internal Only。
+
+本机保留两套配置，参见[签名配置](iphone-app-plan.md#app-store-connect)。没有上传、撤销密钥或更改版本。构建 6 已上传过，不要重传。三项新功能仍须单独确认主机及网关上线，核对线上构建号，生成新归档并按机主批准的范围执行内测上传。本次只验证锁屏导出，未验证锁屏上传和 Apple 处理结果。

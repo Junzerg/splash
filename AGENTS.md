@@ -28,6 +28,15 @@ booted manually for the task and verify it is no longer running. Use the owner's
 iPhone only for acceptance or debugging that requires their participation.
 Upload for TestFlight internal testing after the owner accepts the build.
 
+For App Store Connect on the Mac workbench, use the local profile
+`~/.appstoreconnect/profiles/ios-cloud-signing.json` for authorized release
+work. It stores `key_id` and `issuer_id`.
+The corresponding key is `~/.appstoreconnect/private_keys/AuthKey_<key_id>.p8`.
+Pass its path to Xcode without printing, uploading as an attachment, or copying
+the key into the project. Check file access and signing permissions before
+asking the owner for a replacement. See the [iPhone plan](docs/iphone-app-plan.md#app-store-connect)
+for the local setup and verification steps.
+
 ## After the current iPhone milestone
 
 Once the owner accepts the current iOS app, follow the [remote development

@@ -4,6 +4,16 @@
 
 ## 本轮验收范围
 
+### 2026-12-19 · 机主带着 iPhone 外出时
+
+远程迭代沿用 Mac 工作台和现有终端。先用 `just ios-test` 在 Mac 的后台模拟器覆盖本次改动、关键路径和失败恢复，Agent 检查测试结果与实际截图，列出未覆盖的真机行为。需要机主判断时发来关键截图。使用隔离数据，继续遵守仓库截图和文档要求。
+
+外出时无需连接 USB，改为通过 TestFlight 安装后手动验收。上传前由机主根据验证结果确认候选构建并明确批准内部上传。记录提交、版本和构建号，核对 Apple 处理结果和内部组可用性。机主更新后在真机验收，反馈问题后用新构建复验。上传结果不明时先核对现有构建。保留上一个可用内测版和 Web 入口，以便新版 Splash 无法连接时继续工作。在场调试仍可用独立 USB QA。
+
+锁屏时先分开验证模拟器、签名、分发导出和上传。遇到系统交互限制时记录失败步骤，避免将 Mac 密码或签名密钥写入会话、命令参数和日志。当前无需开发远程桌面或独立 QA 下载服务。见[交接记录](iphone-app-handoff.md)。
+
+### 2026-12-13 · 冻结基线与在场验收
+
 2026-12-13 进入功能冻结。以[交付矩阵](iphone-acceptance.md#freeze)为准，保留当前全部成果，只完成在途工作和日常研发所需能力，修复安全、数据完整性、崩溃和重要回归。停止追踪后续 Web 功能。低频高级差异转入交接。先完成后台验证与截图，再集中进行独立签名 USB 验收。后续远程研发试用不纳入本轮。早期分期和旧全量对齐记录仅供追溯。
 
 ## 产品目标
@@ -64,7 +74,7 @@ flowchart LR
 - **单一状态来源。** 复用 Splash Server 的会话和 Agent 逻辑。已有 `list_sessions`、`open_session`、`session_transcript`、`send_prompt`、`resolve_permission`、`resolve_question`，以及主机状态和长轮询事件。SwiftUI 负责呈现和操作，移动层通过类型明确的接口接入。阶段 1 用真实隔离服务验证序列化和事件游标，确认是直接复用现有协议，还是增加仅面向移动端、带版本的 JSON 适配层。保持各端现有 IPC 客户端兼容，业务逻辑仍调用同一服务端处理函数。 [生成的命令与事件绑定](../app/src/bindings.ts)
 - **直连项目接口。** iPhone 通过现有的 `POST /login` 建立临时 Cookie 会话，再读取 `GET /__mobile/v1/projects`。路径沿用所配置主机的 base path。响应为 `{ "host": "...", "projects": [{"id": "...", "name": "..."}] }`，使用与现有服务端一致的授权、来源校验和禁止缓存策略。每次连接使用独立的临时网络会话，地址保存在设置中，服务器 token 仅保存到设备专用 Keychain，Cookie 不落盘，登录请求遇到 HTTP 跳转时停下。正式路径使用 HTTPS，HTTP localhost 只供 Debug 模拟器 fixture 验证。
 - **主机隔离。** 主机连接按规范化 HTTPS origin 与 host base path 区分，会话和草稿以主机与会话 ID 作为联合键。每个主机独立连接、认证和重连。单个 Host 失联时保留它的上次状态并标明过期，其他 Host 继续可用。
-- **Tinyauth 网关认证。** iPhone 通过系统认证会话完成同源 Tinyauth 登录，回调只带一次性交换码和 state。90 秒内提交原生客户端生成的验证值换取按 Host 限定的凭据。每次读取项目都会重新验证 Tinyauth 会话及独立的 Splash Host token，成功后将原生网关会话的有效期顺延 30 天。两种凭据按主机保存在设备专用 Keychain。网关会话过期后重新打开系统认证，可继续使用已验证的主机 token。切换保留各主机会话，移除主机时请求撤销原生会话，连接页可以清除保存的主机 token。公网接入由 [网关配置和协议](../deploy/cloud-junzerg/mobile-auth.md) 管理。
+- **公网网关认证。** iPhone 通过系统认证会话完成 OIDC 登录，回调只带一次性交换码和 state。客户端须在 90 秒内提交验证值，换取按主机限定的凭据。线上授权最长 7 天（604800 秒），若 ID Token 更早到期则以它为准。日常使用不会延长这个期限，网关重启也会使内存会话失效。移动层的 30 天滚动闲置期限不能延长上游授权。网关凭据和独立的 Splash Host token 按主机保存在设备专用 Keychain。网关会话过期后重新打开系统认证，可继续使用已验证的主机 token。切换保留各主机会话，移除主机时请求撤销原生会话，连接页可以清除保存的主机 token。见[统一认证交接](trade-auth-handoff.md)。
 - **事件与重连。** 用现有 `TranscriptSnapshot` 的逐条版本与 `TranscriptEvent` 的增量和 reset。切换会话时隔离快照与事件，避免迟来的旧快照覆盖新回复。主机重启、游标过期或事件断层时重新获取快照，直到同步完成才允许依赖当前状态的写操作。测试覆盖快照与事件竞态、跨主机同 ID、重复或乱序事件、断网草稿，以及权限已被其他客户端处理。 [生成的会话事件绑定](../app/src/bindings.ts)
 - **停止生成。** 仅当会话响应包含 `can_cancel: true` 时提供停止操作。直连 `POST /__mobile/v1/cancel` 和网关 `POST /__mobile/v1/auth/cancel` 接受会话 ID，调用现有取消流程并暂停队列。界面以同步到的结束事件为准。旧服务器缺少该字段时保留发送和排队。
 - **写入与授权。** 显式绑定主机、会话与权限或问题请求 ID。发送过程逐步显示发送中、已确认、失败，结果未知时禁止自动重发。队列、转向、取消权限等行为由服务端和 Agent 能力决定，移动端只展示受支持的操作。
@@ -84,9 +94,17 @@ MacBook 的原生登录与项目页已通过公网真机验收。后续版本的
 
 ## 开发与交接
 
+### App Store Connect
+
+Mac 上多个项目可以共用同一套目录。获准的内测构建查询与签名使用 `~/.appstoreconnect/profiles/ios-cloud-signing.json`。配置只存 `key_id` 和 `issuer_id`。该 JSON 由工作台维护，Xcode 不会自动读取。按 ID 定位 `~/.appstoreconnect/private_keys/AuthKey_<key_id>.p8`。在访达按 ⌘⇧G 输入目录路径。目录权限 700，私钥和配置权限 600，均由当前用户持有。不要将密钥存入仓库、会话附件、终端输出或日志。
+
+确认目标 App 和开发团队匹配后，将路径、Key ID 和 Issuer ID 分别传给 xcodebuild 的 `-authenticationKeyPath`、`-authenticationKeyID`、`-authenticationKeyIssuerID`。锁屏云签名验证时同时传入 `-allowProvisioningUpdates`（允许 Xcode 按需更新签名资源），先用现有归档和 destination=export 验证锁屏分发签名。权限错误先排查文件访问、Apple 账户角色和云签名授权，不能仅凭 -25308 判定密钥丢失。上线和内部上传仍须单独确认。
+
+### 构建和测试
+
 从 Splash 的 MacBook 主机会话运行 Xcode 命令行。 `just ios-build` 只编译。 `just ios-test` 会创建并清理自己的后台模拟器和隔离 Splash Server，验证错误 token、重新输入和读取合成项目。设置 `SPLASH_IOS_TINYAUTH=/path/to/tinyauth` 后，同一命令启动独立的 Tinyauth v5 和 HTTPS 网关，增加系统登录、项目读取及到期恢复验证。结果及截图保存在 `target/ios-test-results/`。保持 Simulator.app 关闭，结束后用 `xcrun simctl list devices booted` 核对本次设备已回收。只有需要用户参与时才用 iPhone 真机。每个里程碑更新 [跨会话交接](iphone-app-handoff.md)。
 
-涉及服务端、Web 或共享类型变更时，继续执行 [AGENTS.md](../AGENTS.md) 的对应验证。截图只用隔离项目和合成会话，说明实际测试设备。真机验收通过且机主明确批准上传后，才以 **TestFlight Internal Only** 上传，测试组只包含用户的 Apple 账号。 [Apple 内部测试说明](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
+涉及服务端、Web 或共享类型变更时，继续执行 [AGENTS.md](../AGENTS.md) 的对应验证。截图只用隔离项目和合成会话，说明实际测试设备。在场时先完成真机验收，外出时遵循上面的远程迭代流程。机主确认候选构建且明确批准上传后，才以 **TestFlight Internal Only** 上传，测试组只包含用户的 Apple 账号。 [Apple 内部测试说明](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
 
 ## 原型记录
 
